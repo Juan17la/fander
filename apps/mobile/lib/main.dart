@@ -3,6 +3,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_state.dart';
 import 'media.dart';
+import 'share.dart';
 import 'pages/add_story.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
@@ -17,6 +18,7 @@ Future<void> main() async {
   await RustLib.init();
   await openLibrary(dataDir: (await getApplicationSupportDirectory()).path);
   await initMedia();
+  await initShare();
   runApp(FanderApp(state: await AppState.load()));
 }
 
@@ -56,6 +58,31 @@ class Shell extends StatefulWidget {
 
 class ShellState extends State<Shell> {
   late int _tab = widget.initialTab;
+  final _addStory = GlobalKey<AddStoryPageState>();
+
+  @override
+  void initState() {
+    super.initState();
+    incomingLink.addListener(_openSharedLink);
+    // A link shared before the shell existed (app launched by the share, or during onboarding).
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openSharedLink());
+  }
+
+  @override
+  void dispose() {
+    incomingLink.removeListener(_openSharedLink);
+    super.dispose();
+  }
+
+  /// A link shared from another app: close whatever is open and look it up in Add story.
+  void _openSharedLink() {
+    final url = incomingLink.value;
+    if (url == null || !mounted) return;
+    incomingLink.value = null;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    goTo(1);
+    _addStory.currentState?.lookUpShared(url);
+  }
 
   /// Lets pages switch tabs (e.g. "Add story" from an empty library).
   void goTo(int tab) => setState(() => _tab = tab);
@@ -73,7 +100,7 @@ class ShellState extends State<Shell> {
         bottom: false,
         child: IndexedStack(index: _tab, children: [
           LibraryPage(onAddStory: () => goTo(1)),
-          AddStoryPage(onGoToLibrary: () => goTo(0)),
+          AddStoryPage(key: _addStory, onGoToLibrary: () => goTo(0)),
           const SettingsPage(),
         ]),
       ),
