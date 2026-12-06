@@ -60,6 +60,17 @@ Int32List recommendedVoices() =>
 bool voiceModelInstalled() =>
     RustLib.instance.api.crateApiFanderVoiceModelInstalled();
 
+/// Bytes the installed voice model uses (0 if not installed).
+PlatformInt64 voiceModelSize() =>
+    RustLib.instance.api.crateApiFanderVoiceModelSize();
+
+/// Deletes the voice model (Settings > Remove); read-aloud downloads it again when next used.
+Future<void> removeVoiceModel() =>
+    RustLib.instance.api.crateApiFanderRemoveVoiceModel();
+
+/// Where the library and voices live (shown in Settings > Storage).
+String dataDir() => RustLib.instance.api.crateApiFanderDataDir();
+
 /// One-time voice model download (~130 MB), reporting progress on `sink`.
 Stream<DownloadProgress> installVoiceModel() =>
     RustLib.instance.api.crateApiFanderInstallVoiceModel();
