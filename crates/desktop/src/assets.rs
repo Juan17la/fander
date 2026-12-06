@@ -41,6 +41,7 @@ icons! {
     CHECK = "check",
     PLUS = "plus",
     MINUS = "minus",
+    MAXIMIZE = "square",
     TRASH = "trash",
     REFRESH = "arrows-clockwise",
     LINK = "link-simple",
@@ -62,6 +63,7 @@ icons! {
     VOLUME = "speaker-high",
     WAVE = "waveform",
     HEADPHONES = "headphones",
+    TRANSLATE = "translate",
 }
 
 pub struct Assets;

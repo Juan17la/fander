@@ -1,0 +1,40 @@
+name: release
+
+# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build every platform and publish a GitHub release.
+# The website's download buttons pick these files by name (website/js/pick.js).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      require-signing: true
+    secrets: inherit
+  publish:
+    needs: [desktop, android]
+    runs-on: macos-latest # for lipo: one macOS binary for Apple Silicon and Intel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir out
+          chmod +x dist/fander-linux-x86_64/fander dist/fander-macos-*/fander
+          cp dist/fander-windows-x64/fander.exe "out/fander-$TAG-windows-x64.exe"
+          tar -czf "out/fander-$TAG-linux-x86_64.tar.gz" -C dist/fander-linux-x86_64 fander
+          lipo -create dist/fander-macos-arm64/fander dist/fander-macos-x64/fander -output fander
+          tar -czf "out/fander-$TAG-macos-universal.tar.gz" fander
+          cp dist/fander-android-arm64/app-release.apk "out/fander-$TAG-android-arm64.apk"
+          pre=""; [[ "$TAG" == *-* ]] && pre="--prerelease"
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Fander $TAG" --generate-notes $pre

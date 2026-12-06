@@ -1,0 +1,559 @@
+//! The Dart-facing API: a thin layer over `fander-core`. Only plain data crosses the bridge;
+//! the library and the narrator live in process-wide singletons, books are opaque handles.
+//! Text offsets sent to Dart are UTF-16 code units (what Dart strings index by), not bytes.
+
+use crate::frb_generated::StreamSink;
+use anyhow::{Context, Result};
+use fander_core::{book, library, paths, source, translate, tts};
+use flutter_rust_bridge::frb;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, OnceLock};
+
+static LIBRARY: OnceLock<Mutex<library::Library>> = OnceLock::new();
+static SPEAKER: LazyLock<tts::Speaker> = LazyLock::new(tts::Speaker::new);
+static TRANSLATOR: LazyLock<translate::Translator> = LazyLock::new(translate::Translator::new);
+
+#[frb(init)]
+pub fn init_app() {
+    // Not frb's default (Trace): html5ever logs every character it parses at that level.
+    flutter_rust_bridge::setup_log_to_console(log::LevelFilter::Info);
+    flutter_rust_bridge::setup_backtrace();
+    translate::init_threads();
+    // Android drops stderr, so panics (e.g. in the narrator thread) would vanish without this.
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        prev(info);
+    }));
+}
+
+/// Call once at startup with the app's private data folder (path_provider), before anything else.
+pub fn open_library(data_dir: String) -> Result<()> {
+    paths::set_data_dir(PathBuf::from(data_dir));
+    if LIBRARY.get().is_none() {
+        let _ = LIBRARY.set(Mutex::new(library::Library::open_default()?));
+    }
+    Ok(())
+}
+
+fn with_lib<T>(f: impl FnOnce(&library::Library) -> Result<T>) -> Result<T> {
+    f(&LIBRARY.get().context("library not opened")?.lock().unwrap())
+}
+
+// ---------- library ----------
+
+pub struct BookEntry {
+    pub id: i64,
+    pub title: String,
+    pub author: String,
+    pub site: String,
+    pub fandoms: Vec<String>,
+    pub tags: Vec<String>,
+    pub summary: String,
+    pub rating: String,
+    pub status: String,
+    pub chapters: i64,
+    pub words: i64,
+    pub source_url: Option<String>,
+    pub path: String,
+    pub chapter: i64,
+    pub block: i64,
+    pub progress: f64,
+}
+
+pub fn list_books() -> Result<Vec<BookEntry>> {
+    with_lib(|lib| {
+        Ok(lib
+            .list()?
+            .into_iter()
+            .map(|e| BookEntry {
+                id: e.id,
+                title: e.meta.title,
+                author: e.meta.author,
+                site: e.meta.site,
+                fandoms: e.meta.fandoms,
+                tags: e.meta.tags,
+                summary: e.meta.summary,
+                rating: e.meta.rating,
+                status: e.meta.status,
+                chapters: e.meta.chapters,
+                words: e.meta.words,
+                source_url: e.source_url,
+                path: e.path.to_string_lossy().into_owned(),
+                chapter: e.chapter,
+                block: e.block,
+                progress: e.progress,
+            })
+            .collect())
+    })
+}
+
+pub fn remove_book(id: i64) -> Result<()> {
+    with_lib(|lib| lib.remove(id))
+}
+
+pub fn set_progress(id: i64, chapter: u32, block: u32, progress: f64) -> Result<()> {
+    with_lib(|lib| lib.set_progress(id, chapter as usize, block as usize, progress))
+}
+
+pub fn get_setting(key: String) -> Result<Option<String>> {
+    with_lib(|lib| Ok(lib.setting(&key)))
+}
+
+pub fn set_setting(key: String, value: String) -> Result<()> {
+    with_lib(|lib| lib.set_setting(&key, &value))
+}
+
+fn ao3_cookie() -> Option<String> {
+    with_lib(|lib| Ok(lib.setting("ao3_cookie"))).ok().flatten().filter(|c| !c.trim().is_empty())
+}
+
+/// Imports an EPUB/HTML/TXT file; returns the new book id.
+pub fn import_file(path: String) -> Result<i64> {
+    let inc = library::Incoming::from_file(&PathBuf::from(path))?;
+    with_lib(|lib| lib.add(inc))
+}
+
+/// Looks up, downloads and stores a story in one go (re-downloading updates in place). Returns the book id.
+pub fn add_from_url(url: String) -> Result<i64> {
+    let inc = library::Incoming::from_url(&url, ao3_cookie().as_deref())?;
+    with_lib(|lib| lib.add(inc))
+}
+
+// ---------- add story: look up, preview, download ----------
+
+/// A looked-up story, ready to download.
+#[frb(opaque)]
+pub struct Lookup {
+    info: source::StoryInfo,
+}
+
+pub struct StoryPreview {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub author: String,
+    pub summary: String,
+    pub fandoms: Vec<String>,
+    pub tags: Vec<String>,
+    pub rating: String,
+    pub words: i64,
+    pub chapters: String,
+    pub status: String,
+    /// Id of the copy already in the library, if any (downloading updates it).
+    pub existing_id: Option<i64>,
+}
+
+pub fn look_up(url: String) -> Result<Lookup> {
+    Ok(Lookup { info: source::fetch_info(&url, ao3_cookie().as_deref())? })
+}
+
+impl Lookup {
+    #[frb(sync)]
+    pub fn preview(&self) -> StoryPreview {
+        let i = &self.info;
+        StoryPreview {
+            url: i.url.clone(),
+            site: i.site.clone(),
+            title: i.title.clone(),
+            author: i.author.clone(),
+            summary: i.summary.clone(),
+            fandoms: i.fandoms.clone(),
+            tags: i.tags.clone(),
+            rating: i.rating.clone(),
+            words: i.words as i64,
+            chapters: i.chapters.clone(),
+            status: i.status.clone(),
+            existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
+        }
+    }
+
+    /// Downloads and stores the story; returns the book id.
+    pub fn download(&self) -> Result<i64> {
+        let inc = library::Incoming::from_info(&self.info, ao3_cookie().as_deref())?;
+        with_lib(|lib| lib.add(inc))
+    }
+}
+
+// ---------- reading ----------
+
+#[frb(opaque)]
+pub struct Book {
+    doc: book::Document,
+}
+
+pub enum BlockKind {
+    Para,
+    Heading,
+    Quote,
+    Rule,
+}
+
+/// Half-open UTF-16 range.
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+pub struct StyledSpan {
+    pub span: Span,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+pub struct BlockView {
+    pub kind: BlockKind,
+    pub text: String,
+    pub styles: Vec<StyledSpan>,
+    /// Sentences worth speaking, in order (what `speak` and the highlight work on).
+    pub sentences: Vec<Span>,
+}
+
+/// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
+pub fn open_book(path: String, title: String) -> Result<Book> {
+    Ok(Book { doc: book::open_titled(&PathBuf::from(path), &title)? })
+}
+
+impl Book {
+    #[frb(sync)]
+    pub fn chapter_titles(&self) -> Vec<String> {
+        self.doc.chapters.iter().map(|c| c.title.clone()).collect()
+    }
+
+    /// One chapter at a time, so a huge book never crosses the bridge whole. `translated` shows
+    /// the finished translation (from `translate_chapter`) in place of the original.
+    pub fn chapter(&self, index: u32, translated: bool) -> Vec<BlockView> {
+        self.shown(index, translated).map_or_else(Vec::new, |c| c.blocks.iter().map(block_view).collect())
+    }
+
+    fn shown(&self, index: u32, translated: bool) -> Option<std::borrow::Cow<'_, book::Chapter>> {
+        let c = self.doc.chapters.get(index as usize)?;
+        Some(if translated { std::borrow::Cow::Owned(c.with_texts(&TRANSLATOR.blocks())) } else { std::borrow::Cow::Borrowed(c) })
+    }
+
+    /// Language the book is written in, guessed from its text ("en", "es", ...), if recognized.
+    #[frb(sync)]
+    pub fn language(&self) -> Option<String> {
+        let sample: Vec<&str> = self.doc.chapters.iter().flat_map(|c| &c.blocks).take(200).map(|b| b.text.as_str()).collect();
+        translate::detect(&sample.join(" ")).map(String::from)
+    }
+
+    /// Starts translating a chapter into `to` in the background, ahead of anything else; a
+    /// cached chapter is finished at once. Returns the run id `translate_state` carries.
+    #[frb(sync)]
+    pub fn translate_chapter(&self, index: u32, to: String) -> i64 {
+        TRANSLATOR.translate(self.texts(index as usize), &to) as i64
+    }
+
+    /// Translates the `count` chapters after `index` in the background, after the current one,
+    /// so they open instantly (replaces the previous request).
+    #[frb(sync)]
+    pub fn translate_ahead(&self, index: u32, count: u32, to: String) {
+        let chapters = (index as usize + 1..self.doc.chapters.len()).take(count as usize).map(|c| self.texts(c)).collect();
+        TRANSLATOR.translate_ahead(chapters, &to);
+    }
+
+    fn texts(&self, chapter: usize) -> Vec<String> {
+        self.doc.chapters.get(chapter).map_or_else(Vec::new, |c| c.blocks.iter().map(|b| b.text.clone()).collect())
+    }
+
+    /// Blocks per chapter (for "% read" across the whole book).
+    #[frb(sync)]
+    pub fn block_counts(&self) -> Vec<u32> {
+        self.doc.chapters.iter().map(|c| c.blocks.len() as u32).collect()
+    }
+
+    /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
+    /// as the desktop does: rules skipped, a short first clause and long sentences cut into even slices.
+    #[frb(sync)]
+    pub fn narration(&self, chapter: u32, block: u32, from: u32, translated: bool) -> Vec<NarrationItem> {
+        let Some(ch) = self.shown(chapter, translated) else { return vec![] };
+        let block = block as usize;
+        let mut out = vec![];
+        for (bi, b) in ch.blocks.iter().enumerate().skip(block) {
+            if b.kind == book::BlockKind::Rule {
+                continue;
+            }
+            let from = if bi == block { byte_at_utf16(&b.text, from as usize) } else { 0 };
+            for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
+                let pieces: Vec<_> = tts::speech_pieces(&b.text[s.clone()], out.is_empty()).into_iter().map(|r| s.start + r.start..s.start + r.end).collect();
+                for p in pieces {
+                    out.push(NarrationItem {
+                        block: bi as u32,
+                        span: Span { start: utf16_at(&b.text, p.start), end: utf16_at(&b.text, p.end) },
+                        text: b.text[p].replace('\n', " "),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// One spoken piece: where it is on the page and what the voice says.
+pub struct NarrationItem {
+    pub block: u32,
+    pub span: Span,
+    pub text: String,
+}
+
+fn block_view(b: &book::Block) -> BlockView {
+    let span = |r: &std::ops::Range<usize>| Span { start: utf16_at(&b.text, r.start), end: utf16_at(&b.text, r.end) };
+    BlockView {
+        kind: match b.kind {
+            book::BlockKind::Para => BlockKind::Para,
+            book::BlockKind::Heading => BlockKind::Heading,
+            book::BlockKind::Quote => BlockKind::Quote,
+            book::BlockKind::Rule => BlockKind::Rule,
+        },
+        styles: b.styles.iter().map(|(r, s)| StyledSpan { span: span(r), bold: s.bold, italic: s.italic }).collect(),
+        sentences: b.sentences().iter().map(span).collect(),
+        text: b.text.clone(),
+    }
+}
+
+/// UTF-16 offset of byte offset `byte` in `text`.
+fn utf16_at(text: &str, byte: usize) -> u32 {
+    text[..byte].encode_utf16().count() as u32
+}
+
+/// Byte offset of UTF-16 offset `unit` in `text` (clamped to the end).
+fn byte_at_utf16(text: &str, unit: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in text.char_indices() {
+        if n >= unit {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    text.len()
+}
+
+// ---------- read-aloud ----------
+
+pub struct Voice {
+    pub id: i32,
+    pub name: String,
+    pub description: String,
+}
+
+#[frb(sync)]
+pub fn voices() -> Vec<Voice> {
+    (0..tts::VOICES.len() as i32)
+        .map(|id| {
+            let (name, description) = tts::voice_label(id);
+            Voice { id, name, description: description.into() }
+        })
+        .collect()
+}
+
+/// Voices rated best for long-form narration (listed first in the picker).
+#[frb(sync)]
+pub fn recommended_voices() -> Vec<i32> {
+    tts::RECOMMENDED.to_vec()
+}
+
+#[frb(sync)]
+pub fn voice_model_installed() -> bool {
+    tts::model_installed()
+}
+
+/// Bytes the installed voice model uses (0 if not installed).
+#[frb(sync)]
+pub fn voice_model_size() -> i64 {
+    tts::model_size() as i64
+}
+
+/// Deletes the voice model (Settings > Remove); read-aloud downloads it again when next used.
+pub fn remove_voice_model() -> Result<()> {
+    SPEAKER.stop();
+    tts::remove_model()
+}
+
+// ---------- languages & translation ----------
+
+pub struct Language {
+    pub code: String,
+    /// The language's own name for itself.
+    pub name: String,
+}
+
+#[frb(sync)]
+pub fn languages() -> Vec<Language> {
+    translate::LANGS.iter().map(|l| Language { code: l.code.into(), name: l.name.into() }).collect()
+}
+
+/// ISO 639-1 code of the language a voice speaks.
+#[frb(sync)]
+pub fn voice_language(voice: i32) -> String {
+    tts::voice_language(voice).into()
+}
+
+/// The voice to read `lang` with: `preferred` if it speaks it, else that language's default voice.
+#[frb(sync)]
+pub fn voice_for(lang: String, preferred: i32) -> i32 {
+    translate::voice_for(&lang, preferred)
+}
+
+#[frb(sync)]
+pub fn can_translate(from: String, to: String) -> bool {
+    translate::can_translate(&from, &to)
+}
+
+#[frb(sync)]
+pub fn translation_installed(lang: String) -> bool {
+    translate::model_installed(&lang)
+}
+
+/// Bytes the model translating into `lang` uses (0 if not installed).
+#[frb(sync)]
+pub fn translation_size(lang: String) -> i64 {
+    translate::model_size(&lang) as i64
+}
+
+/// Download size of one translation model, in MB.
+#[frb(sync)]
+pub fn translation_model_mb() -> i64 {
+    translate::MODEL_MB as i64
+}
+
+/// Downloads the model translating into `lang` (~300 MB), reporting progress on `sink`.
+pub fn install_translation(lang: String, sink: StreamSink<DownloadProgress>) -> Result<()> {
+    translate::install_model(&lang, |done, total| {
+        let _ = sink.add(DownloadProgress { done: done as i64, total: total as i64 });
+    })
+}
+
+pub fn remove_translation(lang: String) -> Result<()> {
+    TRANSLATOR.unload();
+    translate::remove_model(&lang)
+}
+
+pub fn stop_translating() {
+    TRANSLATOR.stop();
+}
+
+/// Stops and frees the translation model (call when the reader closes; ~300 MB).
+pub fn release_translator() {
+    TRANSLATOR.unload();
+}
+
+pub struct TranslateState {
+    pub job: i64,
+    /// Detected language of the chapter.
+    pub from: Option<String>,
+    /// Sentences translated so far, of `total` (0 while the model loads).
+    pub done: u32,
+    pub total: u32,
+    pub finished: bool,
+    pub error: Option<String>,
+}
+
+/// Polled by the reader, like `speak_state`.
+#[frb(sync)]
+pub fn translate_state() -> TranslateState {
+    let s = TRANSLATOR.state();
+    TranslateState { job: s.job as i64, from: s.from.map(String::from), done: s.done as u32, total: s.total as u32, finished: s.finished, error: s.error }
+}
+
+/// The app version (the Cargo workspace version, as desktop's Settings > About shows).
+#[frb(sync)]
+pub fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").into()
+}
+
+/// Where the library and voices live (shown in Settings > Storage).
+#[frb(sync)]
+pub fn data_dir() -> String {
+    paths::data_dir().to_string_lossy().into_owned()
+}
+
+pub struct DownloadProgress {
+    pub done: i64,
+    /// 0 if unknown.
+    pub total: i64,
+}
+
+/// One-time voice model download (~130 MB), reporting progress on `sink`.
+pub fn install_voice_model(sink: StreamSink<DownloadProgress>) -> Result<()> {
+    tts::install_model(|done, total| {
+        let _ = sink.add(DownloadProgress { done: done as i64, total: total as i64 });
+    })
+}
+
+pub fn warm_up(voice: i32) {
+    SPEAKER.warm_up(voice);
+}
+
+/// Replaces whatever is playing with `items`, spoken in order. Returns the run id `speak_state` carries.
+pub fn speak(items: Vec<String>, voice: i32, speed: f32) -> i64 {
+    SPEAKER.speak(items, voice, speed) as i64
+}
+
+pub fn set_paused(paused: bool) {
+    SPEAKER.set_paused(paused);
+}
+
+pub fn stop_speaking() {
+    SPEAKER.stop();
+}
+
+/// Stops and frees the voice model (call when the reader closes; ~400 MB on a phone).
+pub fn release_voice() {
+    SPEAKER.unload();
+}
+
+pub struct SpeakState {
+    pub job: i64,
+    pub playing: Option<u32>,
+    pub paused: bool,
+    pub finished: bool,
+    pub error: Option<String>,
+}
+
+/// Polled by the UI (like the desktop) to move the sentence highlight.
+#[frb(sync)]
+pub fn speak_state() -> SpeakState {
+    let s = SPEAKER.state();
+    SpeakState { job: s.job as i64, playing: s.playing.map(|p| p as u32), paused: s.paused, finished: s.finished, error: s.error }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_offsets() {
+        let t = "é😀a";
+        assert_eq!(utf16_at(t, 0), 0);
+        assert_eq!(utf16_at(t, 2), 1); // é: 2 bytes, 1 unit
+        assert_eq!(utf16_at(t, 6), 3); // 😀: 4 bytes, 2 units
+        assert_eq!(utf16_at(t, t.len()), 4);
+        for b in [0, 2, 6, t.len()] {
+            assert_eq!(byte_at_utf16(t, utf16_at(t, b) as usize), b, "round trip at byte {b}");
+        }
+        assert_eq!(byte_at_utf16(t, 99), t.len());
+    }
+
+    #[test]
+    fn narration_starts_at_the_sentence() {
+        let doc = book::Document {
+            chapters: vec![book::Chapter {
+                title: "One".into(),
+                blocks: vec![
+                    book::Block { kind: book::BlockKind::Para, text: "Héllo there. Second one.".into(), styles: vec![] },
+                    book::Block { kind: book::BlockKind::Rule, text: String::new(), styles: vec![] },
+                    book::Block { kind: book::BlockKind::Para, text: "Next block.".into(), styles: vec![] },
+                ],
+            }],
+            ..Default::default()
+        };
+        let b = Book { doc };
+        let all: Vec<_> = b.narration(0, 0, 0, false).into_iter().map(|i| (i.block, i.text)).collect();
+        assert_eq!(all, [(0, "Héllo there.".into()), (0, "Second one.".into()), (2, "Next block.".into())]);
+        // UTF-16 offset 13 is the start of "Second" ("é" is one unit, two bytes).
+        let from_second = b.narration(0, 0, 13, false);
+        assert_eq!(from_second[0].text, "Second one.");
+        assert_eq!((from_second[0].span.start, from_second[0].span.end), (13, 24));
+    }
+}

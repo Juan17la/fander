@@ -1,72 +1,183 @@
+<div align="center">
+
+<img src="website/assets/icon.svg" alt="Fander logo" width="112" />
+
 # Fander
 
-Local-first fanfic / EPUB reader with offline neural read-aloud. No backend: downloads use your own
-IP (and AO3 session, if you set one), and voices run on your machine.
+### Paste a link. Read it tonight, or listen.
 
-```
-crates/core     fander-core: downloads (AO3, FicHub), library (SQLite), book parsing, TTS. No UI.
-crates/desktop  GPUI desktop app (Windows, Linux).
-vendor/xattr    one-line Linux fix for a gpui 0.2.2 transitive dep (see Cargo.toml [patch]).
-```
-The Flutter (Android) app will call `fander-core` through flutter_rust_bridge.
+A free, local-first fanfiction and ebook reader for Windows, Linux, macOS and
+Android. Bring a story in from AO3 or FanFiction.net in seconds, read it in a
+reader made for long nights, or have it read aloud by natural voices that run
+on your own computer.
 
-## Build & run
+[![Latest release](https://img.shields.io/github/v/release/Juan17la/fander?include_prereleases&label=download&color=433EAC)](https://github.com/Juan17la/fander/releases)
+[![Platforms](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-555?label=runs%20on)](#download)
 
-Linux (Fedora) system packages:
+[Website](https://juan17la.github.io/fander/) · [Download](#download) · [Features](#what-you-can-do) · [User guide](docs/user-guide.md) · [Build it yourself](docs/development.md)
 
-```bash
-sudo dnf install alsa-lib-devel libxkbcommon-x11-devel
-```
+<br />
 
-Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev`. Windows: no extra packages.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/assets/screenshots/d-library.webp" />
+  <img src="website/assets/screenshots/l-library.webp" alt="The Fander library with a story to continue reading" width="860" />
+</picture>
 
-```bash
-cargo run --release -p fander-desktop
-```
+</div>
 
-First build downloads a prebuilt sherpa-onnx static library (linked into the binary).
+<br />
 
-## Using it
+## What is Fander?
 
-- **First launch** walks you through your name, accent colors, reading style and the one-time voice download (~130 MB).
-- **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to update or delete it.
-- **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Re-downloading a story already in the library updates it and keeps your place.
-- **Reader**: font, size, line spacing, width, page color and **Scroll / Pages** layout (Aa button). Contents panel for chapters.
-  Read-aloud bar: play/pause, previous/next sentence, voice picker (54 offline voices, preview each), speed.
-  Double-click a sentence to read from there. Keys: `Space` play/pause, `←`/`→` chapter (page in Pages layout), `PgUp`/`PgDn` page, `Esc` close.
-- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, voices, AO3 session (for logged-in-only works), data folder.
+Fander is a reader for people who read long fanfiction: works with hundreds of
+chapters and hundreds of thousands of words, often late at night. You paste a
+story link, check its summary, tags and word count, and press Download. A
+moment later it is in your library, with a generated cover, ready to read.
 
-Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.
+When your eyes are tired, press play. Fander reads the story aloud with neural
+voices that run fully offline, highlights each sentence as it goes and carries
+on into the next chapter. There is no account, no server and no subscription:
+everything lives on your machine, and you always come back to exactly where
+you left off.
 
-## Design
+<br />
 
-Material-leaning tonal system in pastel, light and dark (`crates/desktop/src/theme.rs`); product context in `PRODUCT.md`, direction in `.impeccable/surfaces/`.
-UI font Figtree; reading fonts PT Serif, Crimson Text, Atkinson Hyperlegible (all SIL OFL, `crates/desktop/assets/fonts`).
-Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus the authored Fander mark (`fander-mark.svg`).
+## What you can do
 
-## Dev
+<table>
+<tr>
+<td width="50%" valign="top">
 
-```bash
-cargo test -p fander-core -p fander-desktop
-cargo test -p fander-core -- --ignored                                     # TTS test, needs the model installed
-cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
-FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
-                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, opening, lookup)
-```
+**Paste a link, get the story**
 
-## Branches
+Archive of Our Own works come straight from AO3. FanFiction.net and many other
+sites come through FicHub. Re-download a story to get new chapters and keep
+your place.
 
-- `main`: released code only. It changes only by merging `develop`.
-- `develop`: integration branch. Every feature merges here first.
-- `feature/<name>`: one branch per feature or piece of the implementation, cut from `develop`.
+</td>
+<td width="50%" valign="top">
 
-```bash
-git checkout develop && git pull
-git checkout -b feature/<name>
-# ...commit work...
-git checkout develop && git merge --no-ff feature/<name>
-# when develop is ready to release:
-git checkout main && git merge --no-ff develop
-```
+**Listen with natural voices**
 
-Machine-specific build settings go in `.cargo/config.toml`, which is not tracked.
+54 offline neural voices in 9 languages (Kokoro). Start from any sentence,
+skip back and forth, change the voice and the speed while it plays.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**A reader made for long nights**
+
+Four reading fonts, size, line spacing, width, and paper, sepia, night or
+black pages. Scroll the chapter or turn pages.
+
+</td>
+<td valign="top">
+
+**Translate chapters offline**
+
+Read English stories in Spanish, Portuguese or French, or those languages in
+English. Chapters translate on your machine and can be prepared ahead.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Never lose your place**
+
+"Continue reading" takes you straight back to where you stopped, and updating
+a story keeps your place.
+
+</td>
+<td valign="top">
+
+**Yours, on your machine**
+
+No account, no server, no tracking. Your library and progress are one local
+file. Bring your own EPUB, HTML and TXT files too.
+
+</td>
+</tr>
+</table>
+
+<br />
+
+## A quick tour
+
+<table>
+<tr>
+<td width="50%"><img src="website/assets/screenshots/l-narrating.webp" alt="Reading a chapter while it is read aloud" /></td>
+<td width="50%"><img src="website/assets/screenshots/l-lookup.webp" alt="Looking up a story before downloading it" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Read along while the voice highlights each sentence</sub></td>
+<td align="center"><sub>Check a story's summary, tags and size before you download</sub></td>
+</tr>
+<tr>
+<td><img src="website/assets/screenshots/d-voices.webp" alt="Choosing a voice" /></td>
+<td><img src="website/assets/screenshots/l-typography.webp" alt="Text and layout settings" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Pick a voice and preview it first</sub></td>
+<td align="center"><sub>Fonts, sizes, spacing and page colors</sub></td>
+</tr>
+<tr>
+<td><img src="website/assets/screenshots/d-narrating.webp" alt="Night reading in dark mode" /></td>
+<td><img src="website/assets/screenshots/l-onboarding.webp" alt="First launch setup" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Low-glare dark mode for reading in bed</sub></td>
+<td align="center"><sub>A short first-launch setup, then you are reading</sub></td>
+</tr>
+</table>
+
+<br />
+
+## Download
+
+Get the newest version from the [Releases page](https://github.com/Juan17la/fander/releases)
+or the [website](https://juan17la.github.io/fander/#download).
+
+| System | File to pick |
+|--------|--------------|
+| Windows 10 and 11 | `fander-...-windows-x64.exe` |
+| Linux (x86-64) | `fander-...-linux-x86_64.tar.gz` |
+| macOS (Apple Silicon and Intel) | `fander-...-macos-universal.tar.gz` |
+| Android 8.0 and newer | `fander-...-android-arm64.apk` |
+
+On Linux and macOS, extract the archive and run `fander`.
+
+On first launch Fander walks you through a short setup and downloads its
+voices once (about 130 MB); after that, reading aloud works offline. The
+builds are not code-signed yet, so Windows SmartScreen or macOS Gatekeeper ask
+you to confirm the first time you open the app. On Android, allow installing
+apps from your browser or file manager.
+
+<br />
+
+## Good to know
+
+- **Nothing is uploaded.** Stories download over your own connection (and your
+  own AO3 session, if you add one for logged-in-only works). Your library,
+  progress and settings never leave your machine.
+- **Support the authors.** Fander saves a copy for you to read; leave kudos
+  and comments on the original work.
+- **Fander is not affiliated with** the Organization for Transformative Works,
+  Archive of Our Own, FanFiction.net or FicHub.
+
+<br />
+
+## Documentation
+
+| I want to... | Read |
+|--------------|------|
+| Learn every screen and shortcut | [User guide](docs/user-guide.md) |
+| Build it, run the tests or help out | [Building and developing](docs/development.md) |
+| Understand the product and the design | [PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md) |
+
+<div align="center">
+<br />
+<sub>Made by Juan Diego López Arias</sub>
+</div>

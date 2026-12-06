@@ -51,8 +51,8 @@ pub struct StoryInfo {
     pub chapters: String,
     /// "Complete" or "In progress" (empty if unknown).
     pub status: String,
-    /// Absolute EPUB download URL.
-    epub_url: String,
+    /// Absolute download URL: EPUB, or AO3's HTML when that is all it offers.
+    download_url: String,
 }
 
 fn agent() -> Agent {
@@ -88,11 +88,21 @@ pub fn fetch_info(url: &str, ao3_cookie: Option<&str>) -> Result<StoryInfo> {
     }
 }
 
-/// Downloads the EPUB a `fetch_info` result points to.
+impl StoryInfo {
+    /// File type `download` returns: "epub", or "html" for AO3's HTML-only downloads.
+    pub fn format(&self) -> &'static str {
+        if self.download_url.split('?').next().is_some_and(|p| p.ends_with(".html")) { "html" } else { "epub" }
+    }
+}
+
+/// Downloads the book a `fetch_info` result points to, in `info.format()`.
 pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
     let cookie = if info.site == "Archive of Our Own" { ao3_cookie } else { None };
-    let bytes = get(&agent(), &info.epub_url, cookie)?;
-    ensure_zip(&bytes)?;
+    let bytes = get(&agent(), &info.download_url, cookie)?;
+    match info.format() {
+        "html" => ensure_html(&bytes)?,
+        _ => ensure_zip(&bytes)?,
+    }
     Ok(bytes)
 }
 
@@ -104,10 +114,10 @@ fn parse_ao3(page: &str) -> Option<StoryInfo> {
         doc.select(&sel(s)).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
     };
     let all = |s: &str| doc.select(&sel(s)).map(|e| e.text().collect::<String>().trim().to_string()).collect::<Vec<_>>();
-    let href = doc
-        .select(&sel("a[href]"))
-        .filter_map(|a| a.value().attr("href"))
-        .find(|h| h.starts_with("/downloads/") && h.contains(".epub"))?;
+    // EPUB when offered; AO3 sometimes turns it off and leaves only HTML.
+    let downloads: Vec<&str> =
+        doc.select(&sel("a[href]")).filter_map(|a| a.value().attr("href")).filter(|h| h.starts_with("/downloads/")).collect();
+    let href = downloads.iter().find(|h| h.contains(".epub")).or_else(|| downloads.iter().find(|h| h.contains(".html")))?;
     let chapters = text("dd.stats dd.chapters").or_else(|| text("dd.chapters")).unwrap_or_default();
     let status = match chapters.split_once('/') {
         Some((done, total)) if done.trim() == total.trim() => "Complete",
@@ -134,7 +144,7 @@ fn parse_ao3(page: &str) -> Option<StoryInfo> {
         words: text("dd.stats dd.words").or_else(|| text("dd.words")).unwrap_or_default().replace([',', ' '], "").parse().unwrap_or(0),
         chapters,
         status: status.into(),
-        epub_url: format!("https://archiveofourown.org{}", href.replace("&amp;", "&")),
+        download_url: format!("https://archiveofourown.org{}", href.replace("&amp;", "&")),
     })
 }
 
@@ -170,7 +180,7 @@ fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
         words: m["words"].as_u64().unwrap_or(0),
         chapters: m["chapters"].as_u64().map(|c| c.to_string()).unwrap_or_default(),
         status: status.into(),
-        epub_url: format!("https://fichub.net{path}"),
+        download_url: format!("https://fichub.net{path}"),
     })
 }
 
@@ -205,6 +215,15 @@ fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
         return Ok(resp.body_mut().with_config().limit(MAX_BOOK_BYTES).read_to_vec()?);
     }
     unreachable!()
+}
+
+fn ensure_html(bytes: &[u8]) -> Result<()> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    // AO3's download has the work in #chapters; anything else is an error or login page.
+    if !head.contains("<html") || !String::from_utf8_lossy(bytes).contains("id=\"chapters\"") {
+        bail!("Download is not an AO3 story page (site returned an error page?)");
+    }
+    Ok(())
 }
 
 fn ensure_zip(bytes: &[u8]) -> Result<()> {
@@ -255,8 +274,15 @@ mod tests {
         assert_eq!(i.chapters, "3/?");
         assert_eq!(i.status, "In progress");
         assert_eq!(i.summary, "First line.\n\nSecond line.");
-        assert_eq!(i.epub_url, "https://archiveofourown.org/downloads/123/My%20Fic.epub?updated_at=17");
+        assert_eq!(i.download_url, "https://archiveofourown.org/downloads/123/My%20Fic.epub?updated_at=17");
+        assert_eq!(i.format(), "epub");
         assert!(parse_ao3("<html>no link</html>").is_none());
+
+        // HTML-only downloads (AO3 with EPUB turned off).
+        let html_only = page.replace("My%20Fic.epub?updated_at=17\">EPUB", "My%20Fic.html?updated_at=17\">HTML");
+        let i = parse_ao3(&html_only).unwrap();
+        assert_eq!(i.download_url, "https://archiveofourown.org/downloads/123/My%20Fic.html?updated_at=17");
+        assert_eq!(i.format(), "html");
     }
 
     #[test]
@@ -271,7 +297,8 @@ mod tests {
         assert_eq!(i.tags, ["Harry P.", "Hermione G.", "Drama", "Humor"]);
         assert_eq!(i.fandoms, ["Harry Potter"]);
         assert_eq!(i.summary, "Petunia married a biochemist.");
-        assert_eq!(i.epub_url, "https://fichub.net/cache/epub/x.epub");
+        assert_eq!(i.download_url, "https://fichub.net/cache/epub/x.epub");
+        assert_eq!(i.format(), "epub");
         assert!(parse_fichub(&serde_json::json!({"err":1,"msg":"nope"})).is_err());
     }
 }

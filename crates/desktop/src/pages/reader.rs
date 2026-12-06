@@ -6,7 +6,7 @@ use crate::assets::icon;
 use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
-use fander_core::tts;
+use fander_core::{translate, tts};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::ops::Range;
@@ -21,12 +21,20 @@ pub enum Panel {
     Typography,
     Voices,
     Speed,
+    Translate,
 }
 
 pub struct Reader {
     id: i64,
     title: String,
+    /// What is shown: `original`, with the current chapter translated while `translation` is on.
     doc: Arc<Document>,
+    original: Arc<Document>,
+    /// Language the book is written in (guessed from its text).
+    lang: Option<&'static str>,
+    translation: Option<Translation>,
+    /// Read-aloud waits for the chapter's translation, then starts at this (block, byte).
+    narrate_after: Option<(usize, usize)>,
     chapter: usize,
     list: ListState,
     /// offsets[c] = blocks before chapter c; last item = total blocks.
@@ -39,7 +47,24 @@ pub struct Reader {
     restart_at: Option<Instant>,
     /// For detecting a double-click on a sentence: (block, sentence, when).
     last_click: Option<(usize, usize, Instant)>,
+    /// Read-aloud off: the progress bar hides once the mouse has been still until this moment.
+    bar_until: Instant,
+    bar_hidden: bool,
     pub panel: Panel,
+}
+
+/// How long the progress bar stays after the mouse stops (read-aloud off only).
+const BAR_IDLE: Duration = Duration::from_secs(3);
+
+struct Translation {
+    to: &'static str,
+    /// Chapter being translated, translator run id, sentences done of total (for the dialog).
+    chapter: usize,
+    job: u64,
+    done: usize,
+    total: usize,
+    /// The chapter is shown translated (all at once, never half).
+    finished: bool,
 }
 
 #[derive(Clone)]
@@ -87,8 +112,8 @@ impl Fander {
         self.opening = Some(entry.meta.title.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = entry.path.clone();
-            let res = cx.background_executor().spawn(async move { book::open(&path) }).await;
+            let (path, title) = (entry.path.clone(), entry.meta.title.clone());
+            let res = cx.background_executor().spawn(async move { book::open_titled(&path, &title) }).await;
             this.update(cx, |this, cx| match res {
                 Ok(_) if this.opening.is_none() => {} // the user went back while it was opening
                 Ok(doc) => {
@@ -97,10 +122,16 @@ impl Fander {
                     for c in &doc.chapters {
                         offsets.push(offsets.last().unwrap() + c.blocks.len());
                     }
+                    let sample: String = doc.chapters.iter().flat_map(|c| &c.blocks).take(200).map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
+                    let doc = Arc::new(doc);
                     let mut r = Reader {
                         id,
                         title: entry.meta.title.clone(),
-                        doc: Arc::new(doc),
+                        original: doc.clone(),
+                        doc,
+                        lang: translate::detect(&sample),
+                        translation: None,
+                        narrate_after: None,
                         chapter: 0,
                         list: ListState::new(0, ListAlignment::Top, px(1500.)),
                         offsets,
@@ -109,11 +140,13 @@ impl Fander {
                         resume: None,
                         restart_at: None,
                         last_click: None,
+                        bar_until: Instant::now() + BAR_IDLE,
+                        bar_hidden: false,
                         panel: Panel::None,
                     };
                     r.go_to(entry.chapter as usize, entry.block as usize);
                     this.reader = Some(r);
-                    this.speaker.warm_up(this.prefs.voice);
+                    this.speaker.warm_up(this.reading_voice());
                     this.go(this.page, cx);
                 }
                 Err(e) => {
@@ -128,6 +161,7 @@ impl Fander {
 
     fn close_book(&mut self, cx: &mut Context<Self>) {
         self.speaker.stop();
+        self.translator.unload();
         self.save_progress();
         self.reader = None;
         self.refresh();
@@ -150,6 +184,7 @@ impl Fander {
         }
         self.speaker.stop();
         r.narration = None;
+        r.narrate_after = None;
         r.restart_at = None;
         r.go_to(chapter, block);
         self.save_progress();
@@ -191,9 +226,17 @@ impl Fander {
         cx.notify();
     }
 
-    /// Reads aloud from the sentence at byte `from` of `block` (current chapter).
+    /// Reads aloud from the sentence at byte `from` of `block` (current chapter); while the chapter
+    /// is being translated, from the moment it's done.
     fn narrate_from(&mut self, block: usize, from: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        if r.translation.as_ref().is_some_and(|tr| tr.chapter != r.chapter || !tr.finished) {
+            r.narrate_after = Some((block, from)); // `tick_translation` starts it
+            return cx.notify();
+        }
+        r.narrate_after = None;
         self.with_model(cx, move |this, cx| {
+            let voice = this.reading_voice();
             let Some(r) = this.reader.as_mut() else { return };
             r.restart_at = None;
             let ch = &r.doc.chapters[r.chapter];
@@ -204,19 +247,15 @@ impl Fander {
                     continue;
                 }
                 for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
-                    // The very first sentence is split at a clause break so audio starts sooner.
-                    let pieces = if map.is_empty() {
-                        tts::quick_start_split(&b.text[s.clone()]).into_iter().map(|r| s.start + r.start..s.start + r.end).collect()
-                    } else {
-                        vec![s]
-                    };
+                    // Short first clause and even slices of long sentences, so audio starts sooner.
+                    let pieces: Vec<_> = tts::speech_pieces(&b.text[s.clone()], map.is_empty()).into_iter().map(|r| s.start + r.start..s.start + r.end).collect();
                     for p in pieces {
                         items.push(b.text[p.clone()].replace('\n', " "));
                         map.push((bi, p));
                     }
                 }
             }
-            let job = this.speaker.speak(items, this.prefs.voice, this.prefs.speed);
+            let job = this.speaker.speak(items, voice, this.prefs.speed);
             // Highlight where reading starts right away, before the first audio is ready.
             let first = map.first().cloned();
             if let Some((b, range)) = &first {
@@ -228,12 +267,38 @@ impl Fander {
         });
     }
 
+    /// Turns read-aloud on or off; off stops any narration and hides its controls everywhere.
+    pub(crate) fn set_read_aloud(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.read_aloud = on);
+        if !on {
+            self.stop_narration(cx);
+        }
+    }
+
+    /// Mouse moved over the reader: bring the progress bar back for a few seconds.
+    fn show_bar(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        r.bar_until = Instant::now() + BAR_IDLE;
+        if r.bar_hidden {
+            r.bar_hidden = false;
+            cx.notify();
+        }
+    }
+
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.read_aloud {
+            return;
+        }
         let Some(r) = self.reader.as_mut() else { return };
         match r.narration.as_mut() {
             Some(n) => {
                 n.paused = !n.paused;
                 self.speaker.set_paused(n.paused);
+                cx.notify();
+            }
+            // Waiting for the translation: Play again cancels.
+            None if r.narrate_after.is_some() => {
+                r.narrate_after = None;
                 cx.notify();
             }
             None => {
@@ -253,6 +318,7 @@ impl Fander {
         self.speaker.stop();
         if let Some(r) = self.reader.as_mut() {
             r.narration = None;
+            r.narrate_after = None;
             r.restart_at = None;
         }
         cx.notify();
@@ -282,7 +348,91 @@ impl Fander {
         self.update_prefs(cx, |p| p.voice = voice);
         self.restart_narration();
         if self.reader.as_ref().is_none_or(|r| r.narration.is_none() && r.restart_at.is_none()) {
-            self.speaker.warm_up(voice);
+            self.speaker.warm_up(self.reading_voice());
+        }
+    }
+
+    /// The voice that reads the page: the chosen one, unless the page is in a language it can't speak.
+    pub(crate) fn reading_voice(&self) -> i32 {
+        let lang = self.reader.as_ref().and_then(|r| r.translation.as_ref().map(|tr| tr.to).or(r.lang));
+        lang.map_or(self.prefs.voice, |l| translate::voice_for(l, self.prefs.voice))
+    }
+
+    /// Shows the book translated into `to` (downloading that model first if needed), or the original.
+    pub(crate) fn set_translation(&mut self, to: Option<&'static str>, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        if r.translation.as_ref().map(|tr| tr.to) == to {
+            return;
+        }
+        let Some(to) = to else {
+            self.stop_narration(cx);
+            self.translator.stop();
+            let r = self.reader.as_mut().unwrap();
+            r.translation = None;
+            r.doc = r.original.clone();
+            r.list.splice(0..r.list.item_count(), r.doc.chapters[r.chapter].blocks.len());
+            return cx.notify();
+        };
+        if let Some(from) = r.lang.filter(|f| !translate::can_translate(f, to)) {
+            let msg = format!("{} stories can't be translated into {} yet.", crate::pages::languages::lang_name(from), crate::pages::languages::lang_name(to));
+            return self.notify_user(msg, true, cx);
+        }
+        self.with_translation_model(to, cx, move |this, cx| {
+            this.stop_narration(cx);
+            let Some(r) = this.reader.as_mut() else { return };
+            r.doc = r.original.clone();
+            r.translation = Some(Translation { to, chapter: usize::MAX, job: 0, done: 0, total: 0, finished: false });
+            this.tick_translation(cx);
+        });
+    }
+
+    /// Starts translating the chapter on screen when it changed (and the next ones in the
+    /// background), and swaps the whole chapter in once it's done.
+    fn tick_translation(&mut self, cx: &mut Context<Self>) {
+        let ahead = self.prefs.translate_ahead;
+        let Some(r) = self.reader.as_mut() else { return };
+        let Some(tr) = r.translation.as_mut() else { return };
+        if tr.chapter != r.chapter {
+            r.doc = r.original.clone();
+            let texts = |c: &book::Chapter| c.blocks.iter().map(|b| b.text.clone()).collect::<Vec<_>>();
+            let job = self.translator.translate(texts(&r.original.chapters[r.chapter]), tr.to);
+            *tr = Translation { to: tr.to, chapter: r.chapter, job, done: 0, total: 0, finished: false };
+            self.translator.translate_ahead(r.original.chapters.iter().skip(r.chapter + 1).take(ahead).map(texts).collect(), tr.to);
+            cx.notify(); // a cached chapter is already finished: fall through and show it now
+        }
+        let st = self.translator.state();
+        if st.job != tr.job {
+            return;
+        }
+        if let Some(e) = st.error {
+            r.translation = None;
+            r.narrate_after = None;
+            r.doc = r.original.clone();
+            return self.notify_user(format!("Translation error: {e}"), true, cx);
+        }
+        if (st.done, st.total) != (tr.done, tr.total) {
+            (tr.done, tr.total) = (st.done, st.total);
+            cx.notify();
+        }
+        if st.finished && !tr.finished {
+            tr.finished = true;
+            Arc::make_mut(&mut r.doc).chapters[tr.chapter] = r.original.chapters[tr.chapter].with_texts(&self.translator.blocks());
+            let n = r.list.item_count();
+            r.list.splice(0..n, n); // every block changed height
+            cx.notify();
+            if let Some((block, from)) = r.narrate_after.take() {
+                self.narrate_from(block, from, cx);
+            }
+        }
+    }
+
+    /// Changes how many chapters are translated ahead, and asks for them right away.
+    fn set_translate_ahead(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.translate_ahead = n);
+        let Some(r) = self.reader.as_ref() else { return };
+        if let Some(tr) = &r.translation {
+            let chapters = r.original.chapters.iter().skip(r.chapter + 1).take(n).map(|c| c.blocks.iter().map(|b| b.text.clone()).collect()).collect();
+            self.translator.translate_ahead(chapters, tr.to);
         }
     }
 
@@ -296,11 +446,12 @@ impl Fander {
         if self.reader.as_ref().is_some_and(|r| r.narration.is_some()) {
             return self.set_voice(voice, cx);
         }
-        let (name, desc) = tts::voice_label(voice);
-        let sample = if desc.starts_with("Spanish") {
-            format!("Hola, soy {name}. Me encantaría leerte tus historias.")
-        } else {
-            format!("Hi, I'm {name}. I'd love to read your stories to you.")
+        let name = tts::voice_label(voice).0;
+        let sample = match tts::voice_language(voice) {
+            "es" => format!("Hola, soy {name}. ¿Te leo una historia?"),
+            "pt" => format!("Olá, eu sou {name}. Quer que eu leia uma história?"),
+            "fr" => format!("Bonjour, je suis {name}. Je vous lis une histoire ?"),
+            _ => format!("Hi, I'm {name}. Shall I read to you?"),
         };
         let speed = self.prefs.speed;
         self.with_model(cx, move |this, _| {
@@ -348,8 +499,13 @@ impl Fander {
     }
 
     pub(crate) fn tick_reader(&mut self, cx: &mut Context<Self>) {
+        self.tick_translation(cx);
         let auto_continue = self.prefs.auto_continue;
         let Some(r) = self.reader.as_mut() else { return };
+        if !r.bar_hidden && Instant::now() >= r.bar_until {
+            r.bar_hidden = true;
+            cx.notify();
+        }
         if r.restart_at.is_some_and(|t| Instant::now() >= t) {
             r.restart_at = None;
             if let Some(s) = r.resume.clone() {
@@ -394,6 +550,41 @@ impl Fander {
             }
         }
         self.save_progress();
+    }
+
+    /// Forwards media keys / headset / system panel buttons to the reader and keeps the panel current.
+    pub(crate) fn tick_media(&mut self, cx: &mut Context<Self>) {
+        use crate::media::Playing;
+        use souvlaki::MediaControlEvent as E;
+        let Some(media) = self.media.as_ref() else { return };
+        for e in media.events() {
+            let playing = self.reader.as_ref().and_then(|r| r.narration.as_ref()).map(|n| !n.paused);
+            match e {
+                E::Toggle => self.toggle_play(cx),
+                E::Play if playing != Some(true) => self.toggle_play(cx),
+                E::Pause if playing == Some(true) => self.toggle_play(cx),
+                E::Next => self.step_sentence(1, cx),
+                E::Previous => self.step_sentence(-1, cx),
+                E::Stop => self.stop_narration(cx),
+                _ => {}
+            }
+        }
+        let now = match self.reader.as_ref() {
+            None => (String::new(), String::new(), String::new(), Playing::Stopped),
+            Some(r) => {
+                let state = match &r.narration {
+                    Some(n) if n.paused => Playing::Paused,
+                    Some(_) => Playing::Playing,
+                    None if r.restart_at.is_some() => Playing::Playing, // voice/speed change about to pick up again
+                    None => Playing::Stopped,
+                };
+                let chapter = r.narration.as_ref().map_or(r.chapter, |n| n.chapter);
+                (r.doc.chapters[chapter].title.clone(), r.title.clone(), tts::voice_label(self.reading_voice()).0, state)
+            }
+        };
+        if let Some(media) = self.media.as_mut() {
+            media.show(now);
+        }
     }
 
     fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -479,6 +670,11 @@ impl Fander {
             .child(icon_button("r-prev", icon::CHEVRON_LEFT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(-1, cx))))
             .child(icon_button("r-next", icon::CHEVRON_RIGHT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(1, cx))))
             .child(icon_button("r-toc", icon::CONTENTS, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Contents, cx))))
+            .child(
+                icon_button("r-translate", icon::TRANSLATE, &t)
+                    .when(r.translation.is_some(), |b| b.bg(alpha(t.primary, 0.16)))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Translate, cx))),
+            )
             .child(icon_button("r-type", icon::TYPE, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Typography, cx))));
 
         let body = list(r.list.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full();
@@ -502,6 +698,8 @@ impl Fander {
         };
 
         let panel = r.panel;
+        // With read-aloud off the bar is only progress, so it gets out of the way when the mouse rests.
+        let bar = self.prefs.read_aloud || !r.bar_hidden;
         div()
             .relative()
             .size_full()
@@ -509,6 +707,7 @@ impl Fander {
             .flex_col()
             .bg(t.bg)
             .text_color(t.text)
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.show_bar(cx)))
             .child(top)
             .child(
                 div()
@@ -516,24 +715,26 @@ impl Fander {
                     .flex_1()
                     .min_h_0()
                     .pt_8()
-                    .pb(px(112.))
+                    .pb(px(if self.prefs.read_aloud { 112. } else { 24. }))
                     .child(body)
                     .when(pages, |d| d.child(zone("zone-l", true, cx)).child(zone("zone-r", false, cx))),
             )
-            .child(self.player_bar(&t, cx))
+            .when(bar, |d| d.child(self.player_bar(&t, cx)))
             .when(panel == Panel::Speed, |d| d.child(self.speed_popover(&t, cx)))
-            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices), |d| d.child(self.side_sheet(panel, &t, cx)))
+            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices | Panel::Translate), |d| d.child(self.side_sheet(panel, &t, cx)))
+            .children(self.translating_dialog(&t, cx))
     }
 
     fn player_bar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let r = self.reader.as_ref().unwrap();
         let n = r.narration.as_ref();
         let paused = n.is_some_and(|n| n.paused);
-        let preparing = n.is_some_and(|n| !n.speaking && !n.paused) || r.restart_at.is_some();
+        // Also while read-aloud waits for the translation.
+        let preparing = n.is_some_and(|n| !n.speaking && !n.paused) || r.restart_at.is_some() || r.narrate_after.is_some();
         let speaking = n.is_some_and(|n| n.speaking && !n.paused);
-        let active = n.is_some() || r.restart_at.is_some();
+        let active = n.is_some() || r.restart_at.is_some() || r.narrate_after.is_some();
         let installing = *self.installing.lock().unwrap();
-        let (name, desc) = tts::voice_label(self.prefs.voice);
+        let (name, desc) = tts::voice_label(self.reading_voice());
         let (va, vb) = cover_colors(&name);
         let progress = r.progress();
         let t = *t;
@@ -594,7 +795,13 @@ impl Fander {
                         )
                         .child(progress_bar(progress as f32, t.primary, t.surface_top, 4.)),
                 )
-                .child(div().flex_1())
+                // Read-aloud off: the bar is reading progress plus a way to turn read-aloud on in place.
+                .when(!self.prefs.read_aloud, |d| {
+                    d.child(div().flex_1()).child(
+                        tonal_button("r-tts-on", Some(icon::HEADPHONES), "Read aloud", &t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(true, cx))),
+                    )
+                })
+                .when(self.prefs.read_aloud, |d| d.child(div().flex_1())
                 .child(
                     div()
                         .flex()
@@ -656,7 +863,7 @@ impl Fander {
                                 .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Speed, cx))),
                         )
                         .into_any_element(),
-                }),
+                })),
         )
     }
 
@@ -713,6 +920,7 @@ impl Fander {
         let (title, body, key) = match panel {
             Panel::Contents => ("Contents", self.contents(t, cx).into_any_element(), "sheet-toc"),
             Panel::Voices => ("Voice", self.voice_list(t, cx).into_any_element(), "sheet-voice"),
+            Panel::Translate => ("Translate", self.translate_list(t, cx).into_any_element(), "sheet-tr"),
             _ => ("Text & layout", self.typography(t, cx).into_any_element(), "sheet-type"),
         };
         let slide = if t.reduce_motion { 0. } else { 48. };
@@ -962,6 +1170,127 @@ impl Fander {
             })
     }
 
+    /// Over the page while its chapter is translated (it's never shown half done): progress, and
+    /// how many chapters to translate ahead so the next ones are ready when the reader gets there.
+    fn translating_dialog(&self, t: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use crate::theme::AHEAD_CHOICES;
+        let r = self.reader.as_ref()?;
+        let tr = r.translation.as_ref().filter(|tr| !tr.finished)?;
+        let t = *t;
+        let weak = cx.entity().downgrade();
+        let choices = AHEAD_CHOICES
+            .iter()
+            .map(|&(n, label)| {
+                let weak = weak.clone();
+                let h: Handler = Rc::new(move |_, cx| {
+                    weak.update(cx, |this, cx| this.set_translate_ahead(n, cx)).ok();
+                });
+                (SharedString::from(label), self.prefs.translate_ahead == n, h)
+            })
+            .collect();
+        let (bar, status) = match tr.total {
+            0 => (progress_indeterminate("tr-ind", &t), "Getting the translator ready…".to_string()),
+            total => (progress_bar(tr.done as f32 / total as f32, t.primary, t.surface_top, 6.).into_any_element(), format!("{}%", tr.done * 100 / total)),
+        };
+        let rise = if t.reduce_motion { 0. } else { 12. };
+        Some(
+            div().id("tr-scrim").absolute().inset_0().flex().items_center().justify_center().bg(alpha(t.bg, 0.6)).occlude().child(
+                div()
+                    .w(px(460.))
+                    .p_6()
+                    .rounded(px(28.))
+                    .bg(t.surface_hi)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(icon(icon::TRANSLATE, 24., t.primary))
+                            .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(format!("Translating into {}", crate::pages::languages::lang_name(tr.to)))),
+                    )
+                    .child(div().text_size(px(14.)).text_color(t.muted).child(format!(
+                        "{}. It opens as soon as the whole chapter is ready; translation runs on this computer.",
+                        r.original.chapters[tr.chapter].title
+                    )))
+                    .child(div().flex().flex_col().gap_2().child(bar).child(div().text_size(px(12.)).text_color(t.muted).child(status)))
+                    .child(div().h(px(1.)).bg(t.border))
+                    .child(group_label("Translate ahead while you read", &t))
+                    .child(segmented("tr-ahead", choices, &t))
+                    .child(div().text_size(px(12.)).text_color(t.muted).child("The next chapters are translated in the background, so they open instantly when you get there."))
+                    .child(
+                        div().flex().justify_end().child(
+                            text_button("tr-cancel", None, "Show the original", &t).on_click(cx.listener(|this, _, _, cx| this.set_translation(None, cx))),
+                        ),
+                    )
+                    .with_animation("tr-in", Animation::new(Duration::from_millis(220)).with_easing(ease_out), move |d, p| d.opacity(p).relative().top(px(rise * (1. - p)))),
+            ),
+        )
+    }
+
+    /// Translate sheet: the original, or one of the user's languages.
+    fn translate_list(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::pages::languages::lang_name;
+        let t = *t;
+        let r = self.reader.as_ref().unwrap();
+        let current = r.translation.as_ref().map(|tr| tr.to);
+        let installing = *self.tr_installing.lock().unwrap();
+        let row = |to: Option<&'static str>, title: String, desc: String, enabled: bool, cx: &mut Context<Self>| {
+            let selected = current == to;
+            let hover = t.surface_hi;
+            div()
+                .id(SharedString::from(format!("tr-{}", to.unwrap_or("orig"))))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_5()
+                .py_3()
+                .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .when(!enabled, |d| d.opacity(0.5))
+                .when(selected, |d| d.bg(alpha(t.primary, 0.12)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
+                )
+                .child(div().w(px(20.)).flex_none().when(selected, |d| d.child(icon(icon::CHECK, 20., t.primary))))
+                .when(enabled, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_translation(to, cx);
+                        this.set_panel(Panel::None, cx);
+                    }))
+                })
+        };
+        let original = match r.lang {
+            Some(l) => format!("Original · {}", lang_name(l)),
+            None => "Original".into(),
+        };
+        let mut rows = vec![row(None, original, "As the author wrote it.".into(), true, cx).into_any_element()];
+        for code in self.prefs.languages.iter().filter_map(|c| translate::lang(c)).map(|l| l.code).filter(|c| Some(*c) != r.lang) {
+            let possible = r.lang.is_none_or(|f| translate::can_translate(f, code));
+            let desc = match installing {
+                _ if !possible => format!("Not available from {} yet.", lang_name(r.lang.unwrap_or("en"))),
+                Some((c, pct)) if c == code => format!("Downloading… {pct}%"),
+                _ if translate::model_installed(code) => "Offline. Each chapter opens once it's fully translated.".into(),
+                _ => format!("Downloads the translation first (~{} MB, once).", translate::MODEL_MB),
+            };
+            rows.push(row(Some(code), lang_name(code).into(), desc, possible, cx).into_any_element());
+        }
+        div()
+            .flex()
+            .flex_col()
+            .pb_4()
+            .child(div().px_5().pt_4().pb_2().text_size(px(12.)).text_color(t.muted).child(
+                "Translation runs on this computer. Finished chapters are kept, so they open instantly next time. Add languages in Settings › Languages.",
+            ))
+            .children(rows)
+    }
+
     /// Voice picker (also used by Settings).
     pub(crate) fn voice_list(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *t;
@@ -1019,9 +1348,11 @@ impl Fander {
                 })
                 .child(div().w(px(20.)).flex_none().when(is_sel, |d| d.child(icon(icon::CHECK, 20., t.primary))))
         };
+        let mine = |v: &i32| self.prefs.languages.iter().any(|l| l == tts::voice_language(*v));
+        let recommended: Vec<i32> = tts::RECOMMENDED.into_iter().filter(mine).collect();
         let mut groups: Vec<(&'static str, Vec<i32>)> = vec![];
         // Recommended voices are listed once, at the top.
-        for v in (0..tts::VOICES.len() as i32).filter(|v| !tts::RECOMMENDED.contains(v)) {
+        for v in (0..tts::VOICES.len() as i32).filter(|v| !tts::RECOMMENDED.contains(v) && mine(v)) {
             let lang = tts::voice_label(v).1.split(" · ").next().unwrap_or("");
             match groups.iter_mut().find(|(l, _)| *l == lang) {
                 Some((_, vs)) => vs.push(v),
@@ -1033,10 +1364,10 @@ impl Fander {
             .flex_col()
             .pb_4()
             .child(div().px_5().pt_4().pb_2().text_size(px(12.)).text_color(t.muted).child(
-                "All voices run on this computer, no internet needed. Tap the speaker to hear one.",
+                "All voices run on this computer, no internet needed. Tap the speaker to hear one. Showing your languages (Settings › Languages).",
             ))
-            .child(div().px_5().pt_3().pb_1().child(group_label("Recommended", &t)))
-            .children(tts::RECOMMENDED.iter().map(|v| row("rec", *v, cx)))
+            .when(!recommended.is_empty(), |d| d.child(div().px_5().pt_3().pb_1().child(group_label("Recommended", &t))))
+            .children(recommended.into_iter().map(|v| row("rec", v, cx)))
             .children(groups.into_iter().map(|(lang, vs)| {
                 div()
                     .flex()

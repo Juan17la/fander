@@ -2,7 +2,7 @@
 //! tonal color roles derived from them: pastel seeds, light and dark.
 
 use fander_core::library::Library;
-use fander_core::tts;
+use fander_core::{translate, tts};
 use gpui::{Global, Hsla, Rgba, hsla, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,11 +72,19 @@ pub struct Prefs {
     pub width: f32,
     pub page_theme: PageTheme,
     pub mode: ReadMode,
+    pub read_aloud: bool,
     pub voice: i32,
     pub speed: f32,
     pub auto_continue: bool,
     pub reduce_motion: bool,
+    /// Languages the user reads and listens in (codes from `translate::LANGS`), never empty.
+    pub languages: Vec<String>,
+    /// Chapters after the current one to translate in the background (one of `AHEAD_CHOICES`).
+    pub translate_ahead: usize,
 }
+
+/// What the translating dialog offers for "translate ahead"; same values on mobile.
+pub const AHEAD_CHOICES: [(usize, &str); 4] = [(0, "Off"), (1, "Next chapter"), (3, "Next 3"), (10, "Next 10")];
 
 impl Default for Prefs {
     fn default() -> Self {
@@ -92,10 +100,13 @@ impl Default for Prefs {
             width: 720.,
             page_theme: PageTheme::Auto,
             mode: ReadMode::Scroll,
+            read_aloud: true,
             voice: tts::DEFAULT_VOICE,
             speed: 1.0,
             auto_continue: true,
             reduce_motion: false,
+            languages: vec!["en".into()],
+            translate_ahead: 3,
         }
     }
 }
@@ -128,10 +139,15 @@ impl Prefs {
                 _ => PageTheme::Auto,
             },
             mode: if get("mode").as_deref() == Some("pages") { ReadMode::Pages } else { ReadMode::Scroll },
+            read_aloud: get("read_aloud").as_deref() != Some("0"),
             voice: (num("voice", d.voice as f32) as i32).clamp(0, tts::VOICES.len() as i32 - 1),
             speed: num("speed", 1.0).clamp(0.5, 2.0),
             auto_continue: get("auto_continue").as_deref() != Some("0"),
             reduce_motion: get("reduce_motion").as_deref() == Some("1"),
+            languages: Some(get("languages").unwrap_or_default().split(',').filter(|c| translate::lang(c).is_some()).map(String::from).collect::<Vec<_>>())
+                .filter(|l| !l.is_empty())
+                .unwrap_or(d.languages),
+            translate_ahead: get("translate_ahead").and_then(|v| v.parse().ok()).filter(|n| AHEAD_CHOICES.iter().any(|(c, _)| c == n)).unwrap_or(d.translate_ahead),
         }
     }
 
@@ -165,10 +181,13 @@ impl Prefs {
                 .into(),
             ),
             ("mode", if self.mode == ReadMode::Pages { "pages" } else { "scroll" }.into()),
+            ("read_aloud", if self.read_aloud { "1" } else { "0" }.into()),
             ("voice", self.voice.to_string()),
             ("speed", self.speed.to_string()),
             ("auto_continue", if self.auto_continue { "1" } else { "0" }.into()),
             ("reduce_motion", if self.reduce_motion { "1" } else { "0" }.into()),
+            ("languages", self.languages.join(",")),
+            ("translate_ahead", self.translate_ahead.to_string()),
         ];
         for (k, v) in pairs {
             let _ = lib.set_setting(k, &v);

@@ -1,0 +1,940 @@
+// Reader: one chapter at a time, read aloud with the spoken sentence highlighted.
+// Mirrors crates/desktop/src/pages/reader.rs (narration, auto-continue, restart on voice/speed change,
+// progress saving). Double-tap a sentence to read from it, as double-click does on desktop.
+// Pages layout: swipe, or tap the left/right edge, to turn one screen at a time (desktop page_turn).
+
+import 'dart:async';
+
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+
+import '../app_state.dart';
+import '../media.dart';
+import '../src/rust/api/fander.dart';
+import '../theme.dart';
+import '../widgets.dart';
+import 'languages.dart';
+import 'reader_sheets.dart';
+
+/// Everything in the reader, sheets included, takes the page colors (as desktop's `for_page`).
+class ReaderPage extends StatelessWidget {
+  const ReaderPage({super.key, required this.entry});
+  final BookEntry entry;
+
+  @override
+  Widget build(BuildContext context) => Theme(data: Palette.of(context).forPage().toThemeData(), child: _Reader(entry: entry));
+}
+
+class _Reader extends StatefulWidget {
+  const _Reader({required this.entry});
+  final BookEntry entry;
+
+  @override
+  State<_Reader> createState() => _ReaderPageState();
+}
+
+/// A read-aloud run over one chapter.
+class _Narration {
+  _Narration(this.job, this.chapter, this.items);
+  final int job, chapter;
+  final List<NarrationItem> items;
+  int? current = 0; // highlight the start right away, before the first audio is ready
+  bool paused = false;
+  bool speaking = false; // audio has started; until then the play button shows a spinner
+}
+
+class _ReaderPageState extends State<_Reader> {
+  late AppState _app;
+  Book? _book;
+  List<String> _titles = [];
+  List<int> _offsets = [0]; // blocks before each chapter; last = total
+  List<BlockView> _blocks = [];
+  int _chapter = 0;
+  String? _error;
+
+  var _scroll = ItemScrollController();
+  var _positions = ItemPositionsListener.create();
+  var _scrollBy = ScrollOffsetController();
+  double _viewport = 600; // list height, for the Pages step
+
+  /// Bottom of the list hidden by the floating player bar (measured on a 360dp phone).
+  double get _playerSpace => _tts ? 145.0 : 0; // read-aloud off: the bar hides itself
+  int _initialBlock = 0;
+
+  _Narration? _nar;
+  (int, NarrationItem)? _resume; // (chapter, item): where Play and voice/speed changes pick up again
+  Timer? _poll, _restart, _saveTimer, _barTimer;
+  bool _tts = false; // read-aloud starts off on every visit; the bar's Read aloud button turns it on for this one
+  bool _barHidden = false; // read-aloud off: progress bar hides after a few idle seconds, a tap brings it back
+  (int, int) _saved = (-1, -1);
+
+  // Translation (desktop's `Translation`): the chapter on screen, translated a few blocks at a time.
+  String? _lang; // language the book is written in, if recognized
+  String? _to; // translating into; null shows the original
+  int _trJob = -1, _trChapter = -1, _trDone = 0, _trTotal = 0; // sentences, for the dialog
+  bool _trFinished = false; // the chapter is shown translated (all at once, never half)
+  Timer? _trPoll;
+  (int, int)? _narrateAfter; // read-aloud waits for the chapter's translation, then starts here
+
+  /// The voice that reads the page: the chosen one, unless the page is in a language it can't speak.
+  int get _voice {
+    final lang = _to ?? _lang;
+    return lang == null ? _app.prefs.voice : voiceFor(lang: lang, preferred: _app.prefs.voice);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _app = AppScope.of(context);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+    _showBar();
+  }
+
+  void _showBar() {
+    _barTimer?.cancel();
+    if (_barHidden) setState(() => _barHidden = false);
+    _barTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && !_tts) setState(() => _barHidden = true);
+    });
+  }
+
+  Future<void> _open() async {
+    try {
+      final book = await openBook(path: widget.entry.path, title: widget.entry.title);
+      final counts = book.blockCounts();
+      _offsets = [0];
+      for (final c in counts) {
+        _offsets.add(_offsets.last + c);
+      }
+      _book = book;
+      _lang = book.language();
+      _titles = book.chapterTitles();
+      _saved = (widget.entry.chapter, widget.entry.block);
+      await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
+      // Lock screen, notification and headset buttons drive this reader.
+      media.controls = (
+        play: () => _nar?.paused ?? true ? _togglePlay() : null,
+        pause: () => _nar != null && !_nar!.paused ? _togglePlay() : null,
+        next: () => _step(1),
+        previous: () => _step(-1),
+        stop: _stop,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    }
+  }
+
+  /// Shows `chapter` starting at `block`. A fresh list (and controllers) per chapter keeps jumps exact.
+  Future<void> _load(int chapter, int block) async {
+    final blocks = await _book!.chapter(index: chapter, translated: false);
+    if (!mounted) return;
+    setState(() {
+      _chapter = chapter;
+      _blocks = blocks;
+      _initialBlock = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
+      _scroll = ItemScrollController();
+      _scrollBy = ScrollOffsetController();
+      _positions = ItemPositionsListener.create()..itemPositions.addListener(_scheduleSave);
+    });
+    if (_to != null) _translate(chapter); // after the original is set, so the translation replaces it
+  }
+
+  int get _topBlock {
+    final visible = _positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    return visible.isEmpty ? _initialBlock : visible.map((p) => p.index).reduce((a, b) => a < b ? a : b);
+  }
+
+  double get _progress => _offsets.length < 2 ? 0 : ((_offsets[_chapter] + _topBlock) / (_offsets.last < 1 ? 1 : _offsets.last)).clamp(0.0, 1.0);
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 800), _saveProgress);
+  }
+
+  void _saveProgress() {
+    if (_book == null) return;
+    final pos = (_chapter, _topBlock);
+    if (pos == _saved) return;
+    _saved = pos;
+    setProgress(id: widget.entry.id, chapter: pos.$1, block: pos.$2, progress: _progress);
+  }
+
+  // ---------- chapters ----------
+
+  Future<void> _jumpToChapter(int chapter, [int block = 0]) async {
+    if (chapter < 0 || chapter >= _titles.length) return;
+    _stop();
+    await _load(chapter, block);
+    _saveProgress();
+  }
+
+  /// Pages layout: one screen forward/back, crossing into the next/previous chapter at the ends.
+  void _pageTurn(int dir) {
+    final pos = _positions.itemPositions.value;
+    if (pos.isEmpty || _blocks.isEmpty) return;
+    // Text shows above the floating player bar; one line repeats so the eye finds its place.
+    final line = _app.prefs.fontSize * _app.prefs.lineHeight;
+    final step = (_viewport - _playerSpace - line).clamp(100.0, double.infinity);
+    final duration = _app.prefs.reduceMotion ? const Duration(milliseconds: 1) : const Duration(milliseconds: 260);
+    if (dir > 0) {
+      final atEnd = pos.any((p) => p.index == _blocks.length - 1 && p.itemTrailingEdge * _viewport <= _viewport - _playerSpace);
+      if (atEnd) {
+        if (_chapter + 1 < _titles.length) _jumpToChapter(_chapter + 1);
+        return;
+      }
+      _scrollBy.animateScroll(offset: step, duration: duration, curve: Curves.easeOutCubic);
+    } else {
+      final atTop = pos.any((p) => p.index == 0 && p.itemLeadingEdge >= -0.001);
+      if (atTop) {
+        if (_chapter > 0) _jumpToChapter(_chapter - 1, 1 << 30); // clamped to the last block
+        return;
+      }
+      _scrollBy.animateScroll(offset: -step, duration: duration, curve: Curves.easeOutCubic);
+    }
+  }
+
+  // ---------- read-aloud ----------
+
+  /// Reads aloud from `from` (UTF-16) of `block`; while the chapter is being translated, from
+  /// the moment it's done (desktop `narrate_from`).
+  Future<void> _narrateFrom(int block, int from) async {
+    if (_to != null && (_trChapter != _chapter || !_trFinished)) {
+      setState(() => _narrateAfter = (block, from)); // `_trTick` starts it
+      return;
+    }
+    if (_narrateAfter != null) setState(() => _narrateAfter = null);
+    if (!voiceModelInstalled()) {
+      final ok = await _app.installVoices();
+      if (!ok) {
+        _snack(_app.installError != null ? 'Voice download failed: ${errorText(_app.installError!)}' : 'Voices are still downloading');
+        return;
+      }
+    }
+    _restart?.cancel();
+    _restart = null;
+    final items = _book!.narration(chapter: _chapter, block: block, from: from, translated: _to != null);
+    if (items.isEmpty || !mounted) return;
+    final job = await speak(items: [for (final i in items) i.text], voice: _voice, speed: _app.prefs.speed);
+    setState(() {
+      _nar = _Narration(job, _chapter, items);
+      _resume = (_chapter, items.first);
+    });
+    _publish();
+    _reveal(items.first.block);
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick());
+  }
+
+  void _tick() {
+    final n = _nar;
+    if (n == null || !mounted) return;
+    final s = speakState();
+    if (s.job != n.job) return; // update from a run already replaced
+    if (s.error != null) {
+      _stop();
+      return _snack('Read-aloud error: ${s.error}');
+    }
+    if (s.finished) {
+      // Chapter done: continue with the next one, like an audiobook.
+      _poll?.cancel();
+      setState(() => _nar = null);
+      final next = n.chapter + 1;
+      if (_app.prefs.autoContinue && next < _titles.length) {
+        _load(next, 0).then((_) => _narrateFrom(0, 0));
+      } else {
+        media.hide();
+      }
+      return;
+    }
+    final playing = s.playing;
+    if (playing != null && (!n.speaking || playing != n.current)) {
+      final started = !n.speaking;
+      setState(() {
+        n.speaking = true;
+        n.current = playing;
+        _resume = (n.chapter, n.items[playing]);
+      });
+      if (started) _publish();
+      _reveal(n.items[playing].block);
+    }
+  }
+
+  /// Scrolls `block` into view if it isn't already.
+  void _reveal(int block) {
+    final visible = _positions.itemPositions.value.where((p) => p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1).map((p) => p.index);
+    if (visible.contains(block) || !_scroll.isAttached) return;
+    if (_app.prefs.reduceMotion) {
+      _scroll.jumpTo(index: block, alignment: 0.15);
+    } else {
+      _scroll.scrollTo(index: block, alignment: 0.15, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _togglePlay() {
+    if (!_tts) return;
+    if (_nar == null && _narrateAfter != null) return setState(() => _narrateAfter = null); // stop waiting
+    final n = _nar;
+    if (n != null) {
+      setState(() => n.paused = !n.paused);
+      setPaused(paused: n.paused);
+      _publish();
+      return;
+    }
+    // Resume where reading stopped if that spot is on screen; else from the top of the page.
+    final top = _topBlock;
+    final r = _resume;
+    if (r != null && r.$1 == _chapter && r.$2.block >= top && r.$2.block < top + 20) {
+      _narrateFrom(r.$2.block, r.$2.span.start);
+    } else {
+      _narrateFrom(top, 0);
+    }
+  }
+
+  void _stop() {
+    _poll?.cancel();
+    _restart?.cancel();
+    _restart = null;
+    _narrateAfter = null;
+    stopSpeaking();
+    media.hide();
+    if (mounted) setState(() => _nar = null);
+  }
+
+  void _step(int delta) {
+    final n = _nar;
+    if (n == null) return;
+    final i = ((n.current ?? 0) + delta).clamp(0, n.items.length - 1);
+    final item = n.items[i];
+    _narrateFrom(item.block, item.span.start);
+  }
+
+  /// Voice or speed changed: cut the audio now, pick up from the same sentence shortly after.
+  void _restartNarration() {
+    if (_nar == null && _restart == null) return;
+    _poll?.cancel();
+    stopSpeaking();
+    setState(() => _nar = null);
+    _restart?.cancel();
+    _restart = Timer(const Duration(milliseconds: 700), () async {
+      _restart = null;
+      final r = _resume;
+      if (r == null) return;
+      if (r.$1 != _chapter) await _load(r.$1, r.$2.block);
+      await _narrateFrom(r.$2.block, r.$2.span.start);
+    });
+    setState(() {});
+    _publish();
+  }
+
+  void _setVoice(int voice) {
+    _app.updatePrefs((p) => p.voice = voice);
+    if (_nar != null || _restart != null) {
+      _restartNarration();
+    } else {
+      warmUp(voice: _voice);
+    }
+  }
+
+  // ---------- translation ----------
+
+  /// Shows the book translated into `to` (downloading that model first if needed), or the original.
+  Future<void> _setTranslation(String? to) async {
+    if (to == _to) return;
+    _stop();
+    if (to != null && !translationInstalled(lang: to)) {
+      _snack('Downloading the translation into ${langName(to)}…');
+      final error = await _app.installTranslation(to);
+      if (error != null) return _snack('Translation download failed: ${errorText(error)}');
+      if (!mounted) return;
+    }
+    _trPoll?.cancel();
+    stopTranslating();
+    final blocks = await _book!.chapter(index: _chapter, translated: false);
+    if (!mounted) return;
+    setState(() {
+      _to = to;
+      _blocks = blocks;
+    });
+    if (to != null) _translate(_chapter);
+  }
+
+  /// Translates `chapter` (shown once it's all done) and the next ones in the background.
+  void _translate(int chapter) {
+    setState(() {
+      _trChapter = chapter;
+      _trDone = _trTotal = 0;
+      _trFinished = false;
+    });
+    _trJob = _book!.translateChapter(index: chapter, to: _to!);
+    _book!.translateAhead(index: chapter, count: _app.prefs.translateAhead, to: _to!);
+    _trPoll?.cancel();
+    _trPoll = Timer.periodic(const Duration(milliseconds: 250), (_) => _trTick());
+    _trTick(); // a cached chapter is finished already: show it without a flash of the dialog
+  }
+
+  Future<void> _trTick() async {
+    final s = translateState();
+    if (s.job != _trJob || !mounted || _trFinished) return;
+    if (s.error != null) {
+      _trPoll?.cancel();
+      _snack('Translation error: ${s.error}');
+      return _setTranslation(null);
+    }
+    if (!s.finished) {
+      if ((s.done, s.total) != (_trDone, _trTotal)) {
+        setState(() {
+          _trDone = s.done;
+          _trTotal = s.total;
+        });
+      }
+      return;
+    }
+    _trPoll?.cancel();
+    _trFinished = true; // before the await, so a second tick doesn't do this twice
+    final blocks = await _book!.chapter(index: _chapter, translated: true);
+    if (!mounted || s.job != _trJob) return;
+    setState(() => _blocks = blocks);
+    final after = _narrateAfter;
+    _narrateAfter = null;
+    if (after != null) _narrateFrom(after.$1, after.$2);
+  }
+
+  void _setTranslateAhead(int n) {
+    _app.updatePrefs((p) => p.translateAhead = n);
+    if (_to != null) _book!.translateAhead(index: _chapter, count: n, to: _to!);
+  }
+
+  /// Over the page while its chapter is translated: progress, and how many chapters to translate
+  /// ahead so the next ones are ready when the reader gets there (desktop `translating_dialog`).
+  Widget _translatingDialog(Palette t) => Positioned.fill(
+        child: ColoredBox(
+          color: t.pageBg.withValues(alpha: 0.7),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Material(
+                color: Color.lerp(t.pageBg, t.pageText, 0.08),
+                elevation: 8,
+                borderRadius: BorderRadius.circular(28),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      AppIcon(Ic.translate, size: 24, color: t.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text('Translating into ${langName(_to!)}', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.pageText)),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    Text(
+                      "${_titles[_trChapter.clamp(0, _titles.length - 1)]}. It opens as soon as the whole chapter is ready; translation runs on this phone.",
+                      style: TextStyle(fontSize: 14, height: 1.4, color: t.pageMuted),
+                    ),
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: _trTotal == 0 ? null : _trDone / _trTotal,
+                        minHeight: 6,
+                        color: t.primary,
+                        backgroundColor: t.pageText.withValues(alpha: 0.1),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(_trTotal == 0 ? 'Getting the translator ready…' : '${_trDone * 100 ~/ _trTotal}%', style: TextStyle(fontSize: 12, color: t.pageMuted)),
+                    const Divider(height: 32),
+                    Text('Translate ahead while you read', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.pageText)),
+                    const SizedBox(height: 10),
+                    SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      segments: [for (final (n, label) in Prefs.aheadChoices) ButtonSegment(value: n, label: Text(label))],
+                      selected: {_app.prefs.translateAhead},
+                      onSelectionChanged: (s) => _setTranslateAhead(s.first),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'The next chapters are translated in the background, so they open instantly when you get there.',
+                      style: TextStyle(fontSize: 12, color: t.pageMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => _setTranslation(null), child: const Text('Show the original'))),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  void _openTranslate() => _openSheet((ctx) {
+        final t = Palette.of(ctx);
+        final installing = _app.translationInstalling;
+        Widget option(String? to, String title, String desc, bool enabled) => ListTile(
+              enabled: enabled,
+              selected: _to == to,
+              selectedTileColor: t.primary.withValues(alpha: 0.12),
+              title: Text(title, style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+              subtitle: Text(desc, style: TextStyle(fontSize: 12, color: t.muted)),
+              trailing: SizedBox(width: 24, child: _to == to ? AppIcon(Ic.check, size: 20, color: t.primary) : null),
+              onTap: () {
+                Navigator.pop(ctx);
+                _setTranslation(to);
+              },
+            );
+        return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 24), children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Translate', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.text)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              'Translation runs on this phone. Finished chapters are kept, so they open instantly next time. Add languages in Settings › Languages.',
+              style: TextStyle(fontSize: 12, color: t.muted),
+            ),
+          ),
+          option(null, _lang == null ? 'Original' : 'Original · ${langName(_lang!)}', 'As the author wrote it.', true),
+          for (final code in _app.prefs.languages.where((c) => c != _lang))
+            if (_lang != null && !canTranslate(from: _lang!, to: code))
+              option(code, langName(code), 'Not available from ${langName(_lang!)} yet.', false)
+            else
+              option(
+                code,
+                langName(code),
+                installing?.$1 == code
+                    ? 'Downloading… ${installing!.$2}%'
+                    : translationInstalled(lang: code)
+                        ? 'Offline, translated a few paragraphs at a time.'
+                        : 'Downloads the translation first (~${translationModelMb()} MB, once).',
+                installing == null || installing.$1 == code,
+              ),
+        ]);
+      });
+
+  void _setSpeed(double speed) {
+    _app.updatePrefs((p) => p.speed = (speed * 20).round() / 20);
+    _restartNarration();
+  }
+
+  void _previewVoice(int voice) => _nar != null ? _setVoice(voice) : previewVoice(voice, _app.prefs.speed);
+
+  /// Mirrors narration into the media session (lock screen, notification, headset).
+  void _publish() {
+    final n = _nar;
+    if (n == null && _restart == null) return;
+    media.show(
+      chapter: _titles[n?.chapter ?? _chapter],
+      book: widget.entry.title,
+      voice: voices()[_voice].name,
+      playing: n == null || !n.paused,
+      preparing: n == null || !n.speaking,
+    );
+  }
+
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _restart?.cancel();
+    _saveTimer?.cancel();
+    _barTimer?.cancel();
+    _trPoll?.cancel();
+    releaseVoice(); // stops, and frees the ~400 MB voice model until the next book opens
+    releaseTranslator(); // and the ~300 MB translation model
+    media.controls = null;
+    media.hide();
+    _saveProgress();
+    _app.refreshBooks();
+    super.dispose();
+  }
+
+  // ---------- UI ----------
+
+  /// The highlighted sentence for this chapter, if any (also while a voice change is pending).
+  (int, Span)? get _mark {
+    final n = _nar;
+    if (n != null && n.current != null && n.chapter == _chapter) {
+      final it = n.items[n.current!];
+      return (it.block, it.span);
+    }
+    final r = _resume;
+    if (_restart != null && r != null && r.$1 == _chapter) return (r.$2.block, r.$2.span);
+    return null;
+  }
+
+  void _openSheet(Widget Function(BuildContext) builder) =>
+      showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true, builder: builder);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final p = _app.prefs;
+    final pageSurface = Color.lerp(t.pageBg, t.pageText, 0.08)!;
+    final title = _titles.isEmpty ? widget.entry.title : _titles[_chapter];
+    final mark = _mark;
+
+    // 42dp wide (48 tall) so five actions still leave the chapter title readable on a phone.
+    Widget iconBtn(String icon, String tip, VoidCallback? onTap) => IconButton(
+          onPressed: onTap,
+          tooltip: tip,
+          style: IconButton.styleFrom(minimumSize: const Size(42, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap, padding: EdgeInsets.zero),
+          icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
+        );
+
+    final body = _error != null
+        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
+        : _book == null
+            ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
+            : ScrollablePositionedList.builder(
+                key: ValueKey(_chapter),
+                itemScrollController: _scroll,
+                itemPositionsListener: _positions,
+                scrollOffsetController: _scrollBy,
+                // Pages: no free scrolling; swipes and edge taps turn the page instead.
+                physics: p.mode == ReadMode.pages ? const NeverScrollableScrollPhysics() : null,
+                initialScrollIndex: _initialBlock,
+                padding: const EdgeInsets.fromLTRB(22, 12, 22, 180),
+                itemCount: _blocks.length,
+                itemBuilder: (_, i) => Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: p.width),
+                    child: _BlockText(
+                      block: _blocks[i],
+                      prefs: p,
+                      mark: mark != null && mark.$1 == i ? mark.$2 : null,
+                      markColor: t.secondary.withValues(alpha: 0.32),
+                      text: t.pageText,
+                      muted: t.pageMuted,
+                      onDoubleTap: (offset) {
+                        _stop();
+                        _narrateFrom(i, offset);
+                      },
+                    ),
+                  ),
+                ),
+              );
+
+    return Scaffold(
+      backgroundColor: t.pageBg,
+      appBar: AppBar(
+        backgroundColor: t.pageBg,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: t.pageText,
+        titleSpacing: 0,
+        leading: iconBtn(Ic.arrowLeft, 'Back', () => Navigator.pop(context)),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: t.pageMuted)),
+          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: t.pageText)),
+        ]),
+        actions: [
+          iconBtn(Ic.caretLeft, 'Previous chapter', _book == null || _chapter == 0 ? null : () => _jumpToChapter(_chapter - 1)),
+          iconBtn(Ic.caretRight, 'Next chapter', _book == null || _chapter + 1 >= _titles.length ? null : () => _jumpToChapter(_chapter + 1)),
+          iconBtn(Ic.list, 'Contents', _titles.isEmpty ? null : () => _openSheet((_) => ContentsSheet(titles: _titles, current: _chapter, onPick: (c) {
+                Navigator.pop(context);
+                _jumpToChapter(c);
+              }))),
+          iconBtn(Ic.translate, _to == null ? 'Translate' : 'Translated into ${langName(_to!)}', _book == null ? null : _openTranslate),
+          iconBtn(Ic.textAa, 'Text & layout', () => _openSheet((_) => const TypographySheet())),
+        ],
+      ),
+      body: Stack(children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: _showBar, // a tap on the text (not the page-turn edges) shows the progress bar again
+            child: LayoutBuilder(builder: (context, c) {
+            _viewport = c.maxHeight;
+            if (p.mode != ReadMode.pages || _book == null) return body;
+            Widget edge(int dir) => Semantics(
+                  button: true,
+                  label: dir > 0 ? 'Next page' : 'Previous page',
+                  child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pageTurn(dir)),
+                );
+            return GestureDetector(
+              onHorizontalDragEnd: (d) {
+                final v = d.primaryVelocity ?? 0;
+                if (v.abs() > 200) _pageTurn(v < 0 ? 1 : -1); // swipe left = next page
+              },
+              child: Stack(children: [
+                Positioned.fill(child: body),
+                Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(-1)),
+                Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(1)),
+              ]),
+            );
+          }),
+          ),
+        ),
+        if (_book != null && (_tts || !_barHidden))
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(top: false, child: _playerBar(t, pageSurface)),
+          ),
+        if (_book != null && _to != null && !_trFinished) _translatingDialog(t),
+      ]),
+    );
+  }
+
+  Widget _playerBar(Palette t, Color surface) {
+    final n = _nar;
+    // Also while read-aloud waits for the translation.
+    final active = n != null || _restart != null || _narrateAfter != null;
+    final preparing = (n != null && !n.speaking && !n.paused) || _restart != null || _narrateAfter != null;
+    final speaking = n != null && n.speaking && !n.paused;
+    final v = voices()[_voice];
+    final (va, vb) = coverColors(v.name);
+    final progress = _progress;
+    final installing = _app.installing;
+    final speed = _app.prefs.speed;
+
+    Widget control(String icon, String tip, VoidCallback onTap, {bool visible = true}) => Opacity(
+          opacity: visible ? 1 : 0.38,
+          child: IconButton(onPressed: visible ? onTap : null, tooltip: tip, visualDensity: VisualDensity.compact, icon: AppIcon(icon, size: 22, color: t.pageText)),
+        );
+
+    return Material(
+      color: surface,
+      elevation: 6,
+      shadowColor: const Color(0x55000000),
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                  installing != null ? 'Downloading voices… $installing%' : 'Chapter ${_chapter + 1} of ${_titles.length}',
+                  style: TextStyle(fontSize: 13, color: t.pageMuted),
+                ),
+              ),
+              Text('${(progress * 100).round()}%', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: t.pageText)),
+              // Read-aloud off: turn it on right here, without leaving the story.
+              if (!_tts) ...[
+                const SizedBox(width: 12),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () {
+                    setState(() => _tts = true);
+                    if (voiceModelInstalled()) unawaited(warmUp(voice: _voice));
+                  },
+                  icon: AppIcon(Ic.headphones, size: 18, color: t.onSecondaryContainer),
+                  label: const Text('Read aloud'),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: installing != null ? (installing == 0 ? null : installing / 100) : progress,
+                minHeight: 4,
+                color: t.primary,
+                backgroundColor: Color.lerp(surface, t.pageText, 0.12),
+              ),
+            ),
+          ),
+          if (_tts) ...[
+            const SizedBox(height: 6),
+            Row(children: [
+            // Voice chip: initial (or live bars) in the voice's own colors.
+            Semantics(
+              button: true,
+              label: 'Voice: ${v.name}',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: () => _openSheet((_) => VoiceSheet(reading: _nar != null, onPick: _setVoice, onPreview: _previewVoice)),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: va,
+                    child: speaking ? AppIcon(Ic.waveform, size: 20, color: vb) : Text(v.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb)),
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            control(Ic.skipBack, 'Previous sentence', () => _step(-1), visible: active),
+            const SizedBox(width: 4),
+            Semantics(
+              button: true,
+              label: speaking ? 'Pause' : 'Read aloud',
+              child: Material(
+                color: t.primaryContainer,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: installing != null ? null : _togglePlay,
+                  child: SizedBox.square(
+                    dimension: 56,
+                    child: Center(
+                      child: preparing
+                          ? SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2.5, color: t.onPrimaryContainer))
+                          : AppIcon(speaking ? Ic.pause : Ic.play, size: 24, color: t.onPrimaryContainer),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            control(Ic.skipForward, 'Next sentence', () => _step(1), visible: active),
+            const Spacer(),
+            if (active) control(Ic.stop, 'Stop', _stop),
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 8)),
+              onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
+              child: Text('${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold)),
+            ),
+            ]),
+          ] else
+            const SizedBox(height: 4),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Shown while the book is parsed (desktop's reader skeleton): "Opening <title>" over placeholder lines.
+class _OpeningSkeleton extends StatelessWidget {
+  const _OpeningSkeleton({required this.title, required this.width});
+  final String title;
+  final double width;
+
+  static const _lines = [0.42, 1.0, 0.97, 0.88, 1.0, 0.62, 0.0, 1.0, 0.94, 0.99, 0.71, 0.0, 0.96, 1.0, 0.83];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final bar = Color.lerp(t.pageBg, t.pageText, 0.08)!;
+    return Semantics(
+      label: 'Opening $title',
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 0),
+            child: LayoutBuilder(
+              builder: (_, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.primary)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Opening $title',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.pageText)),
+                  ),
+                ]),
+                const SizedBox(height: 24),
+                for (final (i, w) in _lines.indexed)
+                  Container(
+                    width: c.maxWidth * w,
+                    height: i == 0 ? 30 : 16,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(color: w == 0 ? null : bar, borderRadius: BorderRadius.circular(6)),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One block of text: bold/italic runs plus the spoken-sentence highlight. Double-tap reads from the tapped sentence.
+class _BlockText extends StatefulWidget {
+  const _BlockText({required this.block, required this.prefs, required this.mark, required this.markColor, required this.text, required this.muted, required this.onDoubleTap});
+  final BlockView block;
+  final Prefs prefs;
+  final Span? mark;
+  final Color markColor, text, muted;
+  final void Function(int utf16Offset) onDoubleTap;
+
+  @override
+  State<_BlockText> createState() => _BlockTextState();
+}
+
+class _BlockTextState extends State<_BlockText> {
+  final _key = GlobalKey(); // to map a tap position to a text offset
+  Offset? _down;
+
+  @override
+  Widget build(BuildContext context) {
+    final (prefs, mark, markColor, text, muted) = (widget.prefs, widget.mark, widget.markColor, widget.text, widget.muted);
+    final size = prefs.fontSize;
+    final b = widget.block;
+    if (b.kind == BlockKind.rule) {
+      return Padding(padding: EdgeInsets.symmetric(vertical: size), child: Center(child: SizedBox(width: 64, child: Divider(color: muted))));
+    }
+    final heading = b.kind == BlockKind.heading;
+    final quote = b.kind == BlockKind.quote;
+    final style = TextStyle(
+      fontFamily: prefs.fontFamily,
+      fontSize: heading ? size * 1.45 : size,
+      height: heading ? 1.25 : prefs.lineHeight,
+      fontWeight: heading ? FontWeight.bold : FontWeight.normal,
+      fontStyle: quote ? FontStyle.italic : FontStyle.normal,
+      color: quote ? muted : text,
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: heading ? size * 1.2 : 0, bottom: heading ? size * 1.2 : size * 0.9, left: quote ? 24 : 0),
+      child: GestureDetector(
+        onDoubleTapDown: (d) => _down = d.localPosition,
+        onDoubleTap: () {
+          final para = _key.currentContext?.findRenderObject() as RenderParagraph?;
+          if (para == null || _down == null) return;
+          final at = para.getPositionForOffset(_down!).offset;
+          // Start from the tapped sentence (or the last one before the tap).
+          final s = b.sentences.lastWhere((s) => s.start <= at, orElse: () => b.sentences.isEmpty ? Span(start: 0, end: 0) : b.sentences.first);
+          widget.onDoubleTap(s.start);
+        },
+        child: Text.rich(TextSpan(style: style, children: runs(b, mark, markColor)), key: _key),
+      ),
+    );
+  }
+}
+
+/// Splits a block into spans at every style and highlight boundary (port of desktop `runs`).
+List<TextSpan> runs(BlockView b, Span? mark, Color markColor) {
+  final len = b.text.length;
+  final cuts = <int>{0, len};
+  for (final s in b.styles) {
+    cuts..add(s.span.start.clamp(0, len))..add(s.span.end.clamp(0, len));
+  }
+  if (mark != null) cuts..add(mark.start.clamp(0, len))..add(mark.end.clamp(0, len));
+  final points = cuts.toList()..sort();
+  final out = <TextSpan>[];
+  for (var i = 0; i + 1 < points.length; i++) {
+    final a = points[i], z = points[i + 1];
+    if (a == z) continue;
+    bool covers(Span s) => s.start <= a && z <= s.end;
+    final bold = b.styles.any((s) => s.bold && covers(s.span));
+    final italic = b.styles.any((s) => s.italic && covers(s.span));
+    final marked = mark != null && covers(mark);
+    out.add(TextSpan(
+      text: b.text.substring(a, z),
+      style: TextStyle(
+        fontWeight: bold ? FontWeight.bold : null,
+        fontStyle: italic ? FontStyle.italic : null,
+        backgroundColor: marked ? markColor : null,
+      ),
+    ));
+  }
+  return out;
+}

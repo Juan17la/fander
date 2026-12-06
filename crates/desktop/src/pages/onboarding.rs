@@ -1,9 +1,9 @@
 //! First-run onboarding: what Fander does (shown, not listed), name, colors, reading
-//! style, and the voice download before the user is inside a story.
+//! style, languages, and the voice download before the user is inside a story.
 
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
-use crate::theme::{AppTheme, FONTS, PAGE_THEMES, SWATCHES, Theme, alpha};
+use crate::theme::{AppTheme, SWATCHES, Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
 use fander_core::tts;
@@ -12,7 +12,7 @@ use gpui::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-const STEPS: usize = 6;
+const STEPS: usize = 7;
 
 pub struct OnboardingState {
     pub step: usize,
@@ -71,10 +71,16 @@ impl Fander {
                 "Continue",
             ),
             2 => ("Make it yours", "Pick two colors and a theme. You can change them any time in Settings.".into(), self.ob_colors(&t, cx).into_any_element(), "Continue"),
-            3 => ("How do you like to read?", "Font, page color and layout. The preview updates as you choose.".into(), self.ob_reading(&t, cx).into_any_element(), "Continue"),
+            3 => ("How do you like to read?", "Font, size, page color and layout. The preview updates as you choose.".into(), self.ob_reading(&t, cx).into_any_element(), "Continue"),
             4 => (
-                "Get the voices ready",
-                "54 natural voices that run on your computer, no internet needed afterwards. Download them now so they're ready when you open a story.".into(),
+                "Which languages do you read?",
+                "Pick every language you want stories in. Their voices come with the voice pack. To have stories translated into one, download its translation: about 300 MB each, only for the languages you pick. You can change this any time in Settings.".into(),
+                card(&t).flex().flex_col().children(self.language_rows(&t, cx)).into_any_element(),
+                "Continue",
+            ),
+            5 => (
+                "Read aloud, or just read?",
+                "54 natural voices that run on your computer, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.".into(),
                 self.ob_voice(&t, cx).into_any_element(),
                 "Continue",
             ),
@@ -116,7 +122,14 @@ impl Fander {
                     .child(div().flex().items_center().gap_3().child(icon(icon::MARK, 28., t.primary)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Fander")))
                     .child(steps),
             )
-            .child(div().flex_1().min_h_0().flex().items_center().justify_center().child(arrive(page, ("ob-step", step), &t)))
+            .child(
+                div()
+                    .id("ob-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().min_h_full().py_6().flex().items_center().justify_center().child(arrive(page, ("ob-step", step), &t))),
+            )
             .child(
                 div()
                     .flex()
@@ -126,7 +139,7 @@ impl Fander {
                     .pb_8()
                     .when(step > 0, |d| d.child(text_button("ob-back", Some(icon::BACK), "Back", &t).on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx)))))
                     .child(div().flex_1())
-                    .when(step == 1 || step == 4, |d| {
+                    .when(step == 1 || step == 5, |d| {
                         d.child(text_button("ob-skip", None, "Skip for now", &t).on_click(cx.listener(|this, _, _, cx| {
                             this.onboarding.step += 1;
                             cx.notify();
@@ -242,50 +255,10 @@ impl Fander {
             )
     }
 
+    /// A live preview over the same Text & layout controls as the reader and Settings (as on mobile).
     fn ob_reading(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let p = &self.prefs;
         let page = t.for_page();
-        let fonts = div().flex().gap_2().children(FONTS.iter().enumerate().map(|(i, (family, label))| {
-            let sel = p.font == i;
-            div()
-                .id(("ob-font", i))
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .py_3()
-                .rounded(px(16.))
-                .border_1()
-                .border_color(if sel { t.primary } else { t.border })
-                .when(sel, |d| d.bg(t.secondary_container).text_color(t.on_secondary_container))
-                .cursor_pointer()
-                .child(div().font_family(*family).text_size(px(24.)).child("Aa"))
-                .child(div().text_size(px(12.)).child(*label))
-                .on_click(cx.listener(move |this, _, _, cx| this.update_prefs(cx, |p| p.font = i)))
-        }));
-        let themes = div().flex().gap_2().children(PAGE_THEMES.iter().map(|(pt, label)| {
-            let (bg, fg) = t.page_swatch(*pt, p);
-            let (sel, pt) = (p.page_theme == *pt, *pt);
-            div()
-                .id(SharedString::from(format!("ob-pt-{label}")))
-                .flex_1()
-                .h(px(44.))
-                .rounded(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .bg(bg)
-                .text_color(fg)
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .border_2()
-                .border_color(if sel { t.primary } else { t.border })
-                .cursor_pointer()
-                .when(sel, |d| d.child(icon(icon::CHECK, 14., fg)))
-                .child(*label)
-                .on_click(cx.listener(move |this, _, _, cx| this.update_prefs(cx, |p| p.page_theme = pt)))
-        }));
         let preview = div()
             .p_5()
             .rounded(px(16.))
@@ -294,10 +267,10 @@ impl Fander {
             .border_color(page.border)
             .text_color(page.text)
             .font_family(p.font_family())
-            .text_size(px(18.))
-            .line_height(relative(1.65))
+            .text_size(px(p.font_size))
+            .line_height(relative(p.line_height))
             .child(DEMO[..2].join(" "));
-        card(t).p_6().flex().flex_col().gap_4().child(fonts).child(themes).child(preview)
+        div().flex().flex_col().gap_2().child(preview).child(card(t).child(self.typography(t, cx)))
     }
 
     fn ob_voice(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -315,6 +288,14 @@ impl Fander {
                     .items_center()
                     .gap_3()
                     .child(icon(icon::HEADPHONES, 26., t.primary))
+                    .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Use read-aloud"))
+                    .child(switch("ob-read-aloud", self.prefs.read_aloud, t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(!this.prefs.read_aloud, cx)))),
+            )
+            .when(self.prefs.read_aloud, |d| d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
                     .child(
                         div()
                             .flex_1()
@@ -343,6 +324,6 @@ impl Fander {
                     .flex()
                     .child(tonal_button("ob-dl", Some(icon::DOWNLOAD), "Download voices", t).on_click(cx.listener(|this, _, _, cx| this.install_model(cx))))
                     .into_any_element(),
-            })
+            }))
     }
 }
