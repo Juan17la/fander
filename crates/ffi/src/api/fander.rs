@@ -221,6 +221,49 @@ impl Book {
     pub fn chapter(&self, index: u32) -> Vec<BlockView> {
         self.doc.chapters.get(index as usize).map_or_else(Vec::new, |c| c.blocks.iter().map(block_view).collect())
     }
+
+    /// Blocks per chapter (for "% read" across the whole book).
+    #[frb(sync)]
+    pub fn block_counts(&self) -> Vec<u32> {
+        self.doc.chapters.iter().map(|c| c.blocks.len() as u32).collect()
+    }
+
+    /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
+    /// as the desktop does: rules skipped, the first sentence split at a clause break so audio starts sooner.
+    #[frb(sync)]
+    pub fn narration(&self, chapter: u32, block: u32, from: u32) -> Vec<NarrationItem> {
+        let Some(ch) = self.doc.chapters.get(chapter as usize) else { return vec![] };
+        let block = block as usize;
+        let mut out = vec![];
+        for (bi, b) in ch.blocks.iter().enumerate().skip(block) {
+            if b.kind == book::BlockKind::Rule {
+                continue;
+            }
+            let from = if bi == block { byte_at_utf16(&b.text, from as usize) } else { 0 };
+            for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
+                let pieces = if out.is_empty() {
+                    tts::quick_start_split(&b.text[s.clone()]).into_iter().map(|r| s.start + r.start..s.start + r.end).collect()
+                } else {
+                    vec![s]
+                };
+                for p in pieces {
+                    out.push(NarrationItem {
+                        block: bi as u32,
+                        span: Span { start: utf16_at(&b.text, p.start), end: utf16_at(&b.text, p.end) },
+                        text: b.text[p].replace('\n', " "),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// One spoken piece: where it is on the page and what the voice says.
+pub struct NarrationItem {
+    pub block: u32,
+    pub span: Span,
+    pub text: String,
 }
 
 fn block_view(b: &book::Block) -> BlockView {
@@ -243,6 +286,18 @@ fn utf16_at(text: &str, byte: usize) -> u32 {
     text[..byte].encode_utf16().count() as u32
 }
 
+/// Byte offset of UTF-16 offset `unit` in `text` (clamped to the end).
+fn byte_at_utf16(text: &str, unit: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in text.char_indices() {
+        if n >= unit {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    text.len()
+}
+
 // ---------- read-aloud ----------
 
 pub struct Voice {
@@ -259,6 +314,12 @@ pub fn voices() -> Vec<Voice> {
             Voice { id, name, description: description.into() }
         })
         .collect()
+}
+
+/// Voices rated best for long-form narration (listed first in the picker).
+#[frb(sync)]
+pub fn recommended_voices() -> Vec<i32> {
+    tts::RECOMMENDED.to_vec()
 }
 
 #[frb(sync)]
@@ -322,5 +383,31 @@ mod tests {
         assert_eq!(utf16_at(t, 2), 1); // é: 2 bytes, 1 unit
         assert_eq!(utf16_at(t, 6), 3); // 😀: 4 bytes, 2 units
         assert_eq!(utf16_at(t, t.len()), 4);
+        for b in [0, 2, 6, t.len()] {
+            assert_eq!(byte_at_utf16(t, utf16_at(t, b) as usize), b, "round trip at byte {b}");
+        }
+        assert_eq!(byte_at_utf16(t, 99), t.len());
+    }
+
+    #[test]
+    fn narration_starts_at_the_sentence() {
+        let doc = book::Document {
+            chapters: vec![book::Chapter {
+                title: "One".into(),
+                blocks: vec![
+                    book::Block { kind: book::BlockKind::Para, text: "Héllo there. Second one.".into(), styles: vec![] },
+                    book::Block { kind: book::BlockKind::Rule, text: String::new(), styles: vec![] },
+                    book::Block { kind: book::BlockKind::Para, text: "Next block.".into(), styles: vec![] },
+                ],
+            }],
+            ..Default::default()
+        };
+        let b = Book { doc };
+        let all: Vec<_> = b.narration(0, 0, 0).into_iter().map(|i| (i.block, i.text)).collect();
+        assert_eq!(all, [(0, "Héllo there.".into()), (0, "Second one.".into()), (2, "Next block.".into())]);
+        // UTF-16 offset 13 is the start of "Second" ("é" is one unit, two bytes).
+        let from_second = b.narration(0, 0, 13);
+        assert_eq!(from_second[0].text, "Second one.");
+        assert_eq!((from_second[0].span.start, from_second[0].span.end), (13, 24));
     }
 }

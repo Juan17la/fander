@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -53,6 +53,10 @@ Future<Book> openBook({required String path}) =>
 
 List<Voice> voices() => RustLib.instance.api.crateApiFanderVoices();
 
+/// Voices rated best for long-form narration (listed first in the picker).
+Int32List recommendedVoices() =>
+    RustLib.instance.api.crateApiFanderRecommendedVoices();
+
 bool voiceModelInstalled() =>
     RustLib.instance.api.crateApiFanderVoiceModelInstalled();
 
@@ -85,10 +89,21 @@ SpeakState speakState() => RustLib.instance.api.crateApiFanderSpeakState();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Book>>
 abstract class Book implements RustOpaqueInterface {
+  /// Blocks per chapter (for "% read" across the whole book).
+  Uint32List blockCounts();
+
   /// One chapter at a time, so a huge book never crosses the bridge whole.
   Future<List<BlockView>> chapter({required int index});
 
   List<String> chapterTitles();
+
+  /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
+  /// as the desktop does: rules skipped, the first sentence split at a clause break so audio starts sooner.
+  List<NarrationItem> narration({
+    required int chapter,
+    required int block,
+    required int from,
+  });
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Lookup>>
@@ -228,6 +243,31 @@ class DownloadProgress {
           runtimeType == other.runtimeType &&
           done == other.done &&
           total == other.total;
+}
+
+/// One spoken piece: where it is on the page and what the voice says.
+class NarrationItem {
+  final int block;
+  final Span span;
+  final String text;
+
+  const NarrationItem({
+    required this.block,
+    required this.span,
+    required this.text,
+  });
+
+  @override
+  int get hashCode => block.hashCode ^ span.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NarrationItem &&
+          runtimeType == other.runtimeType &&
+          block == other.block &&
+          span == other.span &&
+          text == other.text;
 }
 
 /// Half-open UTF-16 range.

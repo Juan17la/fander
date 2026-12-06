@@ -19,6 +19,32 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Voice-model download progress (0..100) while installing; null otherwise.
+  int? installing;
+  String? installError;
+
+  /// One-time voice download, shared by Settings and the reader's play button. Returns true when installed.
+  Future<bool> installVoices() async {
+    if (rust.voiceModelInstalled()) return true;
+    if (installing != null) return false;
+    installing = 0;
+    installError = null;
+    notifyListeners();
+    try {
+      await for (final p in rust.installVoiceModel()) {
+        if (p.total > 0) {
+          installing = p.done * 100 ~/ p.total;
+          notifyListeners();
+        }
+      }
+    } catch (e) {
+      installError = '$e';
+    }
+    installing = null;
+    notifyListeners();
+    return rust.voiceModelInstalled();
+  }
+
   /// Applies a change, repaints right away, then persists.
   Future<void> updatePrefs(void Function(Prefs p) change) async {
     change(prefs);
