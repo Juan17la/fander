@@ -53,8 +53,12 @@ impl Incoming {
     /// Downloads a story previously looked up with `source::fetch_info`.
     pub fn from_info(info: &source::StoryInfo, ao3_cookie: Option<&str>) -> Result<Self> {
         let bytes = source::download(info, ao3_cookie)?;
-        let doc = book::parse_epub(&bytes)?;
-        let mut inc = Self::new(bytes, "epub", Some(info.url.clone()), &doc);
+        let ext = info.format();
+        let doc = match ext {
+            "html" => book::parse_html_document(&String::from_utf8_lossy(&bytes), &info.title),
+            _ => book::parse_epub(&bytes)?,
+        };
+        let mut inc = Self::new(bytes, ext, Some(info.url.clone()), &doc);
         // Site metadata is richer than what ends up inside the EPUB.
         let m = &mut inc.meta;
         let pick = |a: &str, b: &mut String| {
@@ -172,6 +176,10 @@ impl Library {
         let tmp = self.books_dir.join(format!("{file}.part"));
         std::fs::write(&tmp, &inc.bytes)?;
         std::fs::rename(&tmp, self.books_dir.join(&file))?;
+        // Updated in another format (e.g. AO3 EPUB -> HTML): drop the old file.
+        if let Some(old) = old_file.filter(|f| *f != file) {
+            let _ = std::fs::remove_file(self.books_dir.join(old));
+        }
 
         let id = match existing {
             Some(id) => id,
