@@ -1,8 +1,11 @@
 // Library: Continue reading card, search, and the cover grid (port of crates/desktop/src/pages/library.rs).
 // Long-press a story for Update / Delete (desktop shows them on hover).
-// shortcut: no Import button yet; file import is Phase 3.
 
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../app_state.dart';
 import '../src/rust/api/fander.dart';
@@ -52,6 +55,39 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     if (mounted) setState(() => _updating.remove(b.id));
     await app.refreshBooks();
+  }
+
+  bool _importing = false;
+
+  /// Imports EPUB, HTML and TXT files the user already has (desktop's Import).
+  Future<void> _import() async {
+    if (_importing) return;
+    final app = AppScope.of(context);
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Import stories');
+    if (picked.isEmpty) return;
+    setState(() => _importing = true);
+    final tmp = await getTemporaryDirectory();
+    final errors = <String>[];
+    for (final f in picked) {
+      // The picker may hand back a content:// document; copy it out under its own name,
+      // since the core picks the format from the file extension.
+      // The name comes from the providing app: no path separators, so the copy stays in tmp.
+      final copy = File('${tmp.path}/${f.name.replaceAll(RegExp(r'[/\\]'), '_')}');
+      try {
+        await copy.writeAsBytes(await f.readAsBytes());
+        await importFile(path: copy.path);
+      } catch (e) {
+        errors.add('${f.name}: ${errorText(e)}');
+      } finally {
+        if (await copy.exists()) await copy.delete();
+      }
+    }
+    await FilePicker.clearTemporaryFiles(); // the picker keeps its own copies in the cache
+    await app.refreshBooks();
+    if (!mounted) return;
+    setState(() => _importing = false);
+    final ok = picked.length - errors.length;
+    _snack(errors.isEmpty ? (ok == 1 ? 'Imported.' : 'Imported $ok stories.') : errors.join('\n'));
   }
 
   Future<void> _delete(BookEntry b) async {
@@ -131,7 +167,20 @@ class _LibraryPageState extends State<LibraryPage> {
             Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600)),
           ]),
           const SizedBox(height: 12),
-          LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words'),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words')),
+            if (books.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: IconButton.filledTonal(
+                  tooltip: 'Import EPUB, HTML or TXT files',
+                  onPressed: _importing ? null : _import,
+                  icon: _importing
+                      ? SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: t.onSecondaryContainer))
+                      : AppIcon(Ic.fileUp, size: 22, color: t.onSecondaryContainer),
+                ),
+              ),
+          ]),
           if (books.isNotEmpty) ...[
             const SizedBox(height: 16),
             TextField(
@@ -161,7 +210,7 @@ class _LibraryPageState extends State<LibraryPage> {
         ]),
       ),
       if (books.isEmpty)
-        SliverFillRemaining(hasScrollBody: false, child: _EmptyLibrary(onAddStory: widget.onAddStory))
+        SliverFillRemaining(hasScrollBody: false, child: _EmptyLibrary(onAddStory: widget.onAddStory, onImport: _importing ? null : _import))
       else if (shown.isEmpty)
         SliverPadding(
           padding: const EdgeInsets.only(top: 48),
@@ -311,8 +360,9 @@ class _BookTile extends StatelessWidget {
 }
 
 class _EmptyLibrary extends StatelessWidget {
-  const _EmptyLibrary({required this.onAddStory});
+  const _EmptyLibrary({required this.onAddStory, required this.onImport});
   final VoidCallback onAddStory;
+  final VoidCallback? onImport;
 
   @override
   Widget build(BuildContext context) {
@@ -324,9 +374,12 @@ class _EmptyLibrary extends StatelessWidget {
         const SizedBox(height: 16),
         Text('Your shelf is empty', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: t.text)),
         const SizedBox(height: 8),
-        Text('Paste a link from AO3 or FanFiction.net to add your first story.', textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: t.muted)),
+        Text('Paste a link from AO3 or FanFiction.net, or import EPUB, HTML and TXT files you already have.',
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: t.muted)),
         const SizedBox(height: 20),
         FilledButton.icon(onPressed: onAddStory, icon: AppIcon(Ic.plus, size: 20, color: t.onPrimary), label: const Text('Add a story')),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(onPressed: onImport, icon: AppIcon(Ic.fileUp, size: 20, color: t.primary), label: const Text('Import files')),
       ]),
     );
   }
