@@ -1,0 +1,1048 @@
+//! Reader: virtualized chapter view, typography/voice/contents panels, scroll or page
+//! layout, and read-aloud with live sentence highlight.
+
+use crate::Fander;
+use crate::assets::icon;
+use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
+use crate::widgets::*;
+use fander_core::book::{self, BlockKind, Document};
+use fander_core::tts;
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    None,
+    Contents,
+    Typography,
+    Voices,
+    Speed,
+}
+
+pub struct Reader {
+    id: i64,
+    title: String,
+    doc: Arc<Document>,
+    chapter: usize,
+    list: ListState,
+    /// offsets[c] = blocks before chapter c; last item = total blocks.
+    offsets: Vec<usize>,
+    narration: Option<Narration>,
+    saved: (usize, usize),
+    /// Last sentence read aloud: where Play and voice/speed changes pick up again.
+    resume: Option<Spot>,
+    /// Voice/speed changed mid-read: restart from `resume` at this moment (debounced).
+    restart_at: Option<Instant>,
+    /// For detecting a double-click on a sentence: (block, sentence, when).
+    last_click: Option<(usize, usize, Instant)>,
+    pub panel: Panel,
+}
+
+#[derive(Clone)]
+struct Spot {
+    chapter: usize,
+    block: usize,
+    range: Range<usize>,
+}
+
+struct Narration {
+    /// Speaker run id; states from other runs are ignored.
+    job: u64,
+    chapter: usize,
+    /// For each spoken item: (block index, sentence byte range).
+    map: Vec<(usize, Range<usize>)>,
+    current: Option<usize>,
+    paused: bool,
+    /// Audio has started (until then the play button shows a spinner).
+    speaking: bool,
+}
+
+impl Reader {
+    fn top_block(&self) -> usize {
+        self.list.logical_scroll_top().item_ix
+    }
+
+    fn go_to(&mut self, chapter: usize, block: usize) {
+        self.chapter = chapter.min(self.doc.chapters.len() - 1);
+        self.list.reset(self.doc.chapters[self.chapter].blocks.len());
+        self.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
+    }
+
+    fn progress(&self) -> f64 {
+        let total = *self.offsets.last().unwrap_or(&1) as f64;
+        ((self.offsets[self.chapter] + self.top_block()) as f64 / total.max(1.)).clamp(0., 1.)
+    }
+}
+
+impl Fander {
+    pub(crate) fn open_book(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(entry) = self.books.iter().find(|b| b.id == id).cloned() else { return };
+        if self.opening.is_some() {
+            return;
+        }
+        self.opening = Some(entry.meta.title.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = entry.path.clone();
+            let res = cx.background_executor().spawn(async move { book::open(&path) }).await;
+            this.update(cx, |this, cx| match res {
+                Ok(_) if this.opening.is_none() => {} // the user went back while it was opening
+                Ok(doc) => {
+                    this.opening = None;
+                    let mut offsets = vec![0];
+                    for c in &doc.chapters {
+                        offsets.push(offsets.last().unwrap() + c.blocks.len());
+                    }
+                    let mut r = Reader {
+                        id,
+                        title: entry.meta.title.clone(),
+                        doc: Arc::new(doc),
+                        chapter: 0,
+                        list: ListState::new(0, ListAlignment::Top, px(1500.)),
+                        offsets,
+                        narration: None,
+                        saved: (entry.chapter as usize, entry.block as usize),
+                        resume: None,
+                        restart_at: None,
+                        last_click: None,
+                        panel: Panel::None,
+                    };
+                    r.go_to(entry.chapter as usize, entry.block as usize);
+                    this.reader = Some(r);
+                    this.speaker.warm_up(this.prefs.voice);
+                    this.go(this.page, cx);
+                }
+                Err(e) => {
+                    this.opening = None;
+                    this.notify_user(format!("Cannot open this book: {e:#}"), true, cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn close_book(&mut self, cx: &mut Context<Self>) {
+        self.speaker.stop();
+        self.save_progress();
+        self.reader = None;
+        self.refresh();
+        cx.notify();
+    }
+
+    fn save_progress(&mut self) {
+        let Some(r) = self.reader.as_mut() else { return };
+        let pos = (r.chapter, r.top_block());
+        if pos != r.saved {
+            r.saved = pos;
+            let _ = self.lib.lock().unwrap().set_progress(r.id, pos.0, pos.1, r.progress());
+        }
+    }
+
+    fn jump_to_chapter(&mut self, chapter: usize, block: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        if chapter >= r.doc.chapters.len() {
+            return;
+        }
+        self.speaker.stop();
+        r.narration = None;
+        r.restart_at = None;
+        r.go_to(chapter, block);
+        self.save_progress();
+        cx.notify();
+    }
+
+    fn change_chapter(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_ref() else { return };
+        let target = r.chapter as isize + delta;
+        if target >= 0 {
+            self.jump_to_chapter(target as usize, 0, cx);
+        }
+    }
+
+    /// Page layout: move one screen forward/back, crossing into the next/previous chapter at the ends.
+    fn page_turn(&mut self, dir: isize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        let view = r.list.viewport_bounds();
+        let step = (view.size.height - px(48.)).max(px(100.));
+        if dir > 0 {
+            let last = r.doc.chapters[r.chapter].blocks.len().saturating_sub(1);
+            let at_end = r.list.bounds_for_item(last).is_some_and(|b| b.bottom() <= view.bottom() + px(1.));
+            if at_end {
+                return self.change_chapter(1, cx);
+            }
+            r.list.scroll_by(step);
+        } else {
+            let top = r.list.logical_scroll_top();
+            if top.item_ix == 0 && top.offset_in_item <= px(1.) {
+                if r.chapter > 0 {
+                    let prev = r.chapter - 1;
+                    let last = r.doc.chapters[prev].blocks.len().saturating_sub(1);
+                    self.jump_to_chapter(prev, last, cx);
+                }
+                return;
+            }
+            r.list.scroll_by(-step);
+        }
+        cx.notify();
+    }
+
+    /// Reads aloud from the sentence at byte `from` of `block` (current chapter).
+    fn narrate_from(&mut self, block: usize, from: usize, cx: &mut Context<Self>) {
+        self.with_model(cx, move |this, cx| {
+            let Some(r) = this.reader.as_mut() else { return };
+            r.restart_at = None;
+            let ch = &r.doc.chapters[r.chapter];
+            let mut map = vec![];
+            let mut items = vec![];
+            for (bi, b) in ch.blocks.iter().enumerate().skip(block) {
+                if b.kind == BlockKind::Rule {
+                    continue;
+                }
+                for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
+                    // The very first sentence is split at a clause break so audio starts sooner.
+                    let pieces = if map.is_empty() {
+                        tts::quick_start_split(&b.text[s.clone()]).into_iter().map(|r| s.start + r.start..s.start + r.end).collect()
+                    } else {
+                        vec![s]
+                    };
+                    for p in pieces {
+                        items.push(b.text[p.clone()].replace('\n', " "));
+                        map.push((bi, p));
+                    }
+                }
+            }
+            let job = this.speaker.speak(items, this.prefs.voice, this.prefs.speed);
+            // Highlight where reading starts right away, before the first audio is ready.
+            let first = map.first().cloned();
+            if let Some((b, range)) = &first {
+                r.resume = Some(Spot { chapter: r.chapter, block: *b, range: range.clone() });
+                r.list.scroll_to_reveal_item(*b);
+            }
+            r.narration = Some(Narration { job, chapter: r.chapter, map, current: first.map(|_| 0), paused: false, speaking: false });
+            cx.notify();
+        });
+    }
+
+    fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        match r.narration.as_mut() {
+            Some(n) => {
+                n.paused = !n.paused;
+                self.speaker.set_paused(n.paused);
+                cx.notify();
+            }
+            None => {
+                // Resume where reading stopped if that spot is on screen; else from the top of the page.
+                let top = r.top_block();
+                let (block, from) = r
+                    .resume
+                    .as_ref()
+                    .filter(|s| s.chapter == r.chapter && (top..top + 20).contains(&s.block))
+                    .map_or((top, 0), |s| (s.block, s.range.start));
+                self.narrate_from(block, from, cx);
+            }
+        }
+    }
+
+    fn stop_narration(&mut self, cx: &mut Context<Self>) {
+        self.speaker.stop();
+        if let Some(r) = self.reader.as_mut() {
+            r.narration = None;
+            r.restart_at = None;
+        }
+        cx.notify();
+    }
+
+    /// Skip to the previous/next sentence while reading aloud.
+    fn step_sentence(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_ref() else { return };
+        let Some(n) = r.narration.as_ref() else { return };
+        let i = (n.current.unwrap_or(0) as isize + delta).clamp(0, n.map.len() as isize - 1) as usize;
+        let (block, range) = n.map[i].clone();
+        self.speaker.stop();
+        self.narrate_from(block, range.start, cx);
+    }
+
+    /// Voice or speed changed: cut the audio now, pick up from the same sentence shortly after.
+    fn restart_narration(&mut self) {
+        let Some(r) = self.reader.as_mut() else { return };
+        if r.narration.is_some() || r.restart_at.is_some() {
+            self.speaker.stop();
+            r.narration = None;
+            r.restart_at = Some(Instant::now() + Duration::from_millis(700));
+        }
+    }
+
+    pub(crate) fn set_voice(&mut self, voice: i32, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.voice = voice);
+        self.restart_narration();
+        if self.reader.as_ref().is_none_or(|r| r.narration.is_none() && r.restart_at.is_none()) {
+            self.speaker.warm_up(voice);
+        }
+    }
+
+    pub(crate) fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.speed = (speed * 20.).round() / 20.);
+        self.restart_narration();
+    }
+
+    /// Plays a short sample of a voice (only when nothing is being read).
+    pub(crate) fn preview_voice(&mut self, voice: i32, cx: &mut Context<Self>) {
+        if self.reader.as_ref().is_some_and(|r| r.narration.is_some()) {
+            return self.set_voice(voice, cx);
+        }
+        let (name, desc) = tts::voice_label(voice);
+        let sample = if desc.starts_with("Spanish") {
+            format!("Hola, soy {name}. Me encantaría leerte tus historias.")
+        } else {
+            format!("Hi, I'm {name}. I'd love to read your stories to you.")
+        };
+        let speed = self.prefs.speed;
+        self.with_model(cx, move |this, _| {
+            this.speaker.speak(vec![sample], voice, speed);
+        });
+    }
+
+    /// Double-click a sentence: read aloud from it.
+    fn sentence_clicked(&mut self, block: usize, sentence: usize, start: usize, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        let now = Instant::now();
+        let double = r
+            .last_click
+            .is_some_and(|(b, s, t)| b == block && s == sentence && now.duration_since(t) < Duration::from_millis(500));
+        r.last_click = (!double).then_some((block, sentence, now));
+        if double {
+            self.speaker.stop();
+            r.narration = None;
+            self.narrate_from(block, start, cx);
+        }
+    }
+
+    fn set_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if let Some(r) = self.reader.as_mut() {
+            r.panel = if r.panel == panel { Panel::None } else { panel };
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn on_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_ref() else { return };
+        let pages = self.prefs.mode == ReadMode::Pages;
+        match key {
+            "left" if pages => self.page_turn(-1, cx),
+            "right" if pages => self.page_turn(1, cx),
+            "left" => self.change_chapter(-1, cx),
+            "right" => self.change_chapter(1, cx),
+            "pageup" => self.page_turn(-1, cx),
+            "pagedown" => self.page_turn(1, cx),
+            "space" => self.toggle_play(cx),
+            "escape" if r.panel != Panel::None => self.set_panel(Panel::None, cx),
+            "escape" => self.close_book(cx),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn tick_reader(&mut self, cx: &mut Context<Self>) {
+        let auto_continue = self.prefs.auto_continue;
+        let Some(r) = self.reader.as_mut() else { return };
+        if r.restart_at.is_some_and(|t| Instant::now() >= t) {
+            r.restart_at = None;
+            if let Some(s) = r.resume.clone() {
+                if s.chapter != r.chapter {
+                    r.go_to(s.chapter, s.block);
+                }
+                return self.narrate_from(s.block, s.range.start, cx);
+            }
+        }
+        if let Some(n) = r.narration.as_mut() {
+            let st = self.speaker.state();
+            if st.job != n.job {
+                return; // update from a run we already replaced
+            }
+            if let Some(e) = st.error {
+                r.narration = None;
+                self.speaker.stop();
+                return self.notify_user(format!("Read-aloud error: {e}"), true, cx);
+            }
+            if st.finished {
+                // Chapter done: continue with the next one, like an audiobook.
+                let next = n.chapter + 1;
+                r.narration = None;
+                if auto_continue && next < r.doc.chapters.len() {
+                    r.go_to(next, 0);
+                    self.narrate_from(0, 0, cx);
+                }
+                return cx.notify();
+            }
+            if st.playing.is_some() && !n.speaking {
+                n.speaking = true;
+                cx.notify();
+            }
+            if st.playing != n.current && st.playing.is_some() {
+                n.current = st.playing;
+                let (block, range) = n.map[st.playing.unwrap()].clone();
+                r.resume = Some(Spot { chapter: n.chapter, block, range });
+                if block != r.top_block() {
+                    r.list.scroll_to_reveal_item(block);
+                }
+                cx.notify();
+            }
+        }
+        self.save_progress();
+    }
+
+    fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.reader.as_ref() else { return div().into_any_element() };
+        let Some(b) = r.doc.chapters[r.chapter].blocks.get(ix) else { return div().into_any_element() };
+        let t = self.theme.for_page();
+        let mark = match &r.narration {
+            Some(n) => n.current.map(|c| (n.chapter, n.map[c].0, n.map[c].1.clone())),
+            // While a voice change is pending, keep showing where it will pick up.
+            None if r.restart_at.is_some() => r.resume.clone().map(|s| (s.chapter, s.block, s.range)),
+            None => None,
+        }
+        .filter(|(c, bi, _)| *c == r.chapter && *bi == ix)
+        .map(|(_, _, s)| s);
+        let size = self.prefs.font_size;
+        let column = div().w_full().max_w(px(self.prefs.width)).px_8();
+        let el = match b.kind {
+            BlockKind::Rule => column.py(px(size)).flex().justify_center().child(div().w(px(64.)).h(px(1.)).bg(t.border)),
+            kind => {
+                let sentences = b.sentences();
+                let starts: Vec<usize> = sentences.iter().map(|s| s.start).collect();
+                let weak = cx.entity().downgrade();
+                let text = InteractiveText::new(
+                    ("text", ix),
+                    StyledText::new(b.text.clone()).with_highlights(runs(&b.styles, mark, alpha(t.secondary, 0.32))),
+                )
+                .on_click(sentences, move |si, _, cx| {
+                    weak.update(cx, |this, cx| this.sentence_clicked(ix, si, starts[si], cx)).ok();
+                });
+                column
+                    .pb(px(size * 0.9))
+                    .when(kind == BlockKind::Heading, |d| {
+                        d.pt(px(size * 1.2))
+                            .pb(px(size * 1.2))
+                            .text_size(px(size * 1.45))
+                            .line_height(relative(1.25))
+                            .font_weight(FontWeight::BOLD)
+                    })
+                    .when(kind == BlockKind::Quote, |d| d.pl_12().text_color(t.muted).italic())
+                    .child(text)
+            }
+        };
+        // Fonts are set per block: the list element doesn't pass text styles down to its rows.
+        div()
+            .id(("block", ix))
+            .w_full()
+            .flex()
+            .justify_center()
+            .font_family(self.prefs.font_family())
+            .text_size(px(size))
+            .line_height(relative(self.prefs.line_height))
+            .text_color(t.text)
+            .child(el)
+            .into_any_element()
+    }
+
+    pub(crate) fn render_reader(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.for_page();
+        let r = self.reader.as_ref().unwrap();
+        let ch = &r.doc.chapters[r.chapter];
+        let pages = self.prefs.mode == ReadMode::Pages;
+
+        let top = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(56.))
+            .px_3()
+            .border_b_1()
+            .border_color(t.border)
+            .child(icon_button("r-back", icon::BACK, &t).on_click(cx.listener(|this, _, _, cx| this.close_book(cx))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().text_size(px(11.)).text_color(t.muted).truncate().child(r.title.clone()))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(ch.title.clone())),
+            )
+            .child(icon_button("r-prev", icon::CHEVRON_LEFT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(-1, cx))))
+            .child(icon_button("r-next", icon::CHEVRON_RIGHT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(1, cx))))
+            .child(icon_button("r-toc", icon::CONTENTS, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Contents, cx))))
+            .child(icon_button("r-type", icon::TYPE, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Typography, cx))));
+
+        let body = list(r.list.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full();
+
+        let zone = |id: &'static str, left: bool, cx: &mut Context<Self>| {
+            let hover = alpha(t.text, 0.04);
+            div()
+                .id(id)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.16))
+                .map(|d| if left { d.left_0() } else { d.right_0() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(if left { icon::CHEVRON_LEFT } else { icon::CHEVRON_RIGHT }, 22., alpha(t.muted, 0.6)))
+                .on_click(cx.listener(move |this, _, _, cx| this.page_turn(if left { -1 } else { 1 }, cx)))
+        };
+
+        let panel = r.panel;
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .child(top)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .pt_8()
+                    .pb(px(112.))
+                    .child(body)
+                    .when(pages, |d| d.child(zone("zone-l", true, cx)).child(zone("zone-r", false, cx))),
+            )
+            .child(self.player_bar(&t, cx))
+            .when(panel == Panel::Speed, |d| d.child(self.speed_popover(&t, cx)))
+            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices), |d| d.child(self.side_sheet(panel, &t, cx)))
+    }
+
+    fn player_bar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = self.reader.as_ref().unwrap();
+        let n = r.narration.as_ref();
+        let paused = n.is_some_and(|n| n.paused);
+        let preparing = n.is_some_and(|n| !n.speaking && !n.paused) || r.restart_at.is_some();
+        let speaking = n.is_some_and(|n| n.speaking && !n.paused);
+        let active = n.is_some() || r.restart_at.is_some();
+        let installing = *self.installing.lock().unwrap();
+        let (name, desc) = tts::voice_label(self.prefs.voice);
+        let (va, vb) = cover_colors(&name);
+        let progress = r.progress();
+        let t = *t;
+
+        // Play/pause FAB; a spinner rides on it while the voice prepares the first sentence.
+        let play = div()
+            .id("r-play")
+            .size(px(56.))
+            .rounded(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(t.primary_container)
+            .shadow_md()
+            .cursor_pointer()
+            .hover(move |s| s.bg(crate::theme::mix(t.primary_container, t.on_primary_container, 0.08)))
+            .map(|d| {
+                if preparing {
+                    d.child(spinner("r-play-spin", 24., t.on_primary_container, &t))
+                } else {
+                    d.child(icon(if speaking { icon::PAUSE } else { icon::PLAY }, 24., t.on_primary_container))
+                }
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
+
+        let chip_btn = |id: &'static str| {
+            let hover = alpha(t.text, 0.06);
+            div().id(id).flex().items_center().gap_2().h(px(48.)).pl_1().pr_3().rounded_full().cursor_pointer().hover(move |s| s.bg(hover))
+        };
+
+        div().absolute().bottom(px(20.)).left_0().right_0().flex().justify_center().px_6().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .w_full()
+                .max_w(px(880.))
+                .px_5()
+                .py_3()
+                .rounded(px(28.))
+                .bg(t.surface_hi)
+                .shadow_lg()
+                .occlude()
+                .child(
+                    div()
+                        .w(px(190.))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .text_size(px(13.))
+                                .child(div().text_color(t.muted).child(format!("Chapter {} of {}", r.chapter + 1, r.doc.chapters.len())))
+                                .child(div().font_weight(FontWeight::BOLD).child(format!("{}%", (progress * 100.).round()))),
+                        )
+                        .child(progress_bar(progress as f32, t.primary, t.surface_top, 4.)),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon_button("r-sprev", icon::PREV, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(-1, cx))))
+                        .child(play)
+                        .child(icon_button("r-snext", icon::NEXT, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(1, cx))))
+                        .child(
+                            icon_button("r-stop", icon::STOP, &t)
+                                .when(!active, |b| b.opacity(0.))
+                                .on_click(cx.listener(|this, _, _, cx| this.stop_narration(cx))),
+                        ),
+                )
+                .child(div().flex_1())
+                .child(match installing {
+                    Some(pct) => div()
+                        .w(px(220.))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .child(div().text_color(t.muted).child(format!("Downloading voices… {pct}%")))
+                        .child(if pct == 0 { progress_indeterminate("r-dl", &t).into_any_element() } else { progress_bar(pct as f32 / 100., t.primary, t.surface_top, 4.).into_any_element() })
+                        .into_any_element(),
+                    None => div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            chip_btn("r-voice")
+                                .child(
+                                    div()
+                                        .size(px(36.))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(va)
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(vb)
+                                        .map(|d| if speaking || paused { d.child(waveform("r-wave", speaking, vb, &t)) } else { d.child(name.chars().next().unwrap_or('?').to_string()) }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(name.clone()))
+                                        .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Voices, cx))),
+                        )
+                        .child(
+                            chip_btn("r-speed")
+                                .pl_3()
+                                .child(icon(icon::SPEED, 18., t.muted))
+                                .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(format!("{:.2}×", self.prefs.speed).replace(".00×", ".0×")))
+                                .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Speed, cx))),
+                        )
+                        .into_any_element(),
+                }),
+        )
+    }
+
+    fn speed_popover(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *t;
+        let speed = self.prefs.speed;
+        let weak = cx.entity().downgrade();
+        let set: Rc<dyn Fn(f32, &mut Window, &mut App)> = Rc::new(move |v, _, cx| {
+            weak.update(cx, |this, cx| this.set_speed(v, cx)).ok();
+        });
+        let rise = if t.reduce_motion { 0. } else { 12. };
+        div().absolute().bottom(px(112.)).left_0().right_0().flex().justify_center().px_6().child(
+            div().w_full().max_w(px(880.)).flex().justify_end().child(
+                div()
+                    .id("speed-pop")
+                    .w(px(340.))
+                    .p_5()
+                    .rounded(px(24.))
+                    .bg(t.surface_hi)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .shadow_lg()
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_panel(Panel::None, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(div().font_weight(FontWeight::BOLD).child("Reading speed"))
+                            .child(div().text_color(t.primary).font_weight(FontWeight::BOLD).child(format!("{speed:.2}×"))),
+                    )
+                    .child(slider("speed", speed, 0.5..2.0, 0.05, 300., &t, set.clone()))
+                    .child(segmented(
+                        "speed-presets",
+                        [0.8, 1.0, 1.25, 1.5]
+                            .into_iter()
+                            .map(|v| {
+                                let set = set.clone();
+                                let h: Handler = Rc::new(move |w, cx| set(v, w, cx));
+                                (format!("{v}×").into(), (speed - v).abs() < 0.01, h)
+                            })
+                            .collect(),
+                        &t,
+                    ))
+                    .with_animation("speed-in", Animation::new(Duration::from_millis(220)).with_easing(ease_out), move |d, p| {
+                        d.opacity(p).relative().top(px(rise * (1. - p)))
+                    }),
+            ),
+        )
+    }
+
+    fn side_sheet(&self, panel: Panel, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, body, key) = match panel {
+            Panel::Contents => ("Contents", self.contents(t, cx).into_any_element(), "sheet-toc"),
+            Panel::Voices => ("Voice", self.voice_list(t, cx).into_any_element(), "sheet-voice"),
+            _ => ("Text & layout", self.typography(t, cx).into_any_element(), "sheet-type"),
+        };
+        let slide = if t.reduce_motion { 0. } else { 48. };
+        div()
+            .id("sheet")
+            .absolute()
+            .top(px(8.))
+            .right(px(8.))
+            .bottom(px(8.))
+            .w(px(390.))
+            .flex()
+            .flex_col()
+            .rounded(px(28.))
+            .bg(t.surface_hi)
+            .shadow_lg()
+            .occlude()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(px(64.))
+                    .pl_6()
+                    .pr_3()
+                    .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(title))
+                    .child(icon_button("sheet-x", icon::CLOSE, t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::None, cx)))),
+            )
+            .child(div().id("sheet-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+            .with_animation(key, Animation::new(Duration::from_millis(300)).with_easing(ease_out), move |d, p| {
+                d.opacity(p).right(px(8. - slide * (1. - p)))
+            })
+    }
+
+    /// Dev-only: shows the reader as if mid-narration (highlight + waveform) without audio.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_fake_narration(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        let top = r.top_block();
+        let ch = &r.doc.chapters[r.chapter];
+        let map: Vec<_> = ch.blocks.iter().enumerate().skip(top).flat_map(|(bi, b)| b.sentences().into_iter().map(move |s| (bi, s))).take(40).collect();
+        r.narration = Some(Narration { job: u64::MAX, chapter: r.chapter, map, current: Some(3), paused: false, speaking: true });
+        cx.notify();
+    }
+
+    /// Shown while a book is parsed: the reader's frame with breathing text lines.
+    pub(crate) fn render_reader_skeleton(&self, title: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.for_page();
+        let widths = [0.42, 1., 0.97, 0.88, 1., 0.62, 0.0, 1., 0.94, 0.99, 0.71, 0.0, 0.96, 1., 0.83];
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .h(px(60.))
+                    .relative()
+                    .child(
+                        div().absolute().left_3().top(px(10.)).child(
+                            icon_button("open-back", icon::BACK, &t).on_click(cx.listener(|this, _, _, cx| {
+                                this.opening = None;
+                                cx.notify();
+                            })),
+                        ),
+                    )
+                    .child(spinner("open-spin", 18., t.primary, &t))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(format!("Opening {title}"))),
+            )
+            .child(
+                div().flex_1().flex().justify_center().pt_10().child(
+                    div().w_full().max_w(px(self.prefs.width)).px_8().flex().flex_col().gap(px(14.)).children(widths.iter().enumerate().map(|(i, w)| {
+                        if *w == 0. {
+                            div().h(px(18.)).into_any_element()
+                        } else {
+                            skeleton(("open-sk", i), relative(*w).into(), if i == 0 { 34. } else { 18. }, 6., &t)
+                        }
+                    })),
+                ),
+            )
+    }
+
+    fn contents(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = self.reader.as_ref().unwrap();
+        let t = *t;
+        div().flex().flex_col().py_2().children(r.doc.chapters.iter().enumerate().map(|(i, c)| {
+            let current = i == r.chapter;
+            let hover = t.surface_hi;
+            div()
+                .id(("toc", i))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_5()
+                .py_3()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .when(current, |d| d.bg(alpha(t.primary, 0.12)))
+                .child(div().w(px(28.)).text_size(px(12.)).text_color(if current { t.primary } else { t.muted }).child(format!("{}", i + 1)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(14.))
+                        .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .line_clamp(2)
+                        .child(c.title.clone()),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.jump_to_chapter(i, 0, cx);
+                    this.set_panel(Panel::None, cx);
+                }))
+        }))
+    }
+
+    /// Typography + layout controls (also used by Settings).
+    pub(crate) fn typography(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *t;
+        let p = &self.prefs;
+        let weak = cx.entity().downgrade();
+        let handler = |f: Rc<dyn Fn(&mut Fander, &mut Context<Fander>)>| -> Handler {
+            let weak = weak.clone();
+            Rc::new(move |_, cx| {
+                let f = f.clone();
+                weak.update(cx, move |this, cx| f(this, cx)).ok();
+            })
+        };
+        let size_set: Rc<dyn Fn(f32, &mut Window, &mut App)> = {
+            let weak = weak.clone();
+            Rc::new(move |v, _, cx| {
+                weak.update(cx, |this, cx| this.update_prefs(cx, |p| p.font_size = v)).ok();
+            })
+        };
+        let group = |label: &'static str, content: AnyElement| div().flex().flex_col().gap_3().child(group_label(label, &t)).child(content);
+
+        let fonts = div().grid().grid_cols(2).gap_2().children(FONTS.iter().enumerate().map(|(i, (family, label))| {
+            let selected = p.font == i;
+            div()
+                .id(("font", i))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .py_3()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(if selected { t.primary } else { t.border })
+                .when(selected, |d| d.bg(alpha(t.primary, 0.1)))
+                .cursor_pointer()
+                .child(div().font_family(*family).text_size(px(26.)).child("Aa"))
+                .child(div().text_size(px(12.)).text_color(t.muted).child(*label))
+                .on_click(cx.listener(move |this, _, _, cx| this.update_prefs(cx, |p| p.font = i)))
+        }));
+
+        let themes = div().flex().gap_3().children(PAGE_THEMES.iter().map(|(pt, label)| {
+            let (bg, fg) = self.theme.page_swatch(*pt, p);
+            let selected = p.page_theme == *pt;
+            let pt = *pt;
+            div()
+                .id(SharedString::from(format!("pt-{label}")))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(48.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(bg)
+                        .border_2()
+                        .border_color(if selected { t.primary } else { t.border })
+                        .text_color(fg)
+                        .font_family("PT Serif")
+                        .child("Aa"),
+                )
+                .child(div().text_size(px(11.)).text_color(if selected { t.text } else { t.muted }).child(*label))
+                .on_click(cx.listener(move |this, _, _, cx| this.update_prefs(cx, |p| p.page_theme = pt)))
+        }));
+
+        let seg = |id: &'static str, opts: &[(&str, f32)], current: f32, apply: fn(&mut crate::theme::Prefs, f32)| {
+            segmented(
+                id,
+                opts.iter()
+                    .map(|(label, v)| {
+                        let v = *v;
+                        let h = handler(Rc::new(move |this: &mut Fander, cx| this.update_prefs(cx, |p| apply(p, v))));
+                        (SharedString::from(label.to_string()), (current - v).abs() < 0.01, h)
+                    })
+                    .collect(),
+                &t,
+            )
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .p_5()
+            .child(group("Font", fonts.into_any_element()))
+            .child(group(
+                "Size",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_size(px(12.)).child("A"))
+                    .child(slider("font-size", p.font_size, 14.0..34.0, 1., 240., &t, size_set))
+                    .child(div().text_size(px(20.)).child("A"))
+                    .child(div().w(px(28.)).text_size(px(12.)).text_color(t.muted).child(format!("{}", p.font_size as i32)))
+                    .into_any_element(),
+            ))
+            .child(group(
+                "Line spacing",
+                seg("lh", &[("Compact", 1.45), ("Comfortable", 1.65), ("Airy", 1.9)], p.line_height, |p, v| p.line_height = v)
+                    .into_any_element(),
+            ))
+            .child(group(
+                "Page width",
+                seg("width", &[("Narrow", 600.), ("Medium", 720.), ("Wide", 880.)], p.width, |p, v| p.width = v).into_any_element(),
+            ))
+            .child(group("Page color", themes.into_any_element()))
+            .child(group(
+                "Layout",
+                segmented(
+                    "mode",
+                    vec![
+                        ("Scroll".into(), p.mode == ReadMode::Scroll, handler(Rc::new(|this: &mut Fander, cx| this.update_prefs(cx, |p| p.mode = ReadMode::Scroll)))),
+                        ("Pages".into(), p.mode == ReadMode::Pages, handler(Rc::new(|this: &mut Fander, cx| this.update_prefs(cx, |p| p.mode = ReadMode::Pages)))),
+                    ],
+                    &t,
+                )
+                .into_any_element(),
+            ))
+            .when(p.mode == ReadMode::Pages, |d| {
+                d.child(div().text_size(px(12.)).text_color(t.muted).child("Turn pages with ← → or by clicking the page edges."))
+            })
+    }
+
+    /// Voice picker (also used by Settings).
+    pub(crate) fn voice_list(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *t;
+        let selected = self.prefs.voice;
+        let reading = self.reader.as_ref().is_some_and(|r| r.narration.is_some());
+        let row = |key: &'static str, v: i32, cx: &mut Context<Self>| {
+            let (name, desc) = tts::voice_label(v);
+            let (a, b) = cover_colors(&name);
+            let is_sel = v == selected;
+            let hover = t.surface_hi;
+            div()
+                .id(SharedString::from(format!("{key}-voice-{v}")))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_5()
+                .py_2()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .when(is_sel, |d| d.bg(alpha(t.primary, 0.12)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_voice(v, cx)))
+                .child(
+                    div()
+                        .size(px(34.))
+                        .flex_none()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(a)
+                        .text_color(b)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(14.))
+                        .child(name.chars().next().unwrap_or('?').to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                                .when(tts::RECOMMENDED.contains(&v), |d| d.child(badge("Top pick", t.secondary_container, t.on_secondary_container))),
+                        )
+                        .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
+                )
+                .when(!reading, |d| {
+                    d.child(icon_button(SharedString::from(format!("{key}-vprev-{v}")), icon::VOLUME, &t).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.preview_voice(v, cx);
+                    })))
+                })
+                .child(div().w(px(20.)).flex_none().when(is_sel, |d| d.child(icon(icon::CHECK, 20., t.primary))))
+        };
+        let mut groups: Vec<(&'static str, Vec<i32>)> = vec![];
+        // Recommended voices are listed once, at the top.
+        for v in (0..tts::VOICES.len() as i32).filter(|v| !tts::RECOMMENDED.contains(v)) {
+            let lang = tts::voice_label(v).1.split(" · ").next().unwrap_or("");
+            match groups.iter_mut().find(|(l, _)| *l == lang) {
+                Some((_, vs)) => vs.push(v),
+                None => groups.push((lang, vec![v])),
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .pb_4()
+            .child(div().px_5().pt_4().pb_2().text_size(px(12.)).text_color(t.muted).child(
+                "All voices run on this computer, no internet needed. Tap the speaker to hear one.",
+            ))
+            .child(div().px_5().pt_3().pb_1().child(group_label("Recommended", &t)))
+            .children(tts::RECOMMENDED.iter().map(|v| row("rec", *v, cx)))
+            .children(groups.into_iter().map(|(lang, vs)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().px_5().pt_4().pb_1().child(group_label(lang.to_string(), &t)))
+                    .children(vs.into_iter().map(|v| row("all", v, cx)))
+            }))
+    }
+}
