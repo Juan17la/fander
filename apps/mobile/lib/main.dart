@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_state.dart';
+import 'media.dart';
 import 'pages/add_story.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
@@ -15,6 +16,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   await openLibrary(dataDir: (await getApplicationSupportDirectory()).path);
+  await initMedia();
   runApp(FanderApp(state: await AppState.load()));
 }
 

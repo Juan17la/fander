@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../app_state.dart';
+import '../media.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -85,6 +86,14 @@ class _ReaderPageState extends State<_Reader> {
       _saved = (widget.entry.chapter, widget.entry.block);
       await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
       if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));
+      // Lock screen, notification and headset buttons drive this reader.
+      media.controls = (
+        play: () => _nar?.paused ?? true ? _togglePlay() : null,
+        pause: () => _nar != null && !_nar!.paused ? _togglePlay() : null,
+        next: () => _step(1),
+        previous: () => _step(-1),
+        stop: _stop,
+      );
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
@@ -151,6 +160,7 @@ class _ReaderPageState extends State<_Reader> {
       _nar = _Narration(job, _chapter, items);
       _resume = (_chapter, items.first);
     });
+    _publish();
     _reveal(items.first.block);
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick());
@@ -172,16 +182,20 @@ class _ReaderPageState extends State<_Reader> {
       final next = n.chapter + 1;
       if (_app.prefs.autoContinue && next < _titles.length) {
         _load(next, 0).then((_) => _narrateFrom(0, 0));
+      } else {
+        media.hide();
       }
       return;
     }
     final playing = s.playing;
     if (playing != null && (!n.speaking || playing != n.current)) {
+      final started = !n.speaking;
       setState(() {
         n.speaking = true;
         n.current = playing;
         _resume = (n.chapter, n.items[playing]);
       });
+      if (started) _publish();
       _reveal(n.items[playing].block);
     }
   }
@@ -202,6 +216,7 @@ class _ReaderPageState extends State<_Reader> {
     if (n != null) {
       setState(() => n.paused = !n.paused);
       setPaused(paused: n.paused);
+      _publish();
       return;
     }
     // Resume where reading stopped if that spot is on screen; else from the top of the page.
@@ -219,6 +234,7 @@ class _ReaderPageState extends State<_Reader> {
     _restart?.cancel();
     _restart = null;
     stopSpeaking();
+    media.hide();
     if (mounted) setState(() => _nar = null);
   }
 
@@ -245,6 +261,7 @@ class _ReaderPageState extends State<_Reader> {
       await _narrateFrom(r.$2.block, r.$2.span.start);
     });
     setState(() {});
+    _publish();
   }
 
   void _setVoice(int voice) {
@@ -263,6 +280,19 @@ class _ReaderPageState extends State<_Reader> {
 
   void _previewVoice(int voice) => _nar != null ? _setVoice(voice) : previewVoice(voice, _app.prefs.speed);
 
+  /// Mirrors narration into the media session (lock screen, notification, headset).
+  void _publish() {
+    final n = _nar;
+    if (n == null && _restart == null) return;
+    media.show(
+      chapter: _titles[n?.chapter ?? _chapter],
+      book: widget.entry.title,
+      voice: voices()[_app.prefs.voice].name,
+      playing: n == null || !n.paused,
+      preparing: n == null || !n.speaking,
+    );
+  }
+
   void _snack(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -273,6 +303,8 @@ class _ReaderPageState extends State<_Reader> {
     _restart?.cancel();
     _saveTimer?.cancel();
     stopSpeaking();
+    media.controls = null;
+    media.hide();
     _saveProgress();
     _app.refreshBooks();
     super.dispose();
