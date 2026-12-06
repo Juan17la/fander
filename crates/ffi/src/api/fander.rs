@@ -327,6 +327,24 @@ pub fn voice_model_installed() -> bool {
     tts::model_installed()
 }
 
+/// Bytes the installed voice model uses (0 if not installed).
+#[frb(sync)]
+pub fn voice_model_size() -> i64 {
+    tts::model_size() as i64
+}
+
+/// Deletes the voice model (Settings > Remove); read-aloud downloads it again when next used.
+pub fn remove_voice_model() -> Result<()> {
+    SPEAKER.stop();
+    tts::remove_model()
+}
+
+/// Where the library and voices live (shown in Settings > Storage).
+#[frb(sync)]
+pub fn data_dir() -> String {
+    paths::data_dir().to_string_lossy().into_owned()
+}
+
 pub struct DownloadProgress {
     pub done: i64,
     /// 0 if unknown.

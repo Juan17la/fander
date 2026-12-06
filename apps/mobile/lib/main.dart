@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_state.dart';
 import 'pages/add_story.dart';
 import 'pages/library.dart';
+import 'pages/onboarding.dart';
 import 'pages/settings.dart';
 import 'src/rust/api/fander.dart';
 import 'src/rust/frb_generated.dart';
@@ -33,7 +34,8 @@ class FanderApp extends StatelessWidget {
             title: 'Fander',
             debugShowCheckedModeBanner: false,
             theme: Palette.from(state.prefs, systemDark: systemDark).toThemeData(),
-            home: const Shell(),
+            // Onboarding until it's finished; then the Shell, on Add story while the library is empty.
+            home: state.prefs.onboarded ? Shell(initialTab: state.books.isEmpty ? 1 : 0) : const OnboardingPage(),
           );
         },
       ),
@@ -43,14 +45,15 @@ class FanderApp extends StatelessWidget {
 
 /// Bottom navigation: the phone version of the desktop sidebar.
 class Shell extends StatefulWidget {
-  const Shell({super.key});
+  const Shell({super.key, this.initialTab = 0});
+  final int initialTab;
 
   @override
   State<Shell> createState() => ShellState();
 }
 
 class ShellState extends State<Shell> {
-  int _tab = 0;
+  late int _tab = widget.initialTab;
 
   /// Lets pages switch tabs (e.g. "Add story" from an empty library).
   void goTo(int tab) => setState(() => _tab = tab);

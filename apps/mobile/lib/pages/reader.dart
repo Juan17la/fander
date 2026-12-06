@@ -261,14 +261,7 @@ class _ReaderPageState extends State<_Reader> {
     _restartNarration();
   }
 
-  void _previewVoice(int voice) {
-    if (_nar != null) return _setVoice(voice);
-    final v = voices()[voice];
-    final sample = v.description.startsWith('Spanish')
-        ? 'Hola, soy ${v.name}. Me encantaría leerte tus historias.'
-        : "Hi, I'm ${v.name}. I'd love to read your stories to you.";
-    if (voiceModelInstalled()) speak(items: [sample], voice: voice, speed: _app.prefs.speed);
-  }
+  void _previewVoice(int voice) => _nar != null ? _setVoice(voice) : previewVoice(voice, _app.prefs.speed);
 
   void _snack(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));

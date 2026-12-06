@@ -85,12 +85,23 @@ class TypographySheet extends StatelessWidget {
   const TypographySheet({super.key});
 
   @override
+  Widget build(BuildContext context) => _tall((controller) => ListView(
+        controller: controller,
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+        children: const [_SheetTitle('Text & layout', inset: false), TypographyControls()],
+      ));
+}
+
+/// Font, size, line spacing and page color (the reader sheet and Settings > Reading, as on desktop).
+class TypographyControls extends StatelessWidget {
+  const TypographyControls({super.key});
+
+  @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final p = app.prefs;
     final t = Palette.of(context);
-    return _tall((controller) => ListView(controller: controller, padding: const EdgeInsets.fromLTRB(24, 0, 24, 32), children: [
-          const _SheetTitle('Text & layout', inset: false),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const _GroupLabel('Font'),
           GridView.count(
             crossAxisCount: 4,
@@ -142,7 +153,7 @@ class TypographySheet extends StatelessWidget {
             for (final pt in PageTheme.values)
               _PageSwatch(theme: pt, selected: p.pageTheme == pt, onTap: () => app.updatePrefs((p) => p.pageTheme = pt)),
           ]),
-        ]));
+        ]);
   }
 }
 
@@ -215,12 +226,35 @@ class VoiceSheet extends StatelessWidget {
   final ValueChanged<int> onPick, onPreview;
 
   @override
+  Widget build(BuildContext context) => _tall((controller) => ListView(
+        controller: controller,
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [const _SheetTitle('Voice'), VoiceList(reading: reading, onPick: onPick, onPreview: onPreview)],
+      ));
+}
+
+/// Speaks a short sample in `voice` (the speaker buttons in the voice list).
+void previewVoice(int voice, double speed) {
+  if (!voiceModelInstalled()) return;
+  final v = voices()[voice];
+  final sample = v.description.startsWith('Spanish')
+      ? 'Hola, soy ${v.name}. Me encantaría leerte tus historias.'
+      : "Hi, I'm ${v.name}. I'd love to read your stories to you.";
+  speak(items: [sample], voice: voice, speed: speed);
+}
+
+/// All voices: recommended first, then by language, each with a preview button (sheet and Settings).
+class VoiceList extends StatelessWidget {
+  const VoiceList({super.key, required this.reading, required this.onPick, required this.onPreview});
+  final bool reading;
+  final ValueChanged<int> onPick, onPreview;
+
+  @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     final selected = AppScope.of(context).prefs.voice;
     final all = voices();
     final recommended = recommendedVoices();
-    // Recommended voices are listed once, at the top; the rest grouped by language.
     final groups = <String, List<Voice>>{};
     for (final v in all.where((v) => !recommended.contains(v.id))) {
       groups.putIfAbsent(v.description.split(' · ').first, () => []).add(v);
@@ -250,19 +284,18 @@ class VoiceSheet extends StatelessWidget {
       );
     }
 
-    return _tall((controller) => ListView(controller: controller, padding: const EdgeInsets.only(bottom: 24), children: [
-          const _SheetTitle('Voice'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text('All voices run on this phone, no internet needed. Tap the speaker to hear one.', style: TextStyle(fontSize: 12, color: t.muted)),
-          ),
-          const Padding(padding: EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel('Recommended')),
-          for (final id in recommended) row(all[id]),
-          for (final e in groups.entries) ...[
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel(e.key)),
-            for (final v in e.value) row(v),
-          ],
-        ]));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Text('All voices run on this phone, no internet needed. Tap the speaker to hear one.', style: TextStyle(fontSize: 12, color: t.muted)),
+      ),
+      const Padding(padding: EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel('Recommended')),
+      for (final id in recommended) row(all[id]),
+      for (final e in groups.entries) ...[
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel(e.key)),
+        for (final v in e.value) row(v),
+      ],
+    ]);
   }
 }
 

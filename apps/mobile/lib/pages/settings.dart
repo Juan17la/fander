@@ -1,5 +1,5 @@
-// Settings: appearance (theme, primary/secondary seeds) and the voice model.
-// shortcut: reading defaults, voices list and AO3 session arrive with the feature/mobile-settings branch.
+// Settings: profile, appearance, reading, read aloud, sources, storage, about.
+// Port of crates/desktop/src/pages/settings.rs; same settings keys, so both apps agree on library.db.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'reader_sheets.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -16,58 +17,308 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _name = TextEditingController();
+  final _cookie = TextEditingController();
+  final _primaryHex = TextEditingController();
+  final _secondaryHex = TextEditingController();
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
+    final p = AppScope.of(context).prefs;
+    _name.text = p.name;
+    _syncHex(p);
+    getSetting(key: 'ao3_cookie').then((c) => _cookie.text = c ?? '');
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_name, _cookie, _primaryHex, _secondaryHex]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _syncHex(Prefs p) {
+    _primaryHex.text = '#${p.primary.toRadixString(16).toUpperCase().padLeft(6, '0')}';
+    _secondaryHex.text = '#${p.secondary.toRadixString(16).toUpperCase().padLeft(6, '0')}';
+  }
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  void _saveName() {
+    final name = _name.text.trim();
+    AppScope.of(context).updatePrefs((p) => p.name = name);
+    FocusManager.instance.primaryFocus?.unfocus();
+    _snack('Name saved.');
+  }
+
+  Future<void> _saveCookie() async {
+    final text = _cookie.text.trim();
+    // Accept a bare value or a full "name=value" cookie string.
+    final cookie = text.isEmpty || text.contains('=') ? text : '_otwarchive_session=$text';
+    await setSetting(key: 'ao3_cookie', value: cookie);
+    FocusManager.instance.primaryFocus?.unfocus();
+    _snack(cookie.isEmpty ? 'AO3 session removed.' : 'AO3 session saved.');
+  }
+
+  void _applyHex(bool primary) {
+    final hex = parseHex(primary ? _primaryHex.text : _secondaryHex.text);
+    if (hex == null) return _snack('Use a color like #5E5CE6.');
+    AppScope.of(context).updatePrefs((p) => primary ? p.primary = hex : p.secondary = hex);
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  void _pickSwatch(bool primary, int hex) {
+    final app = AppScope.of(context);
+    app.updatePrefs((p) => primary ? p.primary = hex : p.secondary = hex);
+    _syncHex(app.prefs);
+  }
+
+  Future<void> _removeVoices() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove the offline voices?'),
+        content: const Text('Frees about 180 MB. Read-aloud will download them again the next time you use it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await removeVoiceModel();
+      _snack('Voices removed.');
+    } catch (e) {
+      _snack('Could not remove voices: ${errorText(e)}');
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _openVoices() {
+    final app = AppScope.of(context);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => VoiceSheet(
+        reading: false,
+        onPick: (v) {
+          app.updatePrefs((p) => p.voice = v);
+          if (voiceModelInstalled()) warmUp(voice: v);
+        },
+        onPreview: (v) => previewVoice(v, app.prefs.speed),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final p = app.prefs;
     final t = Palette.of(context);
-    return ListView(padding: const EdgeInsets.fromLTRB(20, 16, 20, 24), children: [
-      const LargeTitle('Settings'),
-      const SectionHeading('Appearance'),
-      SegmentedButton<AppTheme>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: AppTheme.system, label: Text('System')),
-          ButtonSegment(value: AppTheme.light, label: Text('Light')),
-          ButtonSegment(value: AppTheme.dark, label: Text('Dark')),
-        ],
-        selected: {p.appTheme},
-        onSelectionChanged: (s) => app.updatePrefs((p) => p.appTheme = s.first),
-      ),
-      const SizedBox(height: 20),
-      Text('Primary color', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
-      const SizedBox(height: 10),
-      _Swatches(selected: p.primary, onPick: (c) => app.updatePrefs((p) => p.primary = c)),
-      const SizedBox(height: 20),
-      Text('Secondary color', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
-      const SizedBox(height: 10),
-      _Swatches(selected: p.secondary, onPick: (c) => app.updatePrefs((p) => p.secondary = c)),
-      const SectionHeading('Read-aloud'),
-      Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: t.tertiaryContainer, borderRadius: BorderRadius.circular(20)),
-        child: Row(children: [
-          AppIcon(Ic.headphones, color: t.onTertiaryContainer),
-          const SizedBox(width: 16),
+    final installed = voiceModelInstalled();
+    final voice = voices()[p.voice];
+    final (va, vb) = coverColors(voice.name);
+    final modelStatus = app.installError != null
+        ? errorText(app.installError!)
+        : installed
+            ? 'Kokoro-82M · installed · ${voiceModelSize() ~/ 1000000} MB'
+            : app.installing != null
+                ? 'Downloading… ${app.installing}%'
+                : 'Not installed · ~130 MB download';
+
+    Widget field(TextEditingController c, String hint, VoidCallback onSave, {bool secret = false, String label = 'Save'}) => Row(children: [
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Offline voices', style: TextStyle(fontWeight: FontWeight.bold, color: t.onTertiaryContainer)),
-              Text(
-                app.installError != null
-                    ? errorText(app.installError!)
-                    : voiceModelInstalled()
-                        ? '54 voices installed'
-                        : app.installing != null
-                            ? 'Downloading… ${app.installing}%'
-                            : 'One-time download, about 130 MB',
-                style: TextStyle(color: t.onTertiaryContainer),
-              ),
-            ]),
+            child: TextField(
+              controller: c,
+              obscureText: secret,
+              autocorrect: !secret,
+              enableSuggestions: !secret,
+              decoration: InputDecoration(hintText: hint, isDense: true),
+              onSubmitted: (_) => onSave(),
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            ),
           ),
-          if (!voiceModelInstalled())
-            FilledButton(onPressed: app.installing == null ? app.installVoices : null, child: const Text('Download')),
+          const SizedBox(width: 8),
+          FilledButton.tonal(onPressed: onSave, child: Text(label)),
+        ]);
+
+    Widget swatchGroup(String title, bool primary) => _Block(children: [
+          Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: t.text)),
+          const SizedBox(height: 12),
+          _Swatches(selected: primary ? p.primary : p.secondary, onPick: (hex) => _pickSwatch(primary, hex)),
+          const SizedBox(height: 12),
+          SizedBox(width: 240, child: field(primary ? _primaryHex : _secondaryHex, '#RRGGBB', () => _applyHex(primary), label: 'Apply')),
+        ]);
+
+    return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+      children: [
+        const LargeTitle('Settings', subtitle: 'Everything stays on this phone.'),
+        _Section('Profile', Ic.user, [
+          _Block(children: [
+            const _RowText('Name', 'Used to greet you.'),
+            const SizedBox(height: 10),
+            field(_name, 'Your name', _saveName),
+          ]),
+        ]),
+        _Section('Appearance', Ic.palette, [
+          _Block(children: [
+            const _RowText('Theme', "System follows your phone's light or dark mode."),
+            const SizedBox(height: 10),
+            SegmentedButton<AppTheme>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: AppTheme.system, label: Text('System')),
+                ButtonSegment(value: AppTheme.light, label: Text('Light')),
+                ButtonSegment(value: AppTheme.dark, label: Text('Dark')),
+              ],
+              selected: {p.appTheme},
+              onSelectionChanged: (s) => app.updatePrefs((p) => p.appTheme = s.first),
+            ),
+          ]),
+          swatchGroup('Primary color', true),
+          swatchGroup('Secondary color', false),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            title: Text('Reduce motion', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+            subtitle: Text('Keeps fades and loading indicators, removes sliding and bouncing.', style: TextStyle(fontSize: 13, color: t.muted)),
+            value: p.reduceMotion,
+            onChanged: (v) => app.updatePrefs((p) => p.reduceMotion = v),
+          ),
+        ]),
+        const _Section('Reading', Ic.textAa, [
+          Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 20), child: TypographyControls()),
+        ]),
+        _Section('Read aloud', Ic.waveform, [
+          _Block(children: [
+            Row(children: [
+              Expanded(child: _RowText('Offline voices', modelStatus)),
+              const SizedBox(width: 12),
+              if (installed)
+                FilledButton.tonal(onPressed: _removeVoices, child: const Text('Remove'))
+              else if (app.installing == null)
+                FilledButton(onPressed: app.installVoices, child: const Text('Download')),
+            ]),
+            if (!installed && app.installing != null) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(value: app.installing == 0 ? null : app.installing! / 100, minHeight: 6, color: t.primary, backgroundColor: t.surfaceHi),
+              ),
+            ],
+          ]),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            onTap: _openVoices,
+            leading: CircleAvatar(radius: 18, backgroundColor: va, child: Text(voice.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb))),
+            title: Text('Voice', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+            subtitle: Text('${voice.name} · ${voice.description}', style: TextStyle(fontSize: 13, color: t.muted)),
+            trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
+          ),
+          _Block(children: [
+            _RowText('Speed', '${p.speed.toStringAsFixed(2)}×'),
+            Slider(value: p.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => app.updatePrefs((p) => p.speed = (v * 20).round() / 20)),
+          ]),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            title: Text('Continue to the next chapter', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+            subtitle: Text('Keep reading aloud when a chapter ends.', style: TextStyle(fontSize: 13, color: t.muted)),
+            value: p.autoContinue,
+            onChanged: (v) => app.updatePrefs((p) => p.autoContinue = v),
+          ),
+        ]),
+        _Section('Sources', Ic.link, [
+          _Block(children: [
+            const _RowText(
+              'AO3 session',
+              'Only needed for works restricted to logged-in users. In your browser, copy the value of the '
+                  '_otwarchive_session cookie for archiveofourown.org and paste it here. Stored only on this phone.',
+            ),
+            const SizedBox(height: 10),
+            field(_cookie, '_otwarchive_session value', _saveCookie, secret: true),
+          ]),
+        ]),
+        _Section('Storage', Ic.folder, [
+          _Block(children: [
+            _RowText('Library folder', '${dataDir()}  ·  ${app.books.length} ${app.books.length == 1 ? 'story' : 'stories'}'),
+          ]),
+        ]),
+        _Section('About', Ic.info, [
+          _Block(children: [
+            Text('Fander', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+            const SizedBox(height: 4),
+            Text(
+              'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.\n'
+              'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
+              style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
+            ),
+          ]),
+        ]),
+      ],
+    );
+  }
+}
+
+/// Heading with icon, then a card whose rows are separated by dividers (desktop `section`).
+class _Section extends StatelessWidget {
+  const _Section(this.title, this.icon, this.rows);
+  final String title, icon;
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 28, 4, 12),
+        child: Row(children: [
+          AppIcon(icon, size: 20, color: t.primary),
+          const SizedBox(width: 8),
+          Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
         ]),
       ),
+      Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (i, row) in rows.indexed) ...[if (i > 0) const Divider(height: 1), row],
+        ]),
+      ),
+    ]);
+  }
+}
+
+class _Block extends StatelessWidget {
+  const _Block({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      );
+}
+
+class _RowText extends StatelessWidget {
+  const _RowText(this.title, this.description);
+  final String title, description;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: t.text)),
+      const SizedBox(height: 2),
+      Text(description, style: TextStyle(fontSize: 13, color: t.muted)),
     ]);
   }
 }
@@ -80,7 +331,7 @@ class _Swatches extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    return Wrap(spacing: 12, runSpacing: 12, children: [
+    return Wrap(spacing: 10, runSpacing: 10, children: [
       for (final (hex, name) in swatches)
         Semantics(
           label: name,
@@ -88,16 +339,16 @@ class _Swatches extends StatelessWidget {
           button: true,
           child: InkResponse(
             onTap: () => onPick(hex),
-            radius: 26,
+            radius: 24,
             child: Container(
-              width: 44,
-              height: 44,
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
                 color: Color(0xFF000000 | hex),
                 shape: BoxShape.circle,
                 border: Border.all(color: hex == selected ? t.text : Colors.transparent, width: 3),
               ),
-              child: hex == selected ? Center(child: AppIcon(Ic.check, size: 20, color: const Color(0xFF1B194D))) : null,
+              child: hex == selected ? const Center(child: AppIcon(Ic.check, size: 18, color: Color(0xFF1B194D))) : null,
             ),
           ),
         ),
