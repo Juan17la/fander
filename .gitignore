@@ -1,0 +1,3 @@
+target/
+# Machine-local build settings (e.g. PKG_CONFIG_PATH for missing -devel packages).
+.cargo/config.toml
