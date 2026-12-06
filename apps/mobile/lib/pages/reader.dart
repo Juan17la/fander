@@ -58,12 +58,14 @@ class _ReaderPageState extends State<_Reader> {
   double _viewport = 600; // list height, for the Pages step
 
   /// Bottom of the list hidden by the floating player bar (measured on a 360dp phone).
-  static const _playerSpace = 145.0;
+  double get _playerSpace => _tts ? 145.0 : 0; // read-aloud off: the bar hides itself
   int _initialBlock = 0;
 
   _Narration? _nar;
   (int, NarrationItem)? _resume; // (chapter, item): where Play and voice/speed changes pick up again
-  Timer? _poll, _restart, _saveTimer;
+  Timer? _poll, _restart, _saveTimer, _barTimer;
+  bool _tts = false; // read-aloud starts off on every visit; the bar's Read aloud button turns it on for this one
+  bool _barHidden = false; // read-aloud off: progress bar hides after a few idle seconds, a tap brings it back
   (int, int) _saved = (-1, -1);
 
   @override
@@ -76,6 +78,15 @@ class _ReaderPageState extends State<_Reader> {
   void initState() {
     super.initState();
     _open();
+    _showBar();
+  }
+
+  void _showBar() {
+    _barTimer?.cancel();
+    if (_barHidden) setState(() => _barHidden = false);
+    _barTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && !_tts) setState(() => _barHidden = true);
+    });
   }
 
   Future<void> _open() async {
@@ -90,7 +101,6 @@ class _ReaderPageState extends State<_Reader> {
       _titles = book.chapterTitles();
       _saved = (widget.entry.chapter, widget.entry.block);
       await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
-      if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));
       // Lock screen, notification and headset buttons drive this reader.
       media.controls = (
         play: () => _nar?.paused ?? true ? _togglePlay() : null,
@@ -243,6 +253,7 @@ class _ReaderPageState extends State<_Reader> {
   }
 
   void _togglePlay() {
+    if (!_tts) return;
     final n = _nar;
     if (n != null) {
       setState(() => n.paused = !n.paused);
@@ -333,6 +344,7 @@ class _ReaderPageState extends State<_Reader> {
     _poll?.cancel();
     _restart?.cancel();
     _saveTimer?.cancel();
+    _barTimer?.cancel();
     releaseVoice(); // stops, and frees the ~400 MB voice model until the next book opens
     media.controls = null;
     media.hide();
@@ -430,7 +442,9 @@ class _ReaderPageState extends State<_Reader> {
       ),
       body: Stack(children: [
         Positioned.fill(
-          child: LayoutBuilder(builder: (context, c) {
+          child: GestureDetector(
+            onTap: _showBar, // a tap on the text (not the page-turn edges) shows the progress bar again
+            child: LayoutBuilder(builder: (context, c) {
             _viewport = c.maxHeight;
             if (p.mode != ReadMode.pages || _book == null) return body;
             Widget edge(int dir) => Semantics(
@@ -450,8 +464,9 @@ class _ReaderPageState extends State<_Reader> {
               ]),
             );
           }),
+          ),
         ),
-        if (_book != null)
+        if (_book != null && (_tts || !_barHidden))
           Positioned(
             left: 12,
             right: 12,
@@ -496,6 +511,19 @@ class _ReaderPageState extends State<_Reader> {
                 ),
               ),
               Text('${(progress * 100).round()}%', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: t.pageText)),
+              // Read-aloud off: turn it on right here, without leaving the story.
+              if (!_tts) ...[
+                const SizedBox(width: 12),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () {
+                    setState(() => _tts = true);
+                    if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));
+                  },
+                  icon: AppIcon(Ic.headphones, size: 18, color: t.onSecondaryContainer),
+                  label: const Text('Read aloud'),
+                ),
+              ],
             ]),
           ),
           const SizedBox(height: 8),
@@ -511,8 +539,9 @@ class _ReaderPageState extends State<_Reader> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Row(children: [
+          if (_tts) ...[
+            const SizedBox(height: 6),
+            Row(children: [
             // Voice chip: initial (or live bars) in the voice's own colors.
             Semantics(
               button: true,
@@ -562,7 +591,9 @@ class _ReaderPageState extends State<_Reader> {
               onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
               child: Text('${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold)),
             ),
-          ]),
+            ]),
+          ] else
+            const SizedBox(height: 4),
         ]),
       ),
     );

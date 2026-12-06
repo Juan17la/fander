@@ -230,7 +230,7 @@ impl Book {
     }
 
     /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
-    /// as the desktop does: rules skipped, the first sentence split at a clause break so audio starts sooner.
+    /// as the desktop does: rules skipped, a short first clause and long sentences cut into even slices.
     #[frb(sync)]
     pub fn narration(&self, chapter: u32, block: u32, from: u32) -> Vec<NarrationItem> {
         let Some(ch) = self.doc.chapters.get(chapter as usize) else { return vec![] };
@@ -242,11 +242,7 @@ impl Book {
             }
             let from = if bi == block { byte_at_utf16(&b.text, from as usize) } else { 0 };
             for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
-                let pieces = if out.is_empty() {
-                    tts::quick_start_split(&b.text[s.clone()]).into_iter().map(|r| s.start + r.start..s.start + r.end).collect()
-                } else {
-                    vec![s]
-                };
+                let pieces: Vec<_> = tts::speech_pieces(&b.text[s.clone()], out.is_empty()).into_iter().map(|r| s.start + r.start..s.start + r.end).collect();
                 for p in pieces {
                     out.push(NarrationItem {
                         block: bi as u32,

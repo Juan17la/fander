@@ -216,7 +216,16 @@ impl Fander {
             .child(section(
                 "Read aloud",
                 icon::WAVE,
-                vec![
+                std::iter::once(
+                    setting_row(
+                        "Read aloud",
+                        Some("Show the play button, voices and speed. Off keeps the reader to just reading."),
+                        switch("read-aloud", p.read_aloud, &t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(!this.prefs.read_aloud, cx))),
+                        &t,
+                    )
+                    .into_any_element(),
+                )
+                .chain(p.read_aloud.then(|| vec![
                     setting_row(
                         "Offline voices",
                         Some(&model_status),
@@ -252,7 +261,8 @@ impl Fander {
                         .child(div().px_6().pt_4().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Voice"))
                         .child(div().id("set-voices").h(px(360.)).overflow_y_scroll().child(self.voice_list(&t, cx)))
                         .into_any_element(),
-                ],
+                ]).into_iter().flatten())
+                .collect(),
             ))
             .child(section(
                 "Sources",

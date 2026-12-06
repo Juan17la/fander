@@ -267,8 +267,8 @@ void previewVoice(int voice, double speed) {
   if (!voiceModelInstalled()) return;
   final v = voices()[voice];
   final sample = v.description.startsWith('Spanish')
-      ? 'Hola, soy ${v.name}. Me encantaría leerte tus historias.'
-      : "Hi, I'm ${v.name}. I'd love to read your stories to you.";
+      ? 'Hola, soy ${v.name}. ¿Te leo una historia?'
+      : "Hi, I'm ${v.name}. Shall I read to you?";
   speak(items: [sample], voice: voice, speed: speed);
 }
 

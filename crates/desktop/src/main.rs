@@ -375,7 +375,7 @@ impl Fander {
                     .child(nav("nav-set", icon::SETTINGS, icon::SETTINGS_FILL, "Settings", Page::Settings, self, cx)),
             )
             .child(div().flex_1())
-            .when(!installed, |d| {
+            .when(!installed && self.prefs.read_aloud, |d| {
                 d.child(
                     div()
                         .mx_1()
