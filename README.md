@@ -53,3 +53,20 @@ cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # dow
 FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
                                                        # (library, download, settings, onboarding, reader, typography, voices, contents, opening, lookup)
 ```
+
+## Branches
+
+- `main`: released code only. It changes only by merging `develop`.
+- `develop`: integration branch. Every feature merges here first.
+- `feature/<name>`: one branch per feature or piece of the implementation, cut from `develop`.
+
+```bash
+git checkout develop && git pull
+git checkout -b feature/<name>
+# ...commit work...
+git checkout develop && git merge --no-ff feature/<name>
+# when develop is ready to release:
+git checkout main && git merge --no-ff develop
+```
+
+Machine-specific build settings go in `.cargo/config.toml`, which is not tracked.
