@@ -15,12 +15,21 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'reader_sheets.dart';
 
-class ReaderPage extends StatefulWidget {
+/// Everything in the reader, sheets included, takes the page colors (as desktop's `for_page`).
+class ReaderPage extends StatelessWidget {
   const ReaderPage({super.key, required this.entry});
   final BookEntry entry;
 
   @override
-  State<ReaderPage> createState() => _ReaderPageState();
+  Widget build(BuildContext context) => Theme(data: Palette.of(context).forPage().toThemeData(), child: _Reader(entry: entry));
+}
+
+class _Reader extends StatefulWidget {
+  const _Reader({required this.entry});
+  final BookEntry entry;
+
+  @override
+  State<_Reader> createState() => _ReaderPageState();
 }
 
 /// A read-aloud run over one chapter.
@@ -33,7 +42,7 @@ class _Narration {
   bool speaking = false; // audio has started; until then the play button shows a spinner
 }
 
-class _ReaderPageState extends State<ReaderPage> {
+class _ReaderPageState extends State<_Reader> {
   late AppState _app;
   Book? _book;
   List<String> _titles = [];
@@ -378,7 +387,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
     Widget control(String icon, String tip, VoidCallback onTap, {bool visible = true}) => Opacity(
           opacity: visible ? 1 : 0.38,
-          child: IconButton(onPressed: visible ? onTap : null, tooltip: tip, icon: AppIcon(icon, size: 22, color: t.pageText)),
+          child: IconButton(onPressed: visible ? onTap : null, tooltip: tip, visualDensity: VisualDensity.compact, icon: AppIcon(icon, size: 22, color: t.pageText)),
         );
 
     return Material(
@@ -461,6 +470,7 @@ class _ReaderPageState extends State<ReaderPage> {
             const Spacer(),
             if (active) control(Ic.stop, 'Stop', _stop),
             TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 8)),
               onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
               child: Text('${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold)),
             ),

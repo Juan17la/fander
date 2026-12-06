@@ -9,12 +9,16 @@ import '../theme.dart';
 import '../widgets.dart';
 
 class _SheetTitle extends StatelessWidget {
-  const _SheetTitle(this.text);
+  const _SheetTitle(this.text, {this.inset = true});
   final String text;
 
+  /// False when the sheet body already has the 24 px side padding.
+  final bool inset;
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+  Widget build(BuildContext context) => Container(
+        alignment: Alignment.centerLeft,
+        padding: EdgeInsets.fromLTRB(inset ? 24 : 0, 0, inset ? 24 : 0, 12),
         child: Text(text, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Palette.of(context).text)),
       );
 }
@@ -86,7 +90,7 @@ class TypographySheet extends StatelessWidget {
     final p = app.prefs;
     final t = Palette.of(context);
     return _tall((controller) => ListView(controller: controller, padding: const EdgeInsets.fromLTRB(24, 0, 24, 32), children: [
-          const _SheetTitle('Text & layout'),
+          const _SheetTitle('Text & layout', inset: false),
           const _GroupLabel('Font'),
           GridView.count(
             crossAxisCount: 4,
