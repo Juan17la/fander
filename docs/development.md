@@ -20,7 +20,16 @@ sudo dnf install alsa-lib-devel libxkbcommon-x11-devel
 
 Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Windows: Visual Studio Build Tools (C++). macOS: Xcode (its Metal compiler builds the shaders).
 
-CI (`.github/workflows/desktop.yml`) builds and tests on all three and uploads each binary as an artifact.
+CI (`.github/workflows/`): `desktop.yml` tests and builds on Linux, Windows and macOS (Apple Silicon and Intel);
+`android.yml` runs `flutter analyze`, `flutter test` and builds the arm64 APK. Both upload their builds as artifacts.
+`release.yml` runs both on a `v*` tag and publishes a GitHub release with
+`fander-<tag>-windows-x64.exe`, `-linux-x86_64.tar.gz`, `-macos-universal.tar.gz` and `-android-arm64.apk`
+(the website's download buttons pick these names). Release APKs are signed in CI from the repository secrets
+`ANDROID_KEYSTORE_BASE64` (`base64 -w0 fander-release.jks`), `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0   # build everything and publish the release
+```
 
 ```bash
 cargo run --release -p fander-desktop
