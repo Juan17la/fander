@@ -109,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  Language dco_decode_language(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -116,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookEntry> dco_decode_list_book_entry(dynamic raw);
+
+  @protected
+  List<Language> dco_decode_list_language(dynamic raw);
 
   @protected
   List<NarrationItem> dco_decode_list_narration_item(dynamic raw);
@@ -161,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyledSpan dco_decode_styled_span(dynamic raw);
+
+  @protected
+  TranslateState dco_decode_translate_state(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -258,6 +267,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  Language sse_decode_language(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -265,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookEntry> sse_decode_list_book_entry(SseDeserializer deserializer);
+
+  @protected
+  List<Language> sse_decode_list_language(SseDeserializer deserializer);
 
   @protected
   List<NarrationItem> sse_decode_list_narration_item(
@@ -312,6 +327,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyledSpan sse_decode_styled_span(SseDeserializer deserializer);
+
+  @protected
+  TranslateState sse_decode_translate_state(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -425,6 +443,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_language(Language self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -438,6 +459,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<BookEntry> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_language(List<Language> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_narration_item(
@@ -501,6 +525,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_styled_span(StyledSpan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_translate_state(
+    TranslateState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

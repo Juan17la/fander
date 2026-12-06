@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `shown`, `texts`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -69,6 +69,50 @@ PlatformInt64 voiceModelSize() =>
 Future<void> removeVoiceModel() =>
     RustLib.instance.api.crateApiFanderRemoveVoiceModel();
 
+List<Language> languages() => RustLib.instance.api.crateApiFanderLanguages();
+
+/// ISO 639-1 code of the language a voice speaks.
+String voiceLanguage({required int voice}) =>
+    RustLib.instance.api.crateApiFanderVoiceLanguage(voice: voice);
+
+/// The voice to read `lang` with: `preferred` if it speaks it, else that language's default voice.
+int voiceFor({required String lang, required int preferred}) => RustLib
+    .instance
+    .api
+    .crateApiFanderVoiceFor(lang: lang, preferred: preferred);
+
+bool canTranslate({required String from, required String to}) =>
+    RustLib.instance.api.crateApiFanderCanTranslate(from: from, to: to);
+
+bool translationInstalled({required String lang}) =>
+    RustLib.instance.api.crateApiFanderTranslationInstalled(lang: lang);
+
+/// Bytes the model translating into `lang` uses (0 if not installed).
+PlatformInt64 translationSize({required String lang}) =>
+    RustLib.instance.api.crateApiFanderTranslationSize(lang: lang);
+
+/// Download size of one translation model, in MB.
+PlatformInt64 translationModelMb() =>
+    RustLib.instance.api.crateApiFanderTranslationModelMb();
+
+/// Downloads the model translating into `lang` (~300 MB), reporting progress on `sink`.
+Stream<DownloadProgress> installTranslation({required String lang}) =>
+    RustLib.instance.api.crateApiFanderInstallTranslation(lang: lang);
+
+Future<void> removeTranslation({required String lang}) =>
+    RustLib.instance.api.crateApiFanderRemoveTranslation(lang: lang);
+
+Future<void> stopTranslating() =>
+    RustLib.instance.api.crateApiFanderStopTranslating();
+
+/// Stops and frees the translation model (call when the reader closes; ~300 MB).
+Future<void> releaseTranslator() =>
+    RustLib.instance.api.crateApiFanderReleaseTranslator();
+
+/// Polled by the reader, like `speak_state`.
+TranslateState translateState() =>
+    RustLib.instance.api.crateApiFanderTranslateState();
+
 /// The app version (the Cargo workspace version, as desktop's Settings > About shows).
 String appVersion() => RustLib.instance.api.crateApiFanderAppVersion();
 
@@ -111,18 +155,38 @@ abstract class Book implements RustOpaqueInterface {
   /// Blocks per chapter (for "% read" across the whole book).
   Uint32List blockCounts();
 
-  /// One chapter at a time, so a huge book never crosses the bridge whole.
-  Future<List<BlockView>> chapter({required int index});
+  /// One chapter at a time, so a huge book never crosses the bridge whole. `translated` shows
+  /// the finished translation (from `translate_chapter`) in place of the original.
+  Future<List<BlockView>> chapter({
+    required int index,
+    required bool translated,
+  });
 
   List<String> chapterTitles();
 
+  /// Language the book is written in, guessed from its text ("en", "es", ...), if recognized.
+  String? language();
+
   /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
-  /// as the desktop does: rules skipped, the first sentence split at a clause break so audio starts sooner.
+  /// as the desktop does: rules skipped, a short first clause and long sentences cut into even slices.
   List<NarrationItem> narration({
     required int chapter,
     required int block,
     required int from,
+    required bool translated,
   });
+
+  /// Translates the `count` chapters after `index` in the background, after the current one,
+  /// so they open instantly (replaces the previous request).
+  void translateAhead({
+    required int index,
+    required int count,
+    required String to,
+  });
+
+  /// Starts translating a chapter into `to` in the background, ahead of anything else; a
+  /// cached chapter is finished at once. Returns the run id `translate_state` carries.
+  PlatformInt64 translateChapter({required int index, required String to});
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Lookup>>
@@ -262,6 +326,26 @@ class DownloadProgress {
           runtimeType == other.runtimeType &&
           done == other.done &&
           total == other.total;
+}
+
+class Language {
+  final String code;
+
+  /// The language's own name for itself.
+  final String name;
+
+  const Language({required this.code, required this.name});
+
+  @override
+  int get hashCode => code.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Language &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          name == other.name;
 }
 
 /// One spoken piece: where it is on the page and what the voice says.
@@ -430,6 +514,49 @@ class StyledSpan {
           span == other.span &&
           bold == other.bold &&
           italic == other.italic;
+}
+
+class TranslateState {
+  final PlatformInt64 job;
+
+  /// Detected language of the chapter.
+  final String? from;
+
+  /// Sentences translated so far, of `total` (0 while the model loads).
+  final int done;
+  final int total;
+  final bool finished;
+  final String? error;
+
+  const TranslateState({
+    required this.job,
+    this.from,
+    required this.done,
+    required this.total,
+    required this.finished,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      job.hashCode ^
+      from.hashCode ^
+      done.hashCode ^
+      total.hashCode ^
+      finished.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranslateState &&
+          runtimeType == other.runtimeType &&
+          job == other.job &&
+          from == other.from &&
+          done == other.done &&
+          total == other.total &&
+          finished == other.finished &&
+          error == other.error;
 }
 
 class Voice {

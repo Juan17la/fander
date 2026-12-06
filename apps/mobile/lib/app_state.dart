@@ -45,6 +45,43 @@ class AppState extends ChangeNotifier {
     return rust.voiceModelInstalled();
   }
 
+  /// Translation model being downloaded: (language code, progress 0..100).
+  (String, int)? translationInstalling;
+
+  /// Downloads the model translating into [lang] once. Returns null on success, else the error text.
+  Future<String?> installTranslation(String lang) async {
+    if (rust.translationInstalled(lang: lang)) return null;
+    if (translationInstalling != null) return 'A translation is still downloading';
+    translationInstalling = (lang, 0);
+    notifyListeners();
+    String? error;
+    try {
+      await for (final p in rust.installTranslation(lang: lang)) {
+        if (p.total > 0) {
+          translationInstalling = (lang, p.done * 100 ~/ p.total);
+          notifyListeners();
+        }
+      }
+    } catch (e) {
+      error = '$e';
+    }
+    translationInstalling = null;
+    notifyListeners();
+    return error;
+  }
+
+  /// Adds or removes a language (one always stays). The voice follows when it no longer fits.
+  /// Returns false when [lang] is the last one.
+  bool toggleLanguage(String lang) {
+    final on = prefs.languages.contains(lang);
+    if (on && prefs.languages.length == 1) return false;
+    updatePrefs((p) {
+      p.languages = on ? [...p.languages.where((l) => l != lang)] : [...p.languages, lang];
+      if (!p.languages.contains(rust.voiceLanguage(voice: p.voice))) p.voice = rust.voiceFor(lang: p.languages.first, preferred: p.voice);
+    });
+    return true;
+  }
+
   /// Applies a change, repaints right away, then persists.
   Future<void> updatePrefs(void Function(Prefs p) change) async {
     change(prefs);

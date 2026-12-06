@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1521084785;
+  int get rustContentHash => 1604915941;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -86,15 +86,32 @@ abstract class RustLibApi extends BaseApi {
   Future<List<BlockView>> crateApiFanderBookChapter({
     required Book that,
     required int index,
+    required bool translated,
   });
 
   List<String> crateApiFanderBookChapterTitles({required Book that});
+
+  String? crateApiFanderBookLanguage({required Book that});
 
   List<NarrationItem> crateApiFanderBookNarration({
     required Book that,
     required int chapter,
     required int block,
     required int from,
+    required bool translated,
+  });
+
+  void crateApiFanderBookTranslateAhead({
+    required Book that,
+    required int index,
+    required int count,
+    required String to,
+  });
+
+  PlatformInt64 crateApiFanderBookTranslateChapter({
+    required Book that,
+    required int index,
+    required String to,
   });
 
   Future<PlatformInt64> crateApiFanderLookupDownload({required Lookup that});
@@ -105,6 +122,8 @@ abstract class RustLibApi extends BaseApi {
 
   String crateApiFanderAppVersion();
 
+  bool crateApiFanderCanTranslate({required String from, required String to});
+
   String crateApiFanderDataDir();
 
   Future<String?> crateApiFanderGetSetting({required String key});
@@ -113,7 +132,13 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiFanderInitApp();
 
+  Stream<DownloadProgress> crateApiFanderInstallTranslation({
+    required String lang,
+  });
+
   Stream<DownloadProgress> crateApiFanderInstallVoiceModel();
+
+  List<Language> crateApiFanderLanguages();
 
   Future<List<BookEntry>> crateApiFanderListBooks();
 
@@ -128,9 +153,13 @@ abstract class RustLibApi extends BaseApi {
 
   Int32List crateApiFanderRecommendedVoices();
 
+  Future<void> crateApiFanderReleaseTranslator();
+
   Future<void> crateApiFanderReleaseVoice();
 
   Future<void> crateApiFanderRemoveBook({required PlatformInt64 id});
+
+  Future<void> crateApiFanderRemoveTranslation({required String lang});
 
   Future<void> crateApiFanderRemoveVoiceModel();
 
@@ -157,6 +186,20 @@ abstract class RustLibApi extends BaseApi {
   SpeakState crateApiFanderSpeakState();
 
   Future<void> crateApiFanderStopSpeaking();
+
+  Future<void> crateApiFanderStopTranslating();
+
+  TranslateState crateApiFanderTranslateState();
+
+  bool crateApiFanderTranslationInstalled({required String lang});
+
+  PlatformInt64 crateApiFanderTranslationModelMb();
+
+  PlatformInt64 crateApiFanderTranslationSize({required String lang});
+
+  int crateApiFanderVoiceFor({required String lang, required int preferred});
+
+  String crateApiFanderVoiceLanguage({required int voice});
 
   bool crateApiFanderVoiceModelInstalled();
 
@@ -217,6 +260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<List<BlockView>> crateApiFanderBookChapter({
     required Book that,
     required int index,
+    required bool translated,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -227,6 +271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_u_32(index, serializer);
+          sse_encode_bool(translated, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -239,7 +284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiFanderBookChapterConstMeta,
-        argValues: [that, index],
+        argValues: [that, index, translated],
         apiImpl: this,
       ),
     );
@@ -247,7 +292,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiFanderBookChapterConstMeta => const TaskConstMeta(
     debugName: "Book_chapter",
-    argNames: ["that", "index"],
+    argNames: ["that", "index", "translated"],
   );
 
   @override
@@ -277,11 +322,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Book_chapter_titles", argNames: ["that"]);
 
   @override
+  String? crateApiFanderBookLanguage({required Book that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBook(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderBookLanguageConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderBookLanguageConstMeta =>
+      const TaskConstMeta(debugName: "Book_language", argNames: ["that"]);
+
+  @override
   List<NarrationItem> crateApiFanderBookNarration({
     required Book that,
     required int chapter,
     required int block,
     required int from,
+    required bool translated,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -294,14 +366,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(chapter, serializer);
           sse_encode_u_32(block, serializer);
           sse_encode_u_32(from, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          sse_encode_bool(translated, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_narration_item,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiFanderBookNarrationConstMeta,
-        argValues: [that, chapter, block, from],
+        argValues: [that, chapter, block, from, translated],
         apiImpl: this,
       ),
     );
@@ -310,7 +383,79 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiFanderBookNarrationConstMeta =>
       const TaskConstMeta(
         debugName: "Book_narration",
-        argNames: ["that", "chapter", "block", "from"],
+        argNames: ["that", "chapter", "block", "from", "translated"],
+      );
+
+  @override
+  void crateApiFanderBookTranslateAhead({
+    required Book that,
+    required int index,
+    required int count,
+    required String to,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBook(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          sse_encode_u_32(count, serializer);
+          sse_encode_String(to, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderBookTranslateAheadConstMeta,
+        argValues: [that, index, count, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderBookTranslateAheadConstMeta =>
+      const TaskConstMeta(
+        debugName: "Book_translate_ahead",
+        argNames: ["that", "index", "count", "to"],
+      );
+
+  @override
+  PlatformInt64 crateApiFanderBookTranslateChapter({
+    required Book that,
+    required int index,
+    required String to,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBook(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          sse_encode_String(to, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderBookTranslateChapterConstMeta,
+        argValues: [that, index, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderBookTranslateChapterConstMeta =>
+      const TaskConstMeta(
+        debugName: "Book_translate_chapter",
+        argNames: ["that", "index", "to"],
       );
 
   @override
@@ -326,7 +471,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 8,
             port: port_,
           );
         },
@@ -354,7 +499,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_story_preview,
@@ -380,7 +525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 10,
             port: port_,
           );
         },
@@ -404,7 +549,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -421,12 +566,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "app_version", argNames: []);
 
   @override
+  bool crateApiFanderCanTranslate({required String from, required String to}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(from, serializer);
+          sse_encode_String(to, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderCanTranslateConstMeta,
+        argValues: [from, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderCanTranslateConstMeta =>
+      const TaskConstMeta(debugName: "can_translate", argNames: ["from", "to"]);
+
+  @override
   String crateApiFanderDataDir() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -452,7 +621,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 14,
             port: port_,
           );
         },
@@ -480,7 +649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 15,
             port: port_,
           );
         },
@@ -507,7 +676,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 16,
             port: port_,
           );
         },
@@ -526,6 +695,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
+  Stream<DownloadProgress> crateApiFanderInstallTranslation({
+    required String lang,
+  }) {
+    final sink = RustStreamSink<DownloadProgress>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_String(lang, serializer);
+            sse_encode_StreamSink_download_progress_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 17,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_AnyhowException,
+          ),
+          constMeta: kCrateApiFanderInstallTranslationConstMeta,
+          argValues: [lang, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiFanderInstallTranslationConstMeta =>
+      const TaskConstMeta(
+        debugName: "install_translation",
+        argNames: ["lang", "sink"],
+      );
+
+  @override
   Stream<DownloadProgress> crateApiFanderInstallVoiceModel() {
     final sink = RustStreamSink<DownloadProgress>();
     unawaited(
@@ -537,7 +744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 13,
+              funcId: 18,
               port: port_,
             );
           },
@@ -558,6 +765,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "install_voice_model", argNames: ["sink"]);
 
   @override
+  List<Language> crateApiFanderLanguages() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_language,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderLanguagesConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderLanguagesConstMeta =>
+      const TaskConstMeta(debugName: "languages", argNames: []);
+
+  @override
   Future<List<BookEntry>> crateApiFanderListBooks() {
     return handler.executeNormal(
       NormalTask(
@@ -566,7 +795,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 20,
             port: port_,
           );
         },
@@ -594,7 +823,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 21,
             port: port_,
           );
         },
@@ -627,7 +856,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 22,
             port: port_,
           );
         },
@@ -656,7 +885,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 23,
             port: port_,
           );
         },
@@ -680,7 +909,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_prim_i_32_strict,
@@ -697,6 +926,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "recommended_voices", argNames: []);
 
   @override
+  Future<void> crateApiFanderReleaseTranslator() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderReleaseTranslatorConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderReleaseTranslatorConstMeta =>
+      const TaskConstMeta(debugName: "release_translator", argNames: []);
+
+  @override
   Future<void> crateApiFanderReleaseVoice() {
     return handler.executeNormal(
       NormalTask(
@@ -705,7 +961,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 26,
             port: port_,
           );
         },
@@ -733,7 +989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 27,
             port: port_,
           );
         },
@@ -752,6 +1008,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "remove_book", argNames: ["id"]);
 
   @override
+  Future<void> crateApiFanderRemoveTranslation({required String lang}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lang, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiFanderRemoveTranslationConstMeta,
+        argValues: [lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderRemoveTranslationConstMeta =>
+      const TaskConstMeta(debugName: "remove_translation", argNames: ["lang"]);
+
+  @override
   Future<void> crateApiFanderRemoveVoiceModel() {
     return handler.executeNormal(
       NormalTask(
@@ -760,7 +1044,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 29,
             port: port_,
           );
         },
@@ -788,7 +1072,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 30,
             port: port_,
           );
         },
@@ -824,7 +1108,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 31,
             port: port_,
           );
         },
@@ -858,7 +1142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 32,
             port: port_,
           );
         },
@@ -892,7 +1176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 33,
             port: port_,
           );
         },
@@ -918,7 +1202,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_speak_state,
@@ -943,7 +1227,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 35,
             port: port_,
           );
         },
@@ -962,12 +1246,181 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "stop_speaking", argNames: []);
 
   @override
+  Future<void> crateApiFanderStopTranslating() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 36,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderStopTranslatingConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderStopTranslatingConstMeta =>
+      const TaskConstMeta(debugName: "stop_translating", argNames: []);
+
+  @override
+  TranslateState crateApiFanderTranslateState() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_translate_state,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderTranslateStateConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderTranslateStateConstMeta =>
+      const TaskConstMeta(debugName: "translate_state", argNames: []);
+
+  @override
+  bool crateApiFanderTranslationInstalled({required String lang}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lang, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderTranslationInstalledConstMeta,
+        argValues: [lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderTranslationInstalledConstMeta =>
+      const TaskConstMeta(
+        debugName: "translation_installed",
+        argNames: ["lang"],
+      );
+
+  @override
+  PlatformInt64 crateApiFanderTranslationModelMb() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderTranslationModelMbConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderTranslationModelMbConstMeta =>
+      const TaskConstMeta(debugName: "translation_model_mb", argNames: []);
+
+  @override
+  PlatformInt64 crateApiFanderTranslationSize({required String lang}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lang, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderTranslationSizeConstMeta,
+        argValues: [lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderTranslationSizeConstMeta =>
+      const TaskConstMeta(debugName: "translation_size", argNames: ["lang"]);
+
+  @override
+  int crateApiFanderVoiceFor({required String lang, required int preferred}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lang, serializer);
+          sse_encode_i_32(preferred, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderVoiceForConstMeta,
+        argValues: [lang, preferred],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderVoiceForConstMeta => const TaskConstMeta(
+    debugName: "voice_for",
+    argNames: ["lang", "preferred"],
+  );
+
+  @override
+  String crateApiFanderVoiceLanguage({required int voice}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(voice, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFanderVoiceLanguageConstMeta,
+        argValues: [voice],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFanderVoiceLanguageConstMeta =>
+      const TaskConstMeta(debugName: "voice_language", argNames: ["voice"]);
+
+  @override
   bool crateApiFanderVoiceModelInstalled() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -989,7 +1442,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -1011,7 +1464,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_voice,
@@ -1037,7 +1490,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1246,6 +1699,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Language dco_decode_language(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Language(
+      code: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
@@ -1261,6 +1726,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<BookEntry> dco_decode_list_book_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_book_entry).toList();
+  }
+
+  @protected
+  List<Language> dco_decode_list_language(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_language).toList();
   }
 
   @protected
@@ -1392,6 +1863,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       span: dco_decode_span(arr[0]),
       bold: dco_decode_bool(arr[1]),
       italic: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  TranslateState dco_decode_translate_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return TranslateState(
+      job: dco_decode_i_64(arr[0]),
+      from: dco_decode_opt_String(arr[1]),
+      done: dco_decode_u_32(arr[2]),
+      total: dco_decode_u_32(arr[3]),
+      finished: dco_decode_bool(arr[4]),
+      error: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -1638,6 +2125,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Language sse_decode_language(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_code = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    return Language(code: var_code, name: var_name);
+  }
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1669,6 +2164,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <BookEntry>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_book_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<Language> sse_decode_list_language(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Language>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_language(deserializer));
     }
     return ans_;
   }
@@ -1849,6 +2356,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bold = sse_decode_bool(deserializer);
     var var_italic = sse_decode_bool(deserializer);
     return StyledSpan(span: var_span, bold: var_bold, italic: var_italic);
+  }
+
+  @protected
+  TranslateState sse_decode_translate_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_job = sse_decode_i_64(deserializer);
+    var var_from = sse_decode_opt_String(deserializer);
+    var var_done = sse_decode_u_32(deserializer);
+    var var_total = sse_decode_u_32(deserializer);
+    var var_finished = sse_decode_bool(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return TranslateState(
+      job: var_job,
+      from: var_from,
+      done: var_done,
+      total: var_total,
+      finished: var_finished,
+      error: var_error,
+    );
   }
 
   @protected
@@ -2085,6 +2611,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_language(Language self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.name, serializer);
+  }
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -2114,6 +2647,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_book_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_language(List<Language> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_language(item, serializer);
     }
   }
 
@@ -2273,6 +2815,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_translate_state(
+    TranslateState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.job, serializer);
+    sse_encode_opt_String(self.from, serializer);
+    sse_encode_u_32(self.done, serializer);
+    sse_encode_u_32(self.total, serializer);
+    sse_encode_bool(self.finished, serializer);
+    sse_encode_opt_String(self.error, serializer);
+  }
+
+  @protected
   void sse_encode_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint32(self);
@@ -2327,25 +2883,60 @@ class BookImpl extends RustOpaque implements Book {
   Uint32List blockCounts() =>
       RustLib.instance.api.crateApiFanderBookBlockCounts(that: this);
 
-  /// One chapter at a time, so a huge book never crosses the bridge whole.
-  Future<List<BlockView>> chapter({required int index}) =>
-      RustLib.instance.api.crateApiFanderBookChapter(that: this, index: index);
+  /// One chapter at a time, so a huge book never crosses the bridge whole. `translated` shows
+  /// the finished translation (from `translate_chapter`) in place of the original.
+  Future<List<BlockView>> chapter({
+    required int index,
+    required bool translated,
+  }) => RustLib.instance.api.crateApiFanderBookChapter(
+    that: this,
+    index: index,
+    translated: translated,
+  );
 
   List<String> chapterTitles() =>
       RustLib.instance.api.crateApiFanderBookChapterTitles(that: this);
 
+  /// Language the book is written in, guessed from its text ("en", "es", ...), if recognized.
+  String? language() =>
+      RustLib.instance.api.crateApiFanderBookLanguage(that: this);
+
   /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
-  /// as the desktop does: rules skipped, the first sentence split at a clause break so audio starts sooner.
+  /// as the desktop does: rules skipped, a short first clause and long sentences cut into even slices.
   List<NarrationItem> narration({
     required int chapter,
     required int block,
     required int from,
+    required bool translated,
   }) => RustLib.instance.api.crateApiFanderBookNarration(
     that: this,
     chapter: chapter,
     block: block,
     from: from,
+    translated: translated,
   );
+
+  /// Translates the `count` chapters after `index` in the background, after the current one,
+  /// so they open instantly (replaces the previous request).
+  void translateAhead({
+    required int index,
+    required int count,
+    required String to,
+  }) => RustLib.instance.api.crateApiFanderBookTranslateAhead(
+    that: this,
+    index: index,
+    count: count,
+    to: to,
+  );
+
+  /// Starts translating a chapter into `to` in the background, ahead of anything else; a
+  /// cached chapter is finished at once. Returns the run id `translate_state` carries.
+  PlatformInt64 translateChapter({required int index, required String to}) =>
+      RustLib.instance.api.crateApiFanderBookTranslateChapter(
+        that: this,
+        index: index,
+        to: to,
+      );
 }
 
 @sealed

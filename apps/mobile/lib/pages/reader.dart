@@ -14,6 +14,7 @@ import '../media.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'languages.dart';
 import 'reader_sheets.dart';
 
 /// Everything in the reader, sheets included, takes the page colors (as desktop's `for_page`).
@@ -68,6 +69,20 @@ class _ReaderPageState extends State<_Reader> {
   bool _barHidden = false; // read-aloud off: progress bar hides after a few idle seconds, a tap brings it back
   (int, int) _saved = (-1, -1);
 
+  // Translation (desktop's `Translation`): the chapter on screen, translated a few blocks at a time.
+  String? _lang; // language the book is written in, if recognized
+  String? _to; // translating into; null shows the original
+  int _trJob = -1, _trChapter = -1, _trDone = 0, _trTotal = 0; // sentences, for the dialog
+  bool _trFinished = false; // the chapter is shown translated (all at once, never half)
+  Timer? _trPoll;
+  (int, int)? _narrateAfter; // read-aloud waits for the chapter's translation, then starts here
+
+  /// The voice that reads the page: the chosen one, unless the page is in a language it can't speak.
+  int get _voice {
+    final lang = _to ?? _lang;
+    return lang == null ? _app.prefs.voice : voiceFor(lang: lang, preferred: _app.prefs.voice);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -98,6 +113,7 @@ class _ReaderPageState extends State<_Reader> {
         _offsets.add(_offsets.last + c);
       }
       _book = book;
+      _lang = book.language();
       _titles = book.chapterTitles();
       _saved = (widget.entry.chapter, widget.entry.block);
       await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
@@ -116,7 +132,7 @@ class _ReaderPageState extends State<_Reader> {
 
   /// Shows `chapter` starting at `block`. A fresh list (and controllers) per chapter keeps jumps exact.
   Future<void> _load(int chapter, int block) async {
-    final blocks = await _book!.chapter(index: chapter);
+    final blocks = await _book!.chapter(index: chapter, translated: false);
     if (!mounted) return;
     setState(() {
       _chapter = chapter;
@@ -126,6 +142,7 @@ class _ReaderPageState extends State<_Reader> {
       _scrollBy = ScrollOffsetController();
       _positions = ItemPositionsListener.create()..itemPositions.addListener(_scheduleSave);
     });
+    if (_to != null) _translate(chapter); // after the original is set, so the translation replaces it
   }
 
   int get _topBlock {
@@ -184,7 +201,14 @@ class _ReaderPageState extends State<_Reader> {
 
   // ---------- read-aloud ----------
 
+  /// Reads aloud from `from` (UTF-16) of `block`; while the chapter is being translated, from
+  /// the moment it's done (desktop `narrate_from`).
   Future<void> _narrateFrom(int block, int from) async {
+    if (_to != null && (_trChapter != _chapter || !_trFinished)) {
+      setState(() => _narrateAfter = (block, from)); // `_trTick` starts it
+      return;
+    }
+    if (_narrateAfter != null) setState(() => _narrateAfter = null);
     if (!voiceModelInstalled()) {
       final ok = await _app.installVoices();
       if (!ok) {
@@ -194,9 +218,9 @@ class _ReaderPageState extends State<_Reader> {
     }
     _restart?.cancel();
     _restart = null;
-    final items = _book!.narration(chapter: _chapter, block: block, from: from);
+    final items = _book!.narration(chapter: _chapter, block: block, from: from, translated: _to != null);
     if (items.isEmpty || !mounted) return;
-    final job = await speak(items: [for (final i in items) i.text], voice: _app.prefs.voice, speed: _app.prefs.speed);
+    final job = await speak(items: [for (final i in items) i.text], voice: _voice, speed: _app.prefs.speed);
     setState(() {
       _nar = _Narration(job, _chapter, items);
       _resume = (_chapter, items.first);
@@ -254,6 +278,7 @@ class _ReaderPageState extends State<_Reader> {
 
   void _togglePlay() {
     if (!_tts) return;
+    if (_nar == null && _narrateAfter != null) return setState(() => _narrateAfter = null); // stop waiting
     final n = _nar;
     if (n != null) {
       setState(() => n.paused = !n.paused);
@@ -275,6 +300,7 @@ class _ReaderPageState extends State<_Reader> {
     _poll?.cancel();
     _restart?.cancel();
     _restart = null;
+    _narrateAfter = null;
     stopSpeaking();
     media.hide();
     if (mounted) setState(() => _nar = null);
@@ -311,9 +337,186 @@ class _ReaderPageState extends State<_Reader> {
     if (_nar != null || _restart != null) {
       _restartNarration();
     } else {
-      warmUp(voice: voice);
+      warmUp(voice: _voice);
     }
   }
+
+  // ---------- translation ----------
+
+  /// Shows the book translated into `to` (downloading that model first if needed), or the original.
+  Future<void> _setTranslation(String? to) async {
+    if (to == _to) return;
+    _stop();
+    if (to != null && !translationInstalled(lang: to)) {
+      _snack('Downloading the translation into ${langName(to)}…');
+      final error = await _app.installTranslation(to);
+      if (error != null) return _snack('Translation download failed: ${errorText(error)}');
+      if (!mounted) return;
+    }
+    _trPoll?.cancel();
+    stopTranslating();
+    final blocks = await _book!.chapter(index: _chapter, translated: false);
+    if (!mounted) return;
+    setState(() {
+      _to = to;
+      _blocks = blocks;
+    });
+    if (to != null) _translate(_chapter);
+  }
+
+  /// Translates `chapter` (shown once it's all done) and the next ones in the background.
+  void _translate(int chapter) {
+    setState(() {
+      _trChapter = chapter;
+      _trDone = _trTotal = 0;
+      _trFinished = false;
+    });
+    _trJob = _book!.translateChapter(index: chapter, to: _to!);
+    _book!.translateAhead(index: chapter, count: _app.prefs.translateAhead, to: _to!);
+    _trPoll?.cancel();
+    _trPoll = Timer.periodic(const Duration(milliseconds: 250), (_) => _trTick());
+    _trTick(); // a cached chapter is finished already: show it without a flash of the dialog
+  }
+
+  Future<void> _trTick() async {
+    final s = translateState();
+    if (s.job != _trJob || !mounted || _trFinished) return;
+    if (s.error != null) {
+      _trPoll?.cancel();
+      _snack('Translation error: ${s.error}');
+      return _setTranslation(null);
+    }
+    if (!s.finished) {
+      if ((s.done, s.total) != (_trDone, _trTotal)) {
+        setState(() {
+          _trDone = s.done;
+          _trTotal = s.total;
+        });
+      }
+      return;
+    }
+    _trPoll?.cancel();
+    _trFinished = true; // before the await, so a second tick doesn't do this twice
+    final blocks = await _book!.chapter(index: _chapter, translated: true);
+    if (!mounted || s.job != _trJob) return;
+    setState(() => _blocks = blocks);
+    final after = _narrateAfter;
+    _narrateAfter = null;
+    if (after != null) _narrateFrom(after.$1, after.$2);
+  }
+
+  void _setTranslateAhead(int n) {
+    _app.updatePrefs((p) => p.translateAhead = n);
+    if (_to != null) _book!.translateAhead(index: _chapter, count: n, to: _to!);
+  }
+
+  /// Over the page while its chapter is translated: progress, and how many chapters to translate
+  /// ahead so the next ones are ready when the reader gets there (desktop `translating_dialog`).
+  Widget _translatingDialog(Palette t) => Positioned.fill(
+        child: ColoredBox(
+          color: t.pageBg.withValues(alpha: 0.7),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Material(
+                color: Color.lerp(t.pageBg, t.pageText, 0.08),
+                elevation: 8,
+                borderRadius: BorderRadius.circular(28),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      AppIcon(Ic.translate, size: 24, color: t.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text('Translating into ${langName(_to!)}', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.pageText)),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    Text(
+                      "${_titles[_trChapter.clamp(0, _titles.length - 1)]}. It opens as soon as the whole chapter is ready; translation runs on this phone.",
+                      style: TextStyle(fontSize: 14, height: 1.4, color: t.pageMuted),
+                    ),
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: _trTotal == 0 ? null : _trDone / _trTotal,
+                        minHeight: 6,
+                        color: t.primary,
+                        backgroundColor: t.pageText.withValues(alpha: 0.1),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(_trTotal == 0 ? 'Getting the translator ready…' : '${_trDone * 100 ~/ _trTotal}%', style: TextStyle(fontSize: 12, color: t.pageMuted)),
+                    const Divider(height: 32),
+                    Text('Translate ahead while you read', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.pageText)),
+                    const SizedBox(height: 10),
+                    SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      segments: [for (final (n, label) in Prefs.aheadChoices) ButtonSegment(value: n, label: Text(label))],
+                      selected: {_app.prefs.translateAhead},
+                      onSelectionChanged: (s) => _setTranslateAhead(s.first),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'The next chapters are translated in the background, so they open instantly when you get there.',
+                      style: TextStyle(fontSize: 12, color: t.pageMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => _setTranslation(null), child: const Text('Show the original'))),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  void _openTranslate() => _openSheet((ctx) {
+        final t = Palette.of(ctx);
+        final installing = _app.translationInstalling;
+        Widget option(String? to, String title, String desc, bool enabled) => ListTile(
+              enabled: enabled,
+              selected: _to == to,
+              selectedTileColor: t.primary.withValues(alpha: 0.12),
+              title: Text(title, style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+              subtitle: Text(desc, style: TextStyle(fontSize: 12, color: t.muted)),
+              trailing: SizedBox(width: 24, child: _to == to ? AppIcon(Ic.check, size: 20, color: t.primary) : null),
+              onTap: () {
+                Navigator.pop(ctx);
+                _setTranslation(to);
+              },
+            );
+        return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 24), children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Translate', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.text)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              'Translation runs on this phone. Finished chapters are kept, so they open instantly next time. Add languages in Settings › Languages.',
+              style: TextStyle(fontSize: 12, color: t.muted),
+            ),
+          ),
+          option(null, _lang == null ? 'Original' : 'Original · ${langName(_lang!)}', 'As the author wrote it.', true),
+          for (final code in _app.prefs.languages.where((c) => c != _lang))
+            if (_lang != null && !canTranslate(from: _lang!, to: code))
+              option(code, langName(code), 'Not available from ${langName(_lang!)} yet.', false)
+            else
+              option(
+                code,
+                langName(code),
+                installing?.$1 == code
+                    ? 'Downloading… ${installing!.$2}%'
+                    : translationInstalled(lang: code)
+                        ? 'Offline, translated a few paragraphs at a time.'
+                        : 'Downloads the translation first (~${translationModelMb()} MB, once).',
+                installing == null || installing.$1 == code,
+              ),
+        ]);
+      });
 
   void _setSpeed(double speed) {
     _app.updatePrefs((p) => p.speed = (speed * 20).round() / 20);
@@ -329,7 +532,7 @@ class _ReaderPageState extends State<_Reader> {
     media.show(
       chapter: _titles[n?.chapter ?? _chapter],
       book: widget.entry.title,
-      voice: voices()[_app.prefs.voice].name,
+      voice: voices()[_voice].name,
       playing: n == null || !n.paused,
       preparing: n == null || !n.speaking,
     );
@@ -345,7 +548,9 @@ class _ReaderPageState extends State<_Reader> {
     _restart?.cancel();
     _saveTimer?.cancel();
     _barTimer?.cancel();
+    _trPoll?.cancel();
     releaseVoice(); // stops, and frees the ~400 MB voice model until the next book opens
+    releaseTranslator(); // and the ~300 MB translation model
     media.controls = null;
     media.hide();
     _saveProgress();
@@ -378,9 +583,11 @@ class _ReaderPageState extends State<_Reader> {
     final title = _titles.isEmpty ? widget.entry.title : _titles[_chapter];
     final mark = _mark;
 
+    // 42dp wide (48 tall) so five actions still leave the chapter title readable on a phone.
     Widget iconBtn(String icon, String tip, VoidCallback? onTap) => IconButton(
           onPressed: onTap,
           tooltip: tip,
+          style: IconButton.styleFrom(minimumSize: const Size(42, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap, padding: EdgeInsets.zero),
           icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
         );
 
@@ -437,6 +644,7 @@ class _ReaderPageState extends State<_Reader> {
                 Navigator.pop(context);
                 _jumpToChapter(c);
               }))),
+          iconBtn(Ic.translate, _to == null ? 'Translate' : 'Translated into ${langName(_to!)}', _book == null ? null : _openTranslate),
           iconBtn(Ic.textAa, 'Text & layout', () => _openSheet((_) => const TypographySheet())),
         ],
       ),
@@ -473,16 +681,18 @@ class _ReaderPageState extends State<_Reader> {
             bottom: 12,
             child: SafeArea(top: false, child: _playerBar(t, pageSurface)),
           ),
+        if (_book != null && _to != null && !_trFinished) _translatingDialog(t),
       ]),
     );
   }
 
   Widget _playerBar(Palette t, Color surface) {
     final n = _nar;
-    final active = n != null || _restart != null;
-    final preparing = (n != null && !n.speaking && !n.paused) || _restart != null;
+    // Also while read-aloud waits for the translation.
+    final active = n != null || _restart != null || _narrateAfter != null;
+    final preparing = (n != null && !n.speaking && !n.paused) || _restart != null || _narrateAfter != null;
     final speaking = n != null && n.speaking && !n.paused;
-    final v = voices()[_app.prefs.voice];
+    final v = voices()[_voice];
     final (va, vb) = coverColors(v.name);
     final progress = _progress;
     final installing = _app.installing;
@@ -518,7 +728,7 @@ class _ReaderPageState extends State<_Reader> {
                   style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                   onPressed: () {
                     setState(() => _tts = true);
-                    if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));
+                    if (voiceModelInstalled()) unawaited(warmUp(voice: _voice));
                   },
                   icon: AppIcon(Ic.headphones, size: 18, color: t.onSecondaryContainer),
                   label: const Text('Read aloud'),

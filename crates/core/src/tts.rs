@@ -45,6 +45,15 @@ fn lang_of(voice: i32) -> &'static str {
     }
 }
 
+/// ISO 639-1 code of the language a voice speaks ("en", "es", "pt", ...).
+pub fn voice_language(voice: i32) -> &'static str {
+    match lang_of(voice) {
+        "en-us" | "en" => "en",
+        "pt-br" => "pt",
+        l => l,
+    }
+}
+
 pub fn model_dir() -> PathBuf {
     paths::models_dir().join(MODEL_NAME)
 }
@@ -125,11 +134,11 @@ pub fn install_model(progress: impl Fn(u64, u64)) -> Result<()> {
     Ok(())
 }
 
-struct Progress<R, F> {
-    inner: R,
-    done: u64,
-    total: u64,
-    cb: F,
+pub(crate) struct Progress<R, F> {
+    pub(crate) inner: R,
+    pub(crate) done: u64,
+    pub(crate) total: u64,
+    pub(crate) cb: F,
 }
 
 impl<R: Read, F: Fn(u64, u64)> Read for Progress<R, F> {
@@ -474,6 +483,7 @@ mod tests {
         assert_eq!(lang_of(28), "es");
         assert_eq!(lang_of(53), "es");
         assert_eq!(lang_of(999), "en-us");
+        assert_eq!((voice_language(21), voice_language(42), voice_language(30)), ("en", "pt", "fr"));
     }
 
     #[test]

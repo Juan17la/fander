@@ -1,5 +1,5 @@
 // First-run onboarding: what Fander does (shown, not listed), name, colors, reading style,
-// and the voice download. Port of crates/desktop/src/pages/onboarding.rs.
+// languages, and the voice download. Port of crates/desktop/src/pages/onboarding.rs.
 
 import 'dart:async';
 
@@ -9,9 +9,10 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'languages.dart';
 import 'reader_sheets.dart';
 
-const _steps = 6;
+const _steps = 7;
 const _demo = [
   'The rain had stopped by the time she reached the tower.',
   'For once the whole village was quiet enough to hear the sea.',
@@ -77,6 +78,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
       2 => ('Make it yours', 'Pick two colors and a theme. You can change them any time in Settings.', const _Colors(), 'Continue'),
       3 => ('How do you like to read?', 'Font and page color. The preview updates as you choose.', const _Reading(), 'Continue'),
       4 => (
+          'Which languages do you read?',
+          'Pick every language you want stories in. Their voices come with the voice pack. To have stories translated into one, download its translation: about ${translationModelMb()} MB each, only for the languages you pick. You can change this any time in Settings.',
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+            child: const LanguageList(),
+          ),
+          'Continue',
+        ),
+      5 => (
           'Read aloud, or just read?',
           '54 natural voices that run on your phone, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.',
           const _Voices(),
@@ -153,7 +164,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   label: const Text('Back'),
                 ),
               const Spacer(),
-              if (_step == 1 || _step == 4) TextButton(onPressed: () => setState(() => _step++), child: const Text('Skip for now')),
+              if (_step == 1 || _step == 5) TextButton(onPressed: () => setState(() => _step++), child: const Text('Skip for now')),
               const SizedBox(width: 4),
               FilledButton(onPressed: _next, child: Text(nextLabel)),
             ]),

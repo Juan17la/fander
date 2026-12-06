@@ -1,4 +1,4 @@
-//! Settings: profile, appearance, reading, read-aloud model, sources, storage, about.
+//! Settings: profile, appearance, reading, languages, read-aloud model, sources, storage, about.
 
 use crate::Fander;
 use crate::assets::icon;
@@ -213,6 +213,7 @@ impl Fander {
                 ],
             ))
             .child(section("Reading", icon::TYPE, vec![self.typography(&t, cx).into_any_element()]))
+            .child(section("Languages", icon::TRANSLATE, self.language_rows(&t, cx)))
             .child(section(
                 "Read aloud",
                 icon::WAVE,
@@ -302,7 +303,7 @@ impl Fander {
                     .text_size(px(13.))
                     .text_color(t.muted)
                     .child(div().text_color(t.text).font_weight(FontWeight::SEMIBOLD).child(format!("Fander {}", env!("CARGO_PKG_VERSION"))))
-                    .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.")
+                    .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. Downloads: AO3 directly, other sites through FicHub.")
                     .child("Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).")
                     .into_any_element()],
             ));
