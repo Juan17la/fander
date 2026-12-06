@@ -69,13 +69,19 @@ impl Document {
 }
 
 pub fn open(path: &Path) -> Result<Document> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
+    open_titled(path, stem)
+}
+
+/// Opens a book whose plain TXT/HTML chapter is named `title` (the library title) instead of
+/// the stored file's name, which carries a uniqueness suffix ("My_Fic-18eeb…").
+pub fn open_titled(path: &Path, title: &str) -> Result<Document> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled").to_string();
     match ext.as_str() {
         "epub" => parse_epub(&bytes),
-        "html" | "htm" | "xhtml" => Ok(parse_html_document(&String::from_utf8_lossy(&bytes), &stem)),
-        "txt" | "md" => Ok(single(stem, parse_txt(&String::from_utf8_lossy(&bytes)))),
+        "html" | "htm" | "xhtml" => Ok(parse_html_document(&String::from_utf8_lossy(&bytes), title)),
+        "txt" | "md" => Ok(single(title.to_string(), parse_txt(&String::from_utf8_lossy(&bytes)))),
         _ => bail!("Unsupported format: .{ext}"),
     }
 }
@@ -345,6 +351,17 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_chapter_takes_the_given_title() {
+        let path = std::env::temp_dir().join(format!("My_Fic-{}.txt", std::process::id()));
+        std::fs::write(&path, "One.\n\nTwo.").unwrap();
+        let titled = open_titled(&path, "My Fic").map(|d| d.chapters[0].title.clone());
+        let plain = open(&path).map(|d| d.chapters[0].title.clone());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(titled.unwrap(), "My Fic");
+        assert_eq!(plain.unwrap(), path.file_stem().unwrap().to_str().unwrap());
+    }
 
     #[test]
     fn html_blocks_and_styles() {
