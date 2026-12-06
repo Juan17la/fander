@@ -3,6 +3,7 @@
 
 mod assets;
 mod input;
+mod media;
 mod pages;
 mod theme;
 mod widgets;
@@ -55,6 +56,8 @@ pub struct Fander {
     pub(crate) updating: Vec<String>,
     /// Whether the OS is in dark mode (for the System theme).
     pub(crate) system_dark: bool,
+    /// OS media controls (None if the system offers none).
+    pub(crate) media: Option<media::Media>,
     _ticker: Task<()>,
     _appearance: Subscription,
 }
@@ -102,6 +105,7 @@ impl Fander {
             opening: None,
             updating: vec![],
             system_dark,
+            media: media::Media::new(window),
             _ticker: ticker,
             _appearance: appearance,
         };
@@ -330,6 +334,7 @@ impl Fander {
             cx.notify();
         }
         self.tick_reader(cx);
+        self.tick_media(cx);
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

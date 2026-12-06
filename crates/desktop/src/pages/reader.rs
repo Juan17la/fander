@@ -396,6 +396,41 @@ impl Fander {
         self.save_progress();
     }
 
+    /// Forwards media keys / headset / system panel buttons to the reader and keeps the panel current.
+    pub(crate) fn tick_media(&mut self, cx: &mut Context<Self>) {
+        use crate::media::Playing;
+        use souvlaki::MediaControlEvent as E;
+        let Some(media) = self.media.as_ref() else { return };
+        for e in media.events() {
+            let playing = self.reader.as_ref().and_then(|r| r.narration.as_ref()).map(|n| !n.paused);
+            match e {
+                E::Toggle => self.toggle_play(cx),
+                E::Play if playing != Some(true) => self.toggle_play(cx),
+                E::Pause if playing == Some(true) => self.toggle_play(cx),
+                E::Next => self.step_sentence(1, cx),
+                E::Previous => self.step_sentence(-1, cx),
+                E::Stop => self.stop_narration(cx),
+                _ => {}
+            }
+        }
+        let now = match self.reader.as_ref() {
+            None => (String::new(), String::new(), String::new(), Playing::Stopped),
+            Some(r) => {
+                let state = match &r.narration {
+                    Some(n) if n.paused => Playing::Paused,
+                    Some(_) => Playing::Playing,
+                    None if r.restart_at.is_some() => Playing::Playing, // voice/speed change about to pick up again
+                    None => Playing::Stopped,
+                };
+                let chapter = r.narration.as_ref().map_or(r.chapter, |n| n.chapter);
+                (r.doc.chapters[chapter].title.clone(), r.title.clone(), tts::voice_label(self.prefs.voice).0, state)
+            }
+        };
+        if let Some(media) = self.media.as_mut() {
+            media.show(now);
+        }
+    }
+
     fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.reader.as_ref() else { return div().into_any_element() };
         let Some(b) = r.doc.chapters[r.chapter].blocks.get(ix) else { return div().into_any_element() };
