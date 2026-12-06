@@ -1,5 +1,6 @@
-// Library: greeting, totals and the cover grid.
-// shortcut: no search, Continue reading card or update/delete yet; the feature/mobile-library branch adds them.
+// Library: Continue reading card, search, and the cover grid (port of crates/desktop/src/pages/library.rs).
+// Long-press a story for Update / Delete (desktop shows them on hover).
+// shortcut: no Import button yet; file import is Phase 3.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,76 +10,299 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'reader.dart';
 
-class LibraryPage extends StatelessWidget {
+/// Search over title, author, site, tags and fandoms (as desktop `matches`).
+bool bookMatches(BookEntry b, String q) =>
+    q.isEmpty || [b.title, b.author, b.site, ...b.tags, ...b.fandoms].any((s) => s.toLowerCase().contains(q));
+
+class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key, required this.onAddStory});
   final VoidCallback onAddStory;
+
+  @override
+  State<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _LibraryPageState extends State<LibraryPage> {
+  final _search = TextEditingController();
+  final _updating = <int>{}; // book ids being re-downloaded
+
+  void _open(BookEntry b) => Navigator.push(context, MaterialPageRoute(builder: (_) => ReaderPage(entry: b)));
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _update(BookEntry b) async {
+    final url = b.sourceUrl;
+    if (url == null || _updating.contains(b.id)) return;
+    final app = AppScope.of(context);
+    setState(() => _updating.add(b.id));
+    try {
+      await addFromUrl(url: url); // re-downloading updates in place and keeps the reading position
+      _snack('Story updated.');
+    } catch (e) {
+      _snack('Update failed: ${errorText(e)}');
+    }
+    if (mounted) setState(() => _updating.remove(b.id));
+    await app.refreshBooks();
+  }
+
+  Future<void> _delete(BookEntry b) async {
+    final app = AppScope.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete "${b.title}"?'),
+        content: const Text('The book file is removed from this phone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await removeBook(id: b.id);
+    } catch (e) {
+      _snack('Delete failed: ${errorText(e)}');
+    }
+    await app.refreshBooks();
+  }
+
+  void _actions(BookEntry b) {
+    final t = Palette.of(context);
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(b.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+          ),
+          if (b.sourceUrl != null)
+            ListTile(
+              leading: AppIcon(Ic.refresh, color: t.text),
+              title: const Text('Check for new chapters'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _update(b);
+              },
+            ),
+          ListTile(
+            leading: AppIcon(Ic.trash, color: t.onDangerContainer),
+            title: Text('Delete', style: TextStyle(color: t.onDangerContainer)),
+            onTap: () {
+              Navigator.pop(ctx);
+              _delete(b);
+            },
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final t = Palette.of(context);
     final books = app.books;
+    final q = _search.text.trim().toLowerCase();
+    final shown = books.where((b) => bookMatches(b, q)).toList();
     final words = books.fold<int>(0, (sum, b) => sum + b.words);
+    final hero = q.isEmpty ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
+
     return CustomScrollView(slivers: [
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-        sliver: SliverToBoxAdapter(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              AppIcon(Ic.mark, size: 22, color: t.primary),
-              const SizedBox(width: 8),
-              Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600)),
-            ]),
-            const SizedBox(height: 12),
-            LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words'),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        sliver: SliverList.list(children: [
+          Row(children: [
+            AppIcon(Ic.mark, size: 22, color: t.primary),
+            const SizedBox(width: 8),
+            Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600)),
           ]),
-        ),
+          const SizedBox(height: 12),
+          LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words'),
+          if (books.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            TextField(
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Search title, author, tag or fandom',
+                prefixIcon: Padding(padding: const EdgeInsets.all(12), child: AppIcon(Ic.search, size: 20, color: t.muted)),
+                suffixIcon: q.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () => setState(_search.clear),
+                        icon: AppIcon(Ic.x, size: 18, color: t.muted),
+                      ),
+              ),
+            ),
+          ],
+          if (hero != null) ...[
+            const SectionHeading('Continue reading'),
+            _HeroCard(book: hero, onResume: () => _open(hero)),
+          ],
+          if (books.isNotEmpty && q.isEmpty) const SectionHeading('All stories'),
+        ]),
       ),
       if (books.isEmpty)
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('No stories yet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
-              const SizedBox(height: 4),
-              Text('Paste an AO3 or FanFiction.net link to start.', style: TextStyle(color: t.muted)),
-              const SizedBox(height: 16),
-              FilledButton.icon(onPressed: onAddStory, icon: AppIcon(Ic.plus, size: 20, color: t.onPrimary), label: const Text('Add story')),
+        SliverFillRemaining(hasScrollBody: false, child: _EmptyLibrary(onAddStory: widget.onAddStory))
+      else if (shown.isEmpty)
+        SliverPadding(
+          padding: const EdgeInsets.only(top: 48),
+          sliver: SliverToBoxAdapter(
+            child: Column(children: [
+              AppIcon(Ic.search, size: 28, color: t.subtle),
+              const SizedBox(height: 8),
+              Text('No stories match "$q".', style: TextStyle(color: t.muted)),
             ]),
           ),
         )
       else
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          padding: EdgeInsets.fromLTRB(20, q.isEmpty ? 0 : 20, 20, 24),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisSpacing: 20, crossAxisSpacing: 16, childAspectRatio: 0.46),
-            delegate: SliverChildBuilderDelegate((context, i) => _BookTile(books[i]), childCount: books.length),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisSpacing: 20, crossAxisSpacing: 16, childAspectRatio: 0.42),
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => _BookTile(
+                book: shown[i],
+                updating: _updating.contains(shown[i].id),
+                onTap: () => _open(shown[i]),
+                onLongPress: () => _actions(shown[i]),
+              ),
+              childCount: shown.length,
+            ),
           ),
         ),
     ]);
   }
 }
 
-class _BookTile extends StatelessWidget {
-  const _BookTile(this.book);
+class _HeroCard extends StatelessWidget {
+  const _HeroCard({required this.book, required this.onResume});
   final BookEntry book;
+  final VoidCallback onResume;
 
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReaderPage(entry: book))),
-      child: LayoutBuilder(
-        builder: (context, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Cover(title: book.title, author: book.author, label: coverLabel(book), width: c.maxWidth, progress: book.progress),
-          const SizedBox(height: 10),
-          Text(book.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: t.text, height: 1.2)),
-          const SizedBox(height: 2),
-          Text(book.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
-          const SizedBox(height: 2),
-          Text('${book.chapters} ch · ${compact(book.words)} · ${percentLabel(book.progress)}', style: TextStyle(fontSize: 12, color: t.subtle)),
-        ]),
+    final on = t.onPrimaryContainer;
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: t.primaryContainer, borderRadius: BorderRadius.circular(28)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Cover(title: book.title, author: book.author, label: coverLabel(book), width: 92, progress: book.progress),
+        const SizedBox(width: 18),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(book.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 20, fontWeight: FontWeight.bold, height: 1.15, color: on)),
+            const SizedBox(height: 4),
+            Text(book.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: on.withValues(alpha: 0.75))),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: book.progress, minHeight: 6, color: t.primary, backgroundColor: on.withValues(alpha: 0.14)),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Chapter ${book.chapter + 1} of ${book.chapters < 1 ? 1 : book.chapters} · ${percentLabel(book.progress)}',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: on),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(onPressed: onResume, icon: AppIcon(Ic.play, size: 18, color: t.onPrimary), label: const Text('Resume')),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _BookTile extends StatelessWidget {
+  const _BookTile({required this.book, required this.updating, required this.onTap, required this.onLongPress});
+  final BookEntry book;
+  final bool updating;
+  final VoidCallback onTap, onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final b = book;
+    final status = switch (b.status) {
+      'Complete' => StatusBadge('Complete', container: t.tertiaryContainer, on: t.onTertiaryContainer),
+      'In progress' => StatusBadge('WIP', container: t.secondaryContainer, on: t.onSecondaryContainer),
+      _ => null,
+    };
+    return Semantics(
+      button: true,
+      hint: 'Long-press for update and delete',
+      child: GestureDetector(
+        onTap: updating ? null : onTap,
+        onLongPress: updating ? null : onLongPress,
+        child: LayoutBuilder(
+          builder: (context, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Stack(children: [
+              Cover(title: b.title, author: b.author, label: coverLabel(b), width: c.maxWidth, progress: b.progress),
+              if (updating)
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(color: t.bg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(12)),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3, color: t.primary)),
+                      const SizedBox(height: 8),
+                      Text('Updating…', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.text)),
+                    ]),
+                  ),
+                ),
+            ]),
+            const SizedBox(height: 10),
+            Text(b.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: t.text, height: 1.2)),
+            const SizedBox(height: 2),
+            Text(b.author.isEmpty ? 'Unknown author' : b.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+            const SizedBox(height: 2),
+            Row(children: [
+              Expanded(child: Text('${b.chapters} ch · ${compact(b.words)}', style: TextStyle(fontSize: 12, color: t.muted))),
+              Text(percentLabel(b.progress), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: b.progress > 0 ? t.primary : t.muted)),
+            ]),
+            const SizedBox(height: 6),
+            // One row of badges/tags, clipped instead of wrapping.
+            ClipRect(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                child: Row(children: [
+                  if (status != null) ...[status, const SizedBox(width: 4)],
+                  for (final tag in b.tags.take(2)) ...[TagChip(tag.length > 16 ? '${tag.substring(0, 15)}…' : tag), const SizedBox(width: 4)],
+                ]),
+              ),
+            ),
+          ]),
+        ),
       ),
+    );
+  }
+}
+
+class _EmptyLibrary extends StatelessWidget {
+  const _EmptyLibrary({required this.onAddStory});
+  final VoidCallback onAddStory;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        AppIcon(Ic.mark, size: 72, color: t.primary),
+        const SizedBox(height: 16),
+        Text('Your shelf is empty', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: t.text)),
+        const SizedBox(height: 8),
+        Text('Paste a link from AO3 or FanFiction.net to add your first story.', textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: t.muted)),
+        const SizedBox(height: 20),
+        FilledButton.icon(onPressed: onAddStory, icon: AppIcon(Ic.plus, size: 20, color: t.onPrimary), label: const Text('Add a story')),
+      ]),
     );
   }
 }
