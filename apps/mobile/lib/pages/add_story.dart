@@ -39,10 +39,10 @@ class AddStoryPage extends StatefulWidget {
   final VoidCallback onGoToLibrary;
 
   @override
-  State<AddStoryPage> createState() => _AddStoryPageState();
+  State<AddStoryPage> createState() => AddStoryPageState();
 }
 
-class _AddStoryPageState extends State<AddStoryPage> {
+class AddStoryPageState extends State<AddStoryPage> {
   final _url = TextEditingController();
   final _focus = FocusNode();
   _State _state = _Idle();
@@ -53,6 +53,13 @@ class _AddStoryPageState extends State<AddStoryPage> {
     _url.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// A link shared from another app: fill it in and look it up right away.
+  void lookUpShared(String url) {
+    if (_state is _Loading || _busy) return;
+    _url.text = url;
+    _lookUp();
   }
 
   Future<void> _paste() async {
