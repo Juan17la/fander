@@ -375,7 +375,7 @@ class _ReaderPageState extends State<_Reader> {
     final body = _error != null
         ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
         : _book == null
-            ? Center(child: CircularProgressIndicator(color: t.primary))
+            ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
             : ScrollablePositionedList.builder(
                 key: ValueKey(_chapter),
                 itemScrollController: _scroll,
@@ -386,17 +386,23 @@ class _ReaderPageState extends State<_Reader> {
                 initialScrollIndex: _initialBlock,
                 padding: const EdgeInsets.fromLTRB(22, 12, 22, 180),
                 itemCount: _blocks.length,
-                itemBuilder: (_, i) => _BlockText(
-                  block: _blocks[i],
-                  prefs: p,
-                  mark: mark != null && mark.$1 == i ? mark.$2 : null,
-                  markColor: t.secondary.withValues(alpha: 0.32),
-                  text: t.pageText,
-                  muted: t.pageMuted,
-                  onDoubleTap: (offset) {
-                    _stop();
-                    _narrateFrom(i, offset);
-                  },
+                itemBuilder: (_, i) => Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: p.width),
+                    child: _BlockText(
+                      block: _blocks[i],
+                      prefs: p,
+                      mark: mark != null && mark.$1 == i ? mark.$2 : null,
+                      markColor: t.secondary.withValues(alpha: 0.32),
+                      text: t.pageText,
+                      muted: t.pageMuted,
+                      onDoubleTap: (offset) {
+                        _stop();
+                        _narrateFrom(i, offset);
+                      },
+                    ),
+                  ),
                 ),
               );
 
@@ -413,6 +419,8 @@ class _ReaderPageState extends State<_Reader> {
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: t.pageText)),
         ]),
         actions: [
+          iconBtn(Ic.caretLeft, 'Previous chapter', _book == null || _chapter == 0 ? null : () => _jumpToChapter(_chapter - 1)),
+          iconBtn(Ic.caretRight, 'Next chapter', _book == null || _chapter + 1 >= _titles.length ? null : () => _jumpToChapter(_chapter + 1)),
           iconBtn(Ic.list, 'Contents', _titles.isEmpty ? null : () => _openSheet((_) => ContentsSheet(titles: _titles, current: _chapter, onPick: (c) {
                 Navigator.pop(context);
                 _jumpToChapter(c);
@@ -556,6 +564,53 @@ class _ReaderPageState extends State<_Reader> {
             ),
           ]),
         ]),
+      ),
+    );
+  }
+}
+
+/// Shown while the book is parsed (desktop's reader skeleton): "Opening <title>" over placeholder lines.
+class _OpeningSkeleton extends StatelessWidget {
+  const _OpeningSkeleton({required this.title, required this.width});
+  final String title;
+  final double width;
+
+  static const _lines = [0.42, 1.0, 0.97, 0.88, 1.0, 0.62, 0.0, 1.0, 0.94, 0.99, 0.71, 0.0, 0.96, 1.0, 0.83];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final bar = Color.lerp(t.pageBg, t.pageText, 0.08)!;
+    return Semantics(
+      label: 'Opening $title',
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 0),
+            child: LayoutBuilder(
+              builder: (_, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.primary)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Opening $title',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.pageText)),
+                  ),
+                ]),
+                const SizedBox(height: 24),
+                for (final (i, w) in _lines.indexed)
+                  Container(
+                    width: c.maxWidth * w,
+                    height: i == 0 ? 30 : 16,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(color: w == 0 ? null : bar, borderRadius: BorderRadius.circular(6)),
+                  ),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }

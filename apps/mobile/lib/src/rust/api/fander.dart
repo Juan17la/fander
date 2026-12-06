@@ -69,6 +69,9 @@ PlatformInt64 voiceModelSize() =>
 Future<void> removeVoiceModel() =>
     RustLib.instance.api.crateApiFanderRemoveVoiceModel();
 
+/// The app version (the Cargo workspace version, as desktop's Settings > About shows).
+String appVersion() => RustLib.instance.api.crateApiFanderAppVersion();
+
 /// Where the library and voices live (shown in Settings > Storage).
 String dataDir() => RustLib.instance.api.crateApiFanderDataDir();
 

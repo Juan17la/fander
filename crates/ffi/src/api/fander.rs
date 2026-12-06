@@ -340,6 +340,12 @@ pub fn remove_voice_model() -> Result<()> {
     tts::remove_model()
 }
 
+/// The app version (the Cargo workspace version, as desktop's Settings > About shows).
+#[frb(sync)]
+pub fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").into()
+}
+
 /// Where the library and voices live (shown in Settings > Storage).
 #[frb(sync)]
 pub fn data_dir() -> String {

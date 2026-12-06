@@ -181,6 +181,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ),
           ]),
+          if (!voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
           if (books.isNotEmpty) ...[
             const SizedBox(height: 16),
             TextField(
@@ -355,6 +356,55 @@ class _BookTile extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// Shown until the voices are installed (desktop's sidebar card): read-aloud needs them.
+class _VoicesCard extends StatelessWidget {
+  const _VoicesCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Palette.of(context);
+    final on = t.onTertiaryContainer;
+    final pct = app.installing;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+      decoration: BoxDecoration(color: t.tertiaryContainer, borderRadius: BorderRadius.circular(16)),
+      child: Row(children: [
+        AppIcon(Ic.headphones, size: 22, color: on),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Offline voices', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: on)),
+            const SizedBox(height: 2),
+            Text(
+              pct != null
+                  ? 'Downloading… $pct%'
+                  : app.installError != null
+                      ? errorText(app.installError!)
+                      : 'Needed for read-aloud. About 130 MB, once.',
+              style: TextStyle(fontSize: 12, color: on),
+            ),
+            if (pct != null) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(value: pct == 0 ? null : pct / 100, minHeight: 4, color: on, backgroundColor: on.withValues(alpha: 0.18)),
+              ),
+            ],
+          ]),
+        ),
+        if (pct == null)
+          TextButton.icon(
+            onPressed: app.installVoices,
+            style: TextButton.styleFrom(foregroundColor: on),
+            icon: AppIcon(Ic.download, size: 18, color: on),
+            label: const Text('Download'),
+          ),
+      ]),
     );
   }
 }

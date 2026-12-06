@@ -254,7 +254,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
         _Section('About', Ic.info, [
           _Block(children: [
-            Text('Fander', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+            Text('Fander ${appVersion()}', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
             const SizedBox(height: 4),
             Text(
               'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.\n'

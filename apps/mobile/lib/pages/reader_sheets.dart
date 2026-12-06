@@ -92,7 +92,7 @@ class TypographySheet extends StatelessWidget {
       ));
 }
 
-/// Font, size, line spacing and page color (the reader sheet and Settings > Reading, as on desktop).
+/// Font, size, line spacing, page width, page color and layout (the reader sheet and Settings > Reading, as on desktop).
 class TypographyControls extends StatelessWidget {
   const TypographyControls({super.key});
 
@@ -148,6 +148,20 @@ class TypographyControls extends StatelessWidget {
             selected: {[1.45, 1.65, 1.9].firstWhere((v) => (v - p.lineHeight).abs() < 0.01, orElse: () => 1.65)},
             onSelectionChanged: (s) => app.updatePrefs((p) => p.lineHeight = s.first),
           ),
+          // Only where the screen is wider than the narrowest column (tablets, landscape), as on desktop.
+          if (MediaQuery.sizeOf(context).width > 600) ...[
+            const _GroupLabel('Page width'),
+            SegmentedButton<double>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 600, label: Text('Narrow')),
+                ButtonSegment(value: 720, label: Text('Medium')),
+                ButtonSegment(value: 880, label: Text('Wide')),
+              ],
+              selected: {[600.0, 720.0, 880.0].firstWhere((v) => (v - p.width).abs() < 1, orElse: () => 720)},
+              onSelectionChanged: (s) => app.updatePrefs((p) => p.width = s.first),
+            ),
+          ],
           const _GroupLabel('Page color'),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             for (final pt in PageTheme.values)
