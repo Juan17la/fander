@@ -73,8 +73,8 @@ impl Fander {
             2 => ("Make it yours", "Pick two colors and a theme. You can change them any time in Settings.".into(), self.ob_colors(&t, cx).into_any_element(), "Continue"),
             3 => ("How do you like to read?", "Font, size, page color and layout. The preview updates as you choose.".into(), self.ob_reading(&t, cx).into_any_element(), "Continue"),
             4 => (
-                "Get the voices ready",
-                "54 natural voices that run on your computer, no internet needed afterwards. Download them now so they're ready when you open a story.".into(),
+                "Read aloud, or just read?",
+                "54 natural voices that run on your computer, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.".into(),
                 self.ob_voice(&t, cx).into_any_element(),
                 "Continue",
             ),
@@ -282,6 +282,14 @@ impl Fander {
                     .items_center()
                     .gap_3()
                     .child(icon(icon::HEADPHONES, 26., t.primary))
+                    .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::BOLD).child("Use read-aloud"))
+                    .child(switch("ob-read-aloud", self.prefs.read_aloud, t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(!this.prefs.read_aloud, cx)))),
+            )
+            .when(self.prefs.read_aloud, |d| d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
                     .child(
                         div()
                             .flex_1()
@@ -310,6 +318,6 @@ impl Fander {
                     .flex()
                     .child(tonal_button("ob-dl", Some(icon::DOWNLOAD), "Download voices", t).on_click(cx.listener(|this, _, _, cx| this.install_model(cx))))
                     .into_any_element(),
-            })
+            }))
     }
 }

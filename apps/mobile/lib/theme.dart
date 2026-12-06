@@ -51,6 +51,7 @@ class Prefs {
   double width = 720; // reading column cap; only narrower than a tablet or landscape phone
   PageTheme pageTheme = PageTheme.auto;
   ReadMode mode = ReadMode.scroll;
+  bool readAloud = true; // off hides the player controls, voices and speed
   int voice = defaultVoice;
   double speed = 1.0;
   bool autoContinue = true;
@@ -60,7 +61,7 @@ class Prefs {
 
   static const _keys = [
     'name', 'onboarded', 'app_theme', 'primary', 'secondary', 'font', 'font_size', 'line_height', 'width', //
-    'page_theme', 'mode', 'voice', 'speed', 'auto_continue', 'reduce_motion',
+    'page_theme', 'mode', 'read_aloud', 'voice', 'speed', 'auto_continue', 'reduce_motion',
   ];
 
   static Future<Prefs> load() async {
@@ -83,6 +84,7 @@ class Prefs {
       ..width = num('width', 720)
       ..pageTheme = PageTheme.values.firstWhere((p) => p.name == v['page_theme'], orElse: () => PageTheme.auto)
       ..mode = v['mode'] == 'pages' ? ReadMode.pages : ReadMode.scroll
+      ..readAloud = v['read_aloud'] != '0'
       ..voice = num('voice', defaultVoice.toDouble()).toInt().clamp(0, 53)
       ..speed = num('speed', 1).clamp(0.5, 2.0)
       ..autoContinue = v['auto_continue'] != '0'
@@ -102,6 +104,7 @@ class Prefs {
       'width': '$width',
       'page_theme': pageTheme.name,
       'mode': mode.name,
+      'read_aloud': readAloud ? '1' : '0',
       'voice': '$voice',
       'speed': '$speed',
       'auto_continue': autoContinue ? '1' : '0',

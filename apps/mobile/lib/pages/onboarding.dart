@@ -77,8 +77,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       2 => ('Make it yours', 'Pick two colors and a theme. You can change them any time in Settings.', const _Colors(), 'Continue'),
       3 => ('How do you like to read?', 'Font and page color. The preview updates as you choose.', const _Reading(), 'Continue'),
       4 => (
-          'Get the voices ready',
-          '54 natural voices that run on your phone, no internet needed afterwards. Download them now so they\'re ready when you open a story.',
+          'Read aloud, or just read?',
+          '54 natural voices that run on your phone, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.',
           const _Voices(),
           'Continue',
         ),
@@ -327,6 +327,12 @@ class _Voices extends StatelessWidget {
         Row(children: [
           AppIcon(Ic.headphones, size: 26, color: t.primary),
           const SizedBox(width: 12),
+          Expanded(child: Text('Use read-aloud', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.text))),
+          Switch(value: app.prefs.readAloud, onChanged: (v) => app.updatePrefs((p) => p.readAloud = v)),
+        ]),
+        if (app.prefs.readAloud) ...[
+        const SizedBox(height: 16),
+        Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Kokoro voices', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: t.text)),
@@ -358,6 +364,7 @@ class _Voices extends StatelessWidget {
             icon: AppIcon(Ic.download, size: 18, color: t.onSecondaryContainer),
             label: const Text('Download voices'),
           ),
+        ],
         ],
       ]),
     );

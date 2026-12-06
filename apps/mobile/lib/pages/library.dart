@@ -181,7 +181,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ),
           ]),
-          if (!voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
+          if (app.prefs.readAloud && !voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
           if (books.isNotEmpty) ...[
             const SizedBox(height: 16),
             TextField(

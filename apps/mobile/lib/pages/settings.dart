@@ -102,6 +102,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _openVoices() {
     final app = AppScope.of(context);
+    if (voiceModelInstalled()) warmUp(voice: app.prefs.voice); // load while the list opens, so the first preview is quick
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -199,6 +200,14 @@ class _SettingsPageState extends State<SettingsPage> {
           Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 20), child: TypographyControls()),
         ]),
         _Section('Read aloud', Ic.waveform, [
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            title: Text('Read aloud', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+            subtitle: Text('Show the play button, voices and speed. Off keeps the reader to just reading.', style: TextStyle(fontSize: 13, color: t.muted)),
+            value: p.readAloud,
+            onChanged: (v) => app.updatePrefs((p) => p.readAloud = v),
+          ),
+          if (p.readAloud) ...[
           _Block(children: [
             Row(children: [
               Expanded(child: _RowText('Offline voices', modelStatus)),
@@ -235,6 +244,7 @@ class _SettingsPageState extends State<SettingsPage> {
             value: p.autoContinue,
             onChanged: (v) => app.updatePrefs((p) => p.autoContinue = v),
           ),
+          ],
         ]),
         _Section('Sources', Ic.link, [
           _Block(children: [

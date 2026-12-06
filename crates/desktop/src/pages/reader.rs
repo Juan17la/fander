@@ -39,8 +39,14 @@ pub struct Reader {
     restart_at: Option<Instant>,
     /// For detecting a double-click on a sentence: (block, sentence, when).
     last_click: Option<(usize, usize, Instant)>,
+    /// Read-aloud off: the progress bar hides once the mouse has been still until this moment.
+    bar_until: Instant,
+    bar_hidden: bool,
     pub panel: Panel,
 }
+
+/// How long the progress bar stays after the mouse stops (read-aloud off only).
+const BAR_IDLE: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 struct Spot {
@@ -109,6 +115,8 @@ impl Fander {
                         resume: None,
                         restart_at: None,
                         last_click: None,
+                        bar_until: Instant::now() + BAR_IDLE,
+                        bar_hidden: false,
                         panel: Panel::None,
                     };
                     r.go_to(entry.chapter as usize, entry.block as usize);
@@ -204,12 +212,8 @@ impl Fander {
                     continue;
                 }
                 for s in b.sentences().into_iter().filter(|s| bi > block || s.end > from) {
-                    // The very first sentence is split at a clause break so audio starts sooner.
-                    let pieces = if map.is_empty() {
-                        tts::quick_start_split(&b.text[s.clone()]).into_iter().map(|r| s.start + r.start..s.start + r.end).collect()
-                    } else {
-                        vec![s]
-                    };
+                    // Short first clause and even slices of long sentences, so audio starts sooner.
+                    let pieces: Vec<_> = tts::speech_pieces(&b.text[s.clone()], map.is_empty()).into_iter().map(|r| s.start + r.start..s.start + r.end).collect();
                     for p in pieces {
                         items.push(b.text[p.clone()].replace('\n', " "));
                         map.push((bi, p));
@@ -228,7 +232,28 @@ impl Fander {
         });
     }
 
+    /// Turns read-aloud on or off; off stops any narration and hides its controls everywhere.
+    pub(crate) fn set_read_aloud(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.read_aloud = on);
+        if !on {
+            self.stop_narration(cx);
+        }
+    }
+
+    /// Mouse moved over the reader: bring the progress bar back for a few seconds.
+    fn show_bar(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.reader.as_mut() else { return };
+        r.bar_until = Instant::now() + BAR_IDLE;
+        if r.bar_hidden {
+            r.bar_hidden = false;
+            cx.notify();
+        }
+    }
+
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.read_aloud {
+            return;
+        }
         let Some(r) = self.reader.as_mut() else { return };
         match r.narration.as_mut() {
             Some(n) => {
@@ -298,9 +323,9 @@ impl Fander {
         }
         let (name, desc) = tts::voice_label(voice);
         let sample = if desc.starts_with("Spanish") {
-            format!("Hola, soy {name}. Me encantaría leerte tus historias.")
+            format!("Hola, soy {name}. ¿Te leo una historia?")
         } else {
-            format!("Hi, I'm {name}. I'd love to read your stories to you.")
+            format!("Hi, I'm {name}. Shall I read to you?")
         };
         let speed = self.prefs.speed;
         self.with_model(cx, move |this, _| {
@@ -350,6 +375,10 @@ impl Fander {
     pub(crate) fn tick_reader(&mut self, cx: &mut Context<Self>) {
         let auto_continue = self.prefs.auto_continue;
         let Some(r) = self.reader.as_mut() else { return };
+        if !r.bar_hidden && Instant::now() >= r.bar_until {
+            r.bar_hidden = true;
+            cx.notify();
+        }
         if r.restart_at.is_some_and(|t| Instant::now() >= t) {
             r.restart_at = None;
             if let Some(s) = r.resume.clone() {
@@ -537,6 +566,8 @@ impl Fander {
         };
 
         let panel = r.panel;
+        // With read-aloud off the bar is only progress, so it gets out of the way when the mouse rests.
+        let bar = self.prefs.read_aloud || !r.bar_hidden;
         div()
             .relative()
             .size_full()
@@ -544,6 +575,7 @@ impl Fander {
             .flex_col()
             .bg(t.bg)
             .text_color(t.text)
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.show_bar(cx)))
             .child(top)
             .child(
                 div()
@@ -551,11 +583,11 @@ impl Fander {
                     .flex_1()
                     .min_h_0()
                     .pt_8()
-                    .pb(px(112.))
+                    .pb(px(if self.prefs.read_aloud { 112. } else { 24. }))
                     .child(body)
                     .when(pages, |d| d.child(zone("zone-l", true, cx)).child(zone("zone-r", false, cx))),
             )
-            .child(self.player_bar(&t, cx))
+            .when(bar, |d| d.child(self.player_bar(&t, cx)))
             .when(panel == Panel::Speed, |d| d.child(self.speed_popover(&t, cx)))
             .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices), |d| d.child(self.side_sheet(panel, &t, cx)))
     }
@@ -629,7 +661,13 @@ impl Fander {
                         )
                         .child(progress_bar(progress as f32, t.primary, t.surface_top, 4.)),
                 )
-                .child(div().flex_1())
+                // Read-aloud off: the bar is reading progress plus a way to turn read-aloud on in place.
+                .when(!self.prefs.read_aloud, |d| {
+                    d.child(div().flex_1()).child(
+                        tonal_button("r-tts-on", Some(icon::HEADPHONES), "Read aloud", &t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(true, cx))),
+                    )
+                })
+                .when(self.prefs.read_aloud, |d| d.child(div().flex_1())
                 .child(
                     div()
                         .flex()
@@ -691,7 +729,7 @@ impl Fander {
                                 .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Speed, cx))),
                         )
                         .into_any_element(),
-                }),
+                })),
         )
     }
 
