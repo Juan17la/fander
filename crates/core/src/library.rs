@@ -1,0 +1,308 @@
+//! The local library: book files on disk + a SQLite index (progress, metadata, settings).
+
+use crate::{book, paths, source};
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::{Path, PathBuf};
+
+/// Descriptive metadata shown on covers, cards and previews.
+#[derive(Debug, Clone, Default)]
+pub struct Meta {
+    pub title: String,
+    pub author: String,
+    pub site: String,
+    pub fandoms: Vec<String>,
+    pub tags: Vec<String>,
+    pub summary: String,
+    pub rating: String,
+    /// "Complete", "In progress" or empty.
+    pub status: String,
+    pub chapters: i64,
+    pub words: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub id: i64,
+    pub meta: Meta,
+    pub source_url: Option<String>,
+    pub path: PathBuf,
+    /// Reading position.
+    pub chapter: i64,
+    pub block: i64,
+    /// 0.0..=1.0 of the whole book.
+    pub progress: f64,
+}
+
+/// A book fetched/read but not yet stored. Built off the UI thread (slow: network + parse),
+/// then handed to `Library::add` (fast).
+pub struct Incoming {
+    bytes: Vec<u8>,
+    ext: String,
+    source_url: Option<String>,
+    meta: Meta,
+}
+
+impl Incoming {
+    /// Looks the story up and downloads it (used by "Update").
+    pub fn from_url(url: &str, ao3_cookie: Option<&str>) -> Result<Self> {
+        let info = source::fetch_info(url, ao3_cookie)?;
+        Self::from_info(&info, ao3_cookie)
+    }
+
+    /// Downloads a story previously looked up with `source::fetch_info`.
+    pub fn from_info(info: &source::StoryInfo, ao3_cookie: Option<&str>) -> Result<Self> {
+        let bytes = source::download(info, ao3_cookie)?;
+        let doc = book::parse_epub(&bytes)?;
+        let mut inc = Self::new(bytes, "epub", Some(info.url.clone()), &doc);
+        // Site metadata is richer than what ends up inside the EPUB.
+        let m = &mut inc.meta;
+        let pick = |a: &str, b: &mut String| {
+            if !a.is_empty() {
+                *b = a.to_string()
+            }
+        };
+        pick(&info.title, &mut m.title);
+        pick(&info.author, &mut m.author);
+        pick(&info.summary, &mut m.summary);
+        m.site = info.site.clone();
+        m.rating = info.rating.clone();
+        m.status = info.status.clone();
+        if !info.fandoms.is_empty() {
+            m.fandoms = info.fandoms.clone();
+        }
+        if !info.tags.is_empty() {
+            m.tags = info.tags.clone();
+        }
+        Ok(inc)
+    }
+
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let doc = book::open(path)?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("txt").to_ascii_lowercase();
+        let mut inc = Self::new(std::fs::read(path)?, &ext, None, &doc);
+        inc.meta.site = "Imported".into();
+        Ok(inc)
+    }
+
+    fn new(bytes: Vec<u8>, ext: &str, source_url: Option<String>, doc: &book::Document) -> Self {
+        let meta = Meta {
+            title: if doc.title.is_empty() { "Untitled".into() } else { doc.title.clone() },
+            author: doc.author.clone(),
+            tags: doc.tags.clone(),
+            summary: doc.summary.clone(),
+            chapters: doc.chapters.len() as i64,
+            words: doc.word_count() as i64,
+            ..Default::default()
+        };
+        Self { bytes, ext: ext.into(), source_url, meta }
+    }
+}
+
+pub struct Library {
+    db: Connection,
+    books_dir: PathBuf,
+}
+
+const LIST_SEP: &str = "\u{1f}";
+
+fn join(v: &[String]) -> String {
+    v.join(LIST_SEP)
+}
+
+fn split(s: String) -> Vec<String> {
+    s.split(LIST_SEP).filter(|t| !t.is_empty()).map(str::to_string).collect()
+}
+
+impl Library {
+    pub fn open_default() -> Result<Self> {
+        Self::open(&paths::data_dir().join("library.db"), paths::books_dir())
+    }
+
+    pub fn open(db_path: &Path, books_dir: PathBuf) -> Result<Self> {
+        let db = Connection::open(db_path).context("opening library database")?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS books(
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
+                source_url TEXT UNIQUE,
+                file TEXT NOT NULL,
+                chapters INTEGER NOT NULL DEFAULT 0,
+                words INTEGER NOT NULL DEFAULT 0,
+                chapter INTEGER NOT NULL DEFAULT 0,
+                block INTEGER NOT NULL DEFAULT 0,
+                added INTEGER NOT NULL DEFAULT (unixepoch()),
+                opened INTEGER);
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+        // Columns added after the first release; ALTER fails harmlessly when they exist.
+        for col in [
+            "site TEXT NOT NULL DEFAULT ''",
+            "fandoms TEXT NOT NULL DEFAULT ''",
+            "tags TEXT NOT NULL DEFAULT ''",
+            "summary TEXT NOT NULL DEFAULT ''",
+            "rating TEXT NOT NULL DEFAULT ''",
+            "status TEXT NOT NULL DEFAULT ''",
+            "progress REAL NOT NULL DEFAULT 0",
+        ] {
+            let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
+        }
+        std::fs::create_dir_all(&books_dir)?;
+        Ok(Self { db, books_dir })
+    }
+
+    /// Stores the book. Re-downloading a URL already in the library replaces the file
+    /// (that's how "update" works) and keeps the reading position.
+    pub fn add(&self, inc: Incoming) -> Result<i64> {
+        let existing = match &inc.source_url {
+            Some(url) => self.find_by_url(url)?,
+            None => None,
+        };
+        let old_file: Option<String> = match existing {
+            Some(id) => self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?,
+            None => None,
+        };
+        let file = match &old_file {
+            Some(f) if f.ends_with(&format!(".{}", inc.ext)) => f.clone(),
+            _ => format!("{}.{}", unique_stem(&inc.meta.title), inc.ext),
+        };
+        // Write to a temp file then rename, so a crash never leaves a half-written book.
+        let tmp = self.books_dir.join(format!("{file}.part"));
+        std::fs::write(&tmp, &inc.bytes)?;
+        std::fs::rename(&tmp, self.books_dir.join(&file))?;
+
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                self.db.execute("INSERT INTO books(title, file, source_url) VALUES ('', ?1, ?2)", params![file, inc.source_url])?;
+                self.db.last_insert_rowid()
+            }
+        };
+        let m = &inc.meta;
+        self.db.execute(
+            "UPDATE books SET title=?1, author=?2, file=?3, chapters=?4, words=?5, site=?6, fandoms=?7,
+             tags=?8, summary=?9, rating=?10, status=?11 WHERE id=?12",
+            params![
+                m.title, m.author, file, m.chapters, m.words, m.site, join(&m.fandoms), join(&m.tags),
+                m.summary, m.rating, m.status, id
+            ],
+        )?;
+        Ok(id)
+    }
+
+    pub fn find_by_url(&self, url: &str) -> Result<Option<i64>> {
+        Ok(self.db.query_row("SELECT id FROM books WHERE source_url=?1", [url.trim()], |r| r.get(0)).optional()?)
+    }
+
+    /// Most recently opened first, then most recently added.
+    pub fn list(&self) -> Result<Vec<Entry>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, title, author, source_url, file, chapters, words, chapter, block,
+                    site, fandoms, tags, summary, rating, status, progress
+             FROM books ORDER BY COALESCE(opened, 0) DESC, added DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Entry {
+                id: r.get(0)?,
+                meta: Meta {
+                    title: r.get(1)?,
+                    author: r.get(2)?,
+                    chapters: r.get(5)?,
+                    words: r.get(6)?,
+                    site: r.get(9)?,
+                    fandoms: split(r.get(10)?),
+                    tags: split(r.get(11)?),
+                    summary: r.get(12)?,
+                    rating: r.get(13)?,
+                    status: r.get(14)?,
+                },
+                source_url: r.get(3)?,
+                path: self.books_dir.join(r.get::<_, String>(4)?),
+                chapter: r.get(7)?,
+                block: r.get(8)?,
+                progress: r.get(15)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `progress` is the fraction of the whole book read (0.0..=1.0).
+    pub fn set_progress(&self, id: i64, chapter: usize, block: usize, progress: f64) -> Result<()> {
+        self.db.execute(
+            "UPDATE books SET chapter=?1, block=?2, progress=?3, opened=unixepoch() WHERE id=?4",
+            params![chapter as i64, block as i64, progress.clamp(0.0, 1.0), id],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove(&self, id: i64) -> Result<()> {
+        let file: Option<String> =
+            self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        self.db.execute("DELETE FROM books WHERE id=?1", [id])?;
+        if let Some(f) = file {
+            let _ = std::fs::remove_file(self.books_dir.join(f));
+        }
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.db.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+
+    pub fn books_dir(&self) -> &Path {
+        &self.books_dir
+    }
+}
+
+/// Filesystem-safe, collision-free file stem from a title.
+fn unique_stem(title: &str) -> String {
+    let slug: String = title
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .take(60)
+        .collect();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{slug}-{:x}", nanos as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_update_progress_remove() {
+        let dir = std::env::temp_dir().join(format!("fander-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let doc = book::Document { title: "A/B".into(), tags: vec!["Fluff".into(), "Angst".into()], ..Default::default() };
+        let mk = || Incoming::new(b"one".to_vec(), "txt", Some("https://x/1".into()), &doc);
+
+        let id = lib.add(mk()).unwrap();
+        lib.set_progress(id, 3, 7, 0.42).unwrap();
+        assert_eq!(lib.add(mk()).unwrap(), id, "same URL updates in place");
+        assert_eq!(lib.find_by_url(" https://x/1 ").unwrap(), Some(id));
+        let all = lib.list().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].chapter, all[0].block, all[0].progress), (3, 7, 0.42));
+        assert_eq!(all[0].meta.tags, ["Fluff", "Angst"]);
+        assert!(all[0].path.exists());
+
+        // Reopening runs the migrations again without failing.
+        drop(lib);
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        lib.set_setting("k", "v").unwrap();
+        assert_eq!(lib.setting("k").as_deref(), Some("v"));
+        lib.remove(id).unwrap();
+        assert!(lib.list().unwrap().is_empty());
+        assert!(!all[0].path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

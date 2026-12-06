@@ -1,0 +1,277 @@
+//! Downloading stories. Runs on the user's machine with their own IP (and AO3
+//! session cookie, if they set one), so no backend is involved.
+
+use anyhow::{Context, Result, anyhow, bail};
+use std::time::Duration;
+use ureq::Agent;
+
+const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const MAX_BOOK_BYTES: u64 = 256 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub enum Site {
+    /// AO3 work id.
+    Ao3(u64),
+    /// Anything else goes through FicHub (FanFiction.net, SpaceBattles, Royal Road...).
+    FicHub,
+}
+
+pub fn detect(url: &str) -> Result<Site> {
+    let url = url.trim();
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        bail!("Not a URL: {url}");
+    }
+    if url.contains("archiveofourown.org") || url.contains("ao3.org") {
+        let id = url
+            .split("/works/")
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|digits| digits.parse().ok())
+            .ok_or_else(|| anyhow!("AO3 link has no /works/<id>: {url}"))?;
+        return Ok(Site::Ao3(id));
+    }
+    Ok(Site::FicHub)
+}
+
+/// What the Download page shows before downloading.
+#[derive(Debug, Clone, Default)]
+pub struct StoryInfo {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub author: String,
+    /// Plain text.
+    pub summary: String,
+    pub fandoms: Vec<String>,
+    /// Relationships first, then characters/freeform tags.
+    pub tags: Vec<String>,
+    pub rating: String,
+    pub words: u64,
+    /// As the site shows it, e.g. "12/?" or "122".
+    pub chapters: String,
+    /// "Complete" or "In progress" (empty if unknown).
+    pub status: String,
+    /// Absolute EPUB download URL.
+    epub_url: String,
+}
+
+fn agent() -> Agent {
+    Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(300))).build().into()
+}
+
+/// Looks a story up without downloading the book.
+pub fn fetch_info(url: &str, ao3_cookie: Option<&str>) -> Result<StoryInfo> {
+    let agent = agent();
+    let url = url.trim();
+    match detect(url)? {
+        Site::Ao3(id) => {
+            let page_url = format!("https://archiveofourown.org/works/{id}?view_adult=true");
+            let page = String::from_utf8_lossy(&get(&agent, &page_url, ao3_cookie)?).into_owned();
+            let mut info = parse_ao3(&page)
+                .ok_or_else(|| anyhow!("No EPUB link on AO3 work {id}. It may be restricted to logged-in users: add your AO3 session in Settings."))?;
+            info.url = format!("https://archiveofourown.org/works/{id}");
+            Ok(info)
+        }
+        Site::FicHub => {
+            let mut resp = agent
+                .get("https://fichub.net/api/v0/epub")
+                .query("q", url)
+                .header("User-Agent", "fander/0.1 (local reader app)")
+                .call()
+                .context("FicHub unreachable")?;
+            let json: serde_json::Value = serde_json::from_str(&resp.body_mut().read_to_string()?)
+                .context("FicHub returned something that is not JSON")?;
+            let mut info = parse_fichub(&json)?;
+            info.url = url.to_string();
+            Ok(info)
+        }
+    }
+}
+
+/// Downloads the EPUB a `fetch_info` result points to.
+pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
+    let cookie = if info.site == "Archive of Our Own" { ao3_cookie } else { None };
+    let bytes = get(&agent(), &info.epub_url, cookie)?;
+    ensure_zip(&bytes)?;
+    Ok(bytes)
+}
+
+fn parse_ao3(page: &str) -> Option<StoryInfo> {
+    use scraper::{Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let text = |s: &str| {
+        doc.select(&sel(s)).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    let all = |s: &str| doc.select(&sel(s)).map(|e| e.text().collect::<String>().trim().to_string()).collect::<Vec<_>>();
+    let href = doc
+        .select(&sel("a[href]"))
+        .filter_map(|a| a.value().attr("href"))
+        .find(|h| h.starts_with("/downloads/") && h.contains(".epub"))?;
+    let chapters = text("dd.stats dd.chapters").or_else(|| text("dd.chapters")).unwrap_or_default();
+    let status = match chapters.split_once('/') {
+        Some((done, total)) if done.trim() == total.trim() => "Complete",
+        Some(_) => "In progress",
+        None => "",
+    };
+    let mut tags = all("dd.relationship.tags a.tag");
+    tags.extend(all("dd.freeform.tags a.tag"));
+    let summary = doc
+        .select(&sel("div.summary blockquote.userstuff p, div.summary blockquote.userstuff"))
+        .map(|e| e.text().collect::<String>().trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>();
+    Some(StoryInfo {
+        url: String::new(),
+        site: "Archive of Our Own".into(),
+        title: text("h2.title").unwrap_or_default(),
+        author: all("h3.byline a[rel=author]").join(", "),
+        // Paragraphs if present, else the whole blockquote.
+        summary: if summary.len() > 1 { summary[1..].join("\n\n") } else { summary.join("") },
+        fandoms: all("dd.fandom.tags a.tag"),
+        tags,
+        rating: text("dd.rating.tags a.tag").unwrap_or_default(),
+        words: text("dd.stats dd.words").or_else(|| text("dd.words")).unwrap_or_default().replace([',', ' '], "").parse().unwrap_or(0),
+        chapters,
+        status: status.into(),
+        epub_url: format!("https://archiveofourown.org{}", href.replace("&amp;", "&")),
+    })
+}
+
+fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
+    if json["err"].as_i64().unwrap_or(1) != 0 {
+        bail!("FicHub: {}", json["msg"].as_str().or(json["info"].as_str()).unwrap_or("story not found"));
+    }
+    let m = &json["meta"];
+    let x = &m["rawExtendedMeta"];
+    let s = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
+    let split = |v: &serde_json::Value| -> Vec<String> {
+        s(v).split(['/', ',']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+    };
+    let path = json["epub_url"].as_str().ok_or_else(|| anyhow!("FicHub gave no EPUB link"))?;
+    let source = s(&m["source"]);
+    let site = source.split('/').nth(2).unwrap_or("").trim_start_matches("www.").to_string();
+    let mut tags = split(&x["characters"]);
+    tags.extend(split(&x["genres"]));
+    let status = match s(&m["status"]).to_lowercase().as_str() {
+        "complete" => "Complete",
+        "" => "",
+        _ => "In progress",
+    };
+    Ok(StoryInfo {
+        url: String::new(),
+        site: if site.is_empty() { "FicHub".into() } else { site },
+        title: s(&m["title"]),
+        author: s(&m["author"]),
+        summary: crate::book::parse_html(&s(&m["description"])).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n"),
+        fandoms: x["raw_fandom"].as_str().map(|f| vec![f.trim().to_string()]).unwrap_or_default(),
+        tags,
+        rating: s(&x["rated"]),
+        words: m["words"].as_u64().unwrap_or(0),
+        chapters: m["chapters"].as_u64().map(|c| c.to_string()).unwrap_or_default(),
+        status: status.into(),
+        epub_url: format!("https://fichub.net{path}"),
+    })
+}
+
+/// GET with browser-like headers; retries 429/503 a few times (AO3's bot filter is bursty).
+fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
+    let mut wait = 3;
+    for attempt in 0.. {
+        let mut req = agent
+            .get(url)
+            .header("User-Agent", BROWSER_UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/epub+zip,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.7");
+        if let Some(c) = cookie.filter(|c| !c.is_empty()) {
+            req = req.header("Cookie", c);
+        }
+        let mut resp = req.call().with_context(|| format!("GET {url}"))?;
+        let status = resp.status().as_u16();
+        if (status == 429 || status == 503) && attempt < 3 {
+            let retry_after = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+                .unwrap_or(wait)
+                .min(60);
+            std::thread::sleep(Duration::from_secs(retry_after));
+            wait *= 2;
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            bail!("HTTP {status} from {url}");
+        }
+        return Ok(resp.body_mut().with_config().limit(MAX_BOOK_BYTES).read_to_vec()?);
+    }
+    unreachable!()
+}
+
+fn ensure_zip(bytes: &[u8]) -> Result<()> {
+    if !bytes.starts_with(b"PK") {
+        bail!("Download is not an EPUB (site returned an error page?)");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_sites() {
+        assert_eq!(detect("https://archiveofourown.org/works/123/chapters/456").unwrap(), Site::Ao3(123));
+        assert_eq!(detect(" https://archiveofourown.org/works/9?x=1 ").unwrap(), Site::Ao3(9));
+        assert_eq!(detect("https://www.fanfiction.net/s/5782108/1/").unwrap(), Site::FicHub);
+        assert!(detect("archiveofourown.org/works/1").is_err());
+        assert!(detect("https://archiveofourown.org/tags/x").is_err());
+    }
+
+    #[test]
+    fn parses_ao3_work_page() {
+        let page = r#"<html><body>
+            <li class="download"><a href="/downloads/123/My%20Fic.epub?updated_at=17">EPUB</a></li>
+            <dl class="work meta group">
+              <dd class="rating tags"><ul><li><a class="tag" href="/x">Teen And Up Audiences</a></li></ul></dd>
+              <dd class="fandom tags"><ul><li><a class="tag">Naruto</a></li></ul></dd>
+              <dd class="relationship tags"><ul><li><a class="tag">Hatake Kakashi/Umino Iruka</a></li></ul></dd>
+              <dd class="freeform tags"><ul><li><a class="tag">Fluff</a></li><li><a class="tag">Slow Burn</a></li></ul></dd>
+              <dd class="stats"><dl class="stats"><dt class="words">Words:</dt><dd class="words">12,345</dd>
+                <dt class="chapters">Chapters:</dt><dd class="chapters"><a href="/c">3</a>/?</dd></dl></dd>
+            </dl>
+            <div class="preface group"><h2 class="title heading">
+                My Fic
+            </h2><h3 class="byline heading"><a rel="author" href="/users/a">Author A</a></h3>
+            <div class="summary module"><h3 class="heading">Summary:</h3>
+              <blockquote class="userstuff"><p>First line.</p><p>Second line.</p></blockquote></div></div>
+            </body></html>"#;
+        let i = parse_ao3(page).unwrap();
+        assert_eq!(i.title, "My Fic");
+        assert_eq!(i.author, "Author A");
+        assert_eq!(i.rating, "Teen And Up Audiences");
+        assert_eq!(i.fandoms, ["Naruto"]);
+        assert_eq!(i.tags, ["Hatake Kakashi/Umino Iruka", "Fluff", "Slow Burn"]);
+        assert_eq!(i.words, 12345);
+        assert_eq!(i.chapters, "3/?");
+        assert_eq!(i.status, "In progress");
+        assert_eq!(i.summary, "First line.\n\nSecond line.");
+        assert_eq!(i.epub_url, "https://archiveofourown.org/downloads/123/My%20Fic.epub?updated_at=17");
+        assert!(parse_ao3("<html>no link</html>").is_none());
+    }
+
+    #[test]
+    fn parses_fichub_response() {
+        let json: serde_json::Value = serde_json::from_str(r#"{"err":0,"epub_url":"/cache/epub/x.epub",
+            "meta":{"title":"HPMOR","author":"Less Wrong","chapters":122,"words":661619,"status":"complete",
+            "description":"<p>Petunia married a biochemist.</p>","source":"https://www.fanfiction.net/s/5782108/1/",
+            "rawExtendedMeta":{"characters":"Harry P., Hermione G.","genres":"Drama/Humor","rated":"T","raw_fandom":"Harry Potter"}}}"#).unwrap();
+        let i = parse_fichub(&json).unwrap();
+        assert_eq!((i.title.as_str(), i.words, i.chapters.as_str(), i.status.as_str()), ("HPMOR", 661619, "122", "Complete"));
+        assert_eq!(i.site, "fanfiction.net");
+        assert_eq!(i.tags, ["Harry P.", "Hermione G.", "Drama", "Humor"]);
+        assert_eq!(i.fandoms, ["Harry Potter"]);
+        assert_eq!(i.summary, "Petunia married a biochemist.");
+        assert_eq!(i.epub_url, "https://fichub.net/cache/epub/x.epub");
+        assert!(parse_fichub(&serde_json::json!({"err":1,"msg":"nope"})).is_err());
+    }
+}
