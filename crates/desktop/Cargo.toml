@@ -12,3 +12,8 @@ fander-core = { path = "../core" }
 gpui = "0.2.2"
 anyhow = "1"
 unicode-segmentation = "1"
+# OS media controls: MPRIS on Linux (pure-Rust D-Bus, no libdbus needed), SMTC on Windows.
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6" # the HWND that SMTC attaches to
