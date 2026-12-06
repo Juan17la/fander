@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1035872420;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1185919097;
 
 // Section: executor
 
@@ -717,6 +717,40 @@ fn wire__crate__api__fander__recommended_voices_impl(
                 let output_ok = Ok::<_, ()>(crate::api::fander::recommended_voices())?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__fander__release_voice_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "release_voice",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::fander::release_voice();
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -1623,14 +1657,15 @@ fn pde_ffi_dispatcher_primary_impl(
         14 => wire__crate__api__fander__look_up_impl(port, ptr, rust_vec_len, data_len),
         15 => wire__crate__api__fander__open_book_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__fander__open_library_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__fander__release_voice_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1649,10 +1684,10 @@ fn pde_ffi_dispatcher_sync_impl(
         6 => wire__crate__api__fander__Lookup_preview_impl(ptr, rust_vec_len, data_len),
         8 => wire__crate__api__fander__data_dir_impl(ptr, rust_vec_len, data_len),
         17 => wire__crate__api__fander__recommended_voices_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

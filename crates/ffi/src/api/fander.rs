@@ -375,6 +375,11 @@ pub fn stop_speaking() {
     SPEAKER.stop();
 }
 
+/// Stops and frees the voice model (call when the reader closes; ~400 MB on a phone).
+pub fn release_voice() {
+    SPEAKER.unload();
+}
+
 pub struct SpeakState {
     pub job: i64,
     pub playing: Option<u32>,

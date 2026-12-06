@@ -207,6 +207,8 @@ enum Cmd {
     Speak { id: u64, items: Vec<String>, voice: i32, speed: f32 },
     Pause(bool),
     Stop,
+    /// Stop and free the voice model (hundreds of MB while loaded); the next run loads it again.
+    Unload,
 }
 
 /// Background narrator. Generates a few sentences ahead of playback so there are no gaps.
@@ -270,6 +272,13 @@ impl Speaker {
         let _ = self.tx.send(Cmd::Stop);
     }
 
+    /// Stops and frees the voice model. For phones, where keeping it loaded after the
+    /// reader closes holds ~400 MB; `warm_up` or the next `speak` loads it again.
+    pub fn unload(&self) {
+        self.new_job();
+        let _ = self.tx.send(Cmd::Unload);
+    }
+
     pub fn state(&self) -> SpeakState {
         self.state.lock().unwrap().clone()
     }
@@ -324,6 +333,11 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
             Some(Cmd::Stop) => {
                 player.clear();
                 job = None;
+            }
+            Some(Cmd::Unload) => {
+                player.clear();
+                job = None;
+                engine = None;
             }
             None => {}
         }

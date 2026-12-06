@@ -22,6 +22,7 @@ Future<void> initMedia() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'app.fander.read_aloud',
       androidNotificationChannelName: 'Read aloud',
+      androidNotificationIcon: 'drawable/ic_stat_fander',
       // Leave the foreground (and release the plugin's wake lock) on pause and stop, so a paused
       // or stopped reader costs no battery. Its notification then becomes dismissable.
       androidStopForegroundOnPause: true,

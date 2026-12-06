@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawables looked up only by name, which resource shrinking can't see: our notification icon
+     (named in media.dart) and audio_service's media-button icons (stripped in release otherwise:
+     "You must specify an icon resource id to build a CustomAction"). -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_fander,@drawable/audio_service_*" />

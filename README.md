@@ -45,6 +45,34 @@ cd apps/mobile && flutter run                            # builds the Rust side 
 Min Android 8.0 (API 26, for AAudio). sherpa-onnx links as shared libraries on Android; cargokit's copy step
 (`rust_builder/cargokit/build_tool/lib/src/build_gradle.dart`) is patched to bundle them into the APK.
 
+### Android release build
+
+Release APKs are signed with your own key, kept out of git (`android/.gitignore` covers both files).
+Create it once, choosing your own passwords, and keep a backup: Android only installs updates
+signed with the same key.
+
+```bash
+keytool -genkeypair -v -keystore ~/fander-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias fander
+```
+
+Then create `apps/mobile/android/key.properties`:
+
+```properties
+storeFile=/home/<you>/fander-release.jks
+storePassword=<your store password>
+keyAlias=fander
+keyPassword=<your key password>
+```
+
+```bash
+cd apps/mobile && flutter build apk --release --target-platform android-arm64   # build/app/outputs/flutter-apk/app-release.apk
+```
+
+Without `key.properties` the release APK is signed with the debug key (Gradle prints a warning): fine
+for testing on your own phone, not for sharing. App icon and notification icon are vector drawables
+drawn from `fander-mark.svg` (`android/app/src/main/res`); `res/raw/keep.xml` keeps drawables that
+are only looked up by name, which release resource shrinking would otherwise strip.
+
 ## Using it
 
 - **First launch** walks you through your name, accent colors, reading style and the one-time voice download (~130 MB).
