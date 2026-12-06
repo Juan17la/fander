@@ -82,7 +82,10 @@ class _ReaderPageState extends State<_Reader> {
         _offsets.add(_offsets.last + c);
       }
       _book = book;
-      _titles = book.chapterTitles();
+      // Plain TXT/HTML files get their chapter named after the stored file ("My_Fic-18eeb..."):
+      // show the library title instead.
+      final stem = widget.entry.path.split('/').last.replaceFirst(RegExp(r'\.[^.]*$'), '');
+      _titles = [for (final t in book.chapterTitles()) t == stem ? widget.entry.title : t];
       _saved = (widget.entry.chapter, widget.entry.block);
       await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
       if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));

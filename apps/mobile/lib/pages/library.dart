@@ -82,6 +82,7 @@ class _LibraryPageState extends State<LibraryPage> {
         if (await copy.exists()) await copy.delete();
       }
     }
+    await FilePicker.clearTemporaryFiles(); // the picker keeps its own copies in the cache
     await app.refreshBooks();
     if (!mounted) return;
     setState(() => _importing = false);
