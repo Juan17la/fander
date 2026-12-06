@@ -1,11 +1,10 @@
 [package]
-name = "fander-ffi"
+# cargokit (rust_builder) and the generated Dart loader find the library by this package name.
+name = "rust_lib_fander"
 edition.workspace = true
 version.workspace = true
 
 [lib]
-# Name is wired into cargokit (rust_builder) and the generated Dart loader.
-name = "rust_lib_fander"
 crate-type = ["lib", "cdylib"]
 
 [dependencies]

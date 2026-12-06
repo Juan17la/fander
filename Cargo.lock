@@ -2075,15 +2075,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fander-ffi"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "fander-core",
- "flutter_rust_bridge",
-]
-
-[[package]]
 name = "fastrand"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5355,6 +5346,15 @@ dependencies = [
  "globset",
  "sha2 0.11.3",
  "walkdir",
+]
+
+[[package]]
+name = "rust_lib_fander"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fander-core",
+ "flutter_rust_bridge",
 ]
 
 [[package]]
