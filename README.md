@@ -41,6 +41,7 @@ cd apps/mobile && flutter_rust_bridge_codegen generate   # after changing crates
 cd apps/mobile && flutter run                            # builds the Rust side through cargokit
 ```
 
+`apps/mobile/assets/{fonts,icons}` are symlinks to `crates/desktop/assets` (one copy for both apps; on Windows enable git symlinks).
 Min Android 8.0 (API 26, for AAudio). sherpa-onnx links as shared libraries on Android; cargokit's copy step
 (`rust_builder/cargokit/build_tool/lib/src/build_gradle.dart`) is patched to bundle them into the APK.
 
