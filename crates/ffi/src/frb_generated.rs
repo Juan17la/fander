@@ -644,11 +644,12 @@ fn wire__crate__api__fander__open_book_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_path = <String>::sse_decode(&mut deserializer);
+            let api_title = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok = crate::api::fander::open_book(api_path)?;
+                        let output_ok = crate::api::fander::open_book(api_path, api_title)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )

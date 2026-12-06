@@ -207,8 +207,9 @@ pub struct BlockView {
     pub sentences: Vec<Span>,
 }
 
-pub fn open_book(path: String) -> Result<Book> {
-    Ok(Book { doc: book::open(&PathBuf::from(path))? })
+/// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
+pub fn open_book(path: String, title: String) -> Result<Book> {
+    Ok(Book { doc: book::open_titled(&PathBuf::from(path), &title)? })
 }
 
 impl Book {

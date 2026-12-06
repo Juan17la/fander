@@ -87,8 +87,8 @@ impl Fander {
         self.opening = Some(entry.meta.title.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = entry.path.clone();
-            let res = cx.background_executor().spawn(async move { book::open(&path) }).await;
+            let (path, title) = (entry.path.clone(), entry.meta.title.clone());
+            let res = cx.background_executor().spawn(async move { book::open_titled(&path, &title) }).await;
             this.update(cx, |this, cx| match res {
                 Ok(_) if this.opening.is_none() => {} // the user went back while it was opening
                 Ok(doc) => {

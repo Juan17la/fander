@@ -117,7 +117,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<Lookup> crateApiFanderLookUp({required String url});
 
-  Future<Book> crateApiFanderOpenBook({required String path});
+  Future<Book> crateApiFanderOpenBook({
+    required String path,
+    required String title,
+  });
 
   Future<void> crateApiFanderOpenLibrary({required String dataDir});
 
@@ -587,12 +590,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "look_up", argNames: ["url"]);
 
   @override
-  Future<Book> crateApiFanderOpenBook({required String path}) {
+  Future<Book> crateApiFanderOpenBook({
+    required String path,
+    required String title,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(path, serializer);
+          sse_encode_String(title, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -606,14 +613,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiFanderOpenBookConstMeta,
-        argValues: [path],
+        argValues: [path, title],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiFanderOpenBookConstMeta =>
-      const TaskConstMeta(debugName: "open_book", argNames: ["path"]);
+      const TaskConstMeta(debugName: "open_book", argNames: ["path", "title"]);
 
   @override
   Future<void> crateApiFanderOpenLibrary({required String dataDir}) {

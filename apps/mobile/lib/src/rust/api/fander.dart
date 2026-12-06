@@ -48,8 +48,9 @@ Future<PlatformInt64> addFromUrl({required String url}) =>
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
 
-Future<Book> openBook({required String path}) =>
-    RustLib.instance.api.crateApiFanderOpenBook(path: path);
+/// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
+Future<Book> openBook({required String path, required String title}) =>
+    RustLib.instance.api.crateApiFanderOpenBook(path: path, title: title);
 
 List<Voice> voices() => RustLib.instance.api.crateApiFanderVoices();
 
