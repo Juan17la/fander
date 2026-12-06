@@ -14,7 +14,15 @@ static SPEAKER: LazyLock<tts::Speaker> = LazyLock::new(tts::Speaker::new);
 
 #[frb(init)]
 pub fn init_app() {
-    flutter_rust_bridge::setup_default_user_utils();
+    // Not frb's default (Trace): html5ever logs every character it parses at that level.
+    flutter_rust_bridge::setup_log_to_console(log::LevelFilter::Info);
+    flutter_rust_bridge::setup_backtrace();
+    // Android drops stderr, so panics (e.g. in the narrator thread) would vanish without this.
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        prev(info);
+    }));
 }
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.

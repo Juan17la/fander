@@ -5355,6 +5355,9 @@ dependencies = [
  "anyhow",
  "fander-core",
  "flutter_rust_bridge",
+ "jni-sys 0.4.1",
+ "log",
+ "ndk-context",
 ]
 
 [[package]]

@@ -10,7 +10,13 @@ crate-type = ["lib", "cdylib"]
 [dependencies]
 fander-core = { path = "../core" }
 anyhow = "1"
+log = "0.4"
 flutter_rust_bridge = "=2.13.0"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+# Already in the tree via cpal: lets MainActivity hand Rust the JVM + app context (cpal needs it for audio).
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1"
+jni-sys = "0.4"
