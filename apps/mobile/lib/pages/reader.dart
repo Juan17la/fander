@@ -1,7 +1,7 @@
 // Reader: one chapter at a time, read aloud with the spoken sentence highlighted.
 // Mirrors crates/desktop/src/pages/reader.rs (narration, auto-continue, restart on voice/speed change,
 // progress saving). Double-tap a sentence to read from it, as double-click does on desktop.
-// shortcut: Scroll layout only; Pages layout and background/lock-screen playback are Phase 3.
+// Pages layout: swipe, or tap the left/right edge, to turn one screen at a time (desktop page_turn).
 
 import 'dart:async';
 
@@ -54,6 +54,11 @@ class _ReaderPageState extends State<_Reader> {
 
   var _scroll = ItemScrollController();
   var _positions = ItemPositionsListener.create();
+  var _scrollBy = ScrollOffsetController();
+  double _viewport = 600; // list height, for the Pages step
+
+  /// Bottom of the list hidden by the floating player bar (measured on a 360dp phone).
+  static const _playerSpace = 145.0;
   int _initialBlock = 0;
 
   _Narration? _nar;
@@ -111,6 +116,7 @@ class _ReaderPageState extends State<_Reader> {
       _blocks = blocks;
       _initialBlock = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
       _scroll = ItemScrollController();
+      _scrollBy = ScrollOffsetController();
       _positions = ItemPositionsListener.create()..itemPositions.addListener(_scheduleSave);
     });
   }
@@ -142,6 +148,31 @@ class _ReaderPageState extends State<_Reader> {
     _stop();
     await _load(chapter, block);
     _saveProgress();
+  }
+
+  /// Pages layout: one screen forward/back, crossing into the next/previous chapter at the ends.
+  void _pageTurn(int dir) {
+    final pos = _positions.itemPositions.value;
+    if (pos.isEmpty || _blocks.isEmpty) return;
+    // Text shows above the floating player bar; one line repeats so the eye finds its place.
+    final line = _app.prefs.fontSize * _app.prefs.lineHeight;
+    final step = (_viewport - _playerSpace - line).clamp(100.0, double.infinity);
+    final duration = _app.prefs.reduceMotion ? const Duration(milliseconds: 1) : const Duration(milliseconds: 260);
+    if (dir > 0) {
+      final atEnd = pos.any((p) => p.index == _blocks.length - 1 && p.itemTrailingEdge * _viewport <= _viewport - _playerSpace);
+      if (atEnd) {
+        if (_chapter + 1 < _titles.length) _jumpToChapter(_chapter + 1);
+        return;
+      }
+      _scrollBy.animateScroll(offset: step, duration: duration, curve: Curves.easeOutCubic);
+    } else {
+      final atTop = pos.any((p) => p.index == 0 && p.itemLeadingEdge >= -0.001);
+      if (atTop) {
+        if (_chapter > 0) _jumpToChapter(_chapter - 1, 1 << 30); // clamped to the last block
+        return;
+      }
+      _scrollBy.animateScroll(offset: -step, duration: duration, curve: Curves.easeOutCubic);
+    }
   }
 
   // ---------- read-aloud ----------
@@ -352,6 +383,9 @@ class _ReaderPageState extends State<_Reader> {
                 key: ValueKey(_chapter),
                 itemScrollController: _scroll,
                 itemPositionsListener: _positions,
+                scrollOffsetController: _scrollBy,
+                // Pages: no free scrolling; swipes and edge taps turn the page instead.
+                physics: p.mode == ReadMode.pages ? const NeverScrollableScrollPhysics() : null,
                 initialScrollIndex: _initialBlock,
                 padding: const EdgeInsets.fromLTRB(22, 12, 22, 180),
                 itemCount: _blocks.length,
@@ -390,7 +424,28 @@ class _ReaderPageState extends State<_Reader> {
         ],
       ),
       body: Stack(children: [
-        Positioned.fill(child: body),
+        Positioned.fill(
+          child: LayoutBuilder(builder: (context, c) {
+            _viewport = c.maxHeight;
+            if (p.mode != ReadMode.pages || _book == null) return body;
+            Widget edge(int dir) => Semantics(
+                  button: true,
+                  label: dir > 0 ? 'Next page' : 'Previous page',
+                  child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pageTurn(dir)),
+                );
+            return GestureDetector(
+              onHorizontalDragEnd: (d) {
+                final v = d.primaryVelocity ?? 0;
+                if (v.abs() > 200) _pageTurn(v < 0 ? 1 : -1); // swipe left = next page
+              },
+              child: Stack(children: [
+                Positioned.fill(child: body),
+                Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(-1)),
+                Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(1)),
+              ]),
+            );
+          }),
+        ),
         if (_book != null)
           Positioned(
             left: 12,
