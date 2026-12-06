@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fander: Free Offline Fanfiction Reader with Read-Aloud Voices</title>
+<meta name="description" content="Fander is a free, local-first fanfiction and ebook reader for Windows, Linux, macOS and Android. Download stories from AO3 and FanFiction.net, read them comfortably and listen with offline neural voices. No account, no server.">
+<meta name="keywords" content="Fander, fanfiction reader, fanfic reader, AO3 reader, AO3 downloader, Archive of Our Own, FanFiction.net, EPUB reader, text to speech, read aloud, offline TTS, audiobook, ebook reader">
+<meta name="author" content="Juan17la">
+<meta name="application-name" content="Fander">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F7F7FD" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F0F15" media="(prefers-color-scheme: dark)">
+<!-- SITE_URL: change these if the page moves to another domain (canonical, og:url, og:image, twitter:image, JSON-LD, robots.txt, sitemap.xml) -->
+<link rel="canonical" href="https://juan17la.github.io/fander/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://juan17la.github.io/fander/">
+<meta property="og:site_name" content="Fander">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Fander: paste a link, read it tonight, or listen">
+<meta property="og:description" content="A free, local-first fanfiction reader with offline read-aloud voices. AO3 and FanFiction.net in seconds. No account, no server.">
+<meta property="og:image" content="https://juan17la.github.io/fander/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="813">
+<meta property="og:image:alt" content="The Fander library with a story to continue reading">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Fander: paste a link, read it tonight, or listen">
+<meta name="twitter:description" content="A free, local-first fanfiction reader with offline read-aloud voices. No account, no server.">
+<meta name="twitter:image" content="https://juan17la.github.io/fander/assets/og.jpg">
+<link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+<link rel="icon" type="image/png" sizes="512x512" href="assets/icon-512.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<link rel="preconnect" href="https://api.github.com" crossorigin>
+<link rel="preload" href="assets/fonts/Figtree-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Fander",
+  "description": "A free, local-first fanfiction and ebook reader with offline neural read-aloud voices. Downloads stories from Archive of Our Own and FanFiction.net. No account and no server.",
+  "url": "https://juan17la.github.io/fander/",
+  "image": "https://juan17la.github.io/fander/assets/icon-512.png",
+  "screenshot": "https://juan17la.github.io/fander/assets/og.jpg",
+  "applicationCategory": "EntertainmentApplication",
+  "applicationSubCategory": "Ebook reader",
+  "operatingSystem": "Windows 10, Windows 11, Linux, macOS, Android 8.0+",
+  "downloadUrl": "https://github.com/Juan17la/fander/releases",
+  "codeRepository": "https://github.com/Juan17la/fander",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Juan Diego López Arias", "url": "https://github.com/Juan17la" },
+  "featureList": [
+    "Download fanfiction from Archive of Our Own and FanFiction.net",
+    "Offline neural read-aloud with 54 voices in 9 languages",
+    "Offline chapter translation between English, Spanish, Portuguese and French",
+    "Adjustable fonts, line spacing, width and page colors",
+    "Import EPUB, HTML and TXT files",
+    "Local library with reading progress, no account"
+  ]
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style type="text/tailwindcss">
+  @font-face { font-family: Figtree; src: url(assets/fonts/Figtree-Regular.ttf) format("truetype"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: Figtree; src: url(assets/fonts/Figtree-SemiBold.ttf) format("truetype"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: Figtree; src: url(assets/fonts/Figtree-Bold.ttf) format("truetype"); font-weight: 700; font-display: swap; }
+  @font-face { font-family: "PT Serif"; src: url(assets/fonts/PT_Serif-Web-Bold.ttf) format("truetype"); font-weight: 700; font-display: swap; }
+
+  /* Tokens from DESIGN.md; dark values swap in with the system theme. */
+  :root {
+    --bg: #F7F7FD; --surface: #EDEDF8; --surface-hi: #E6E5F2; --border: #D0CFDE;
+    --text: #191825; --muted: #515062;
+    --primary: #433EAC; --on-primary: #FCFCFD; --primary-c: #D2D0FB; --on-primary-c: #1B194D;
+    --secondary: #AB4066; --secondary-c: #FBD0DF; --on-secondary-c: #4C1A2C;
+    --tertiary-c: #DAF1E8; --on-tertiary-c: #264036;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0F0F15; --surface: #17161F; --surface-hi: #201F2B; --border: #373644;
+      --text: #EAEAF0; --muted: #BCBCC8;
+      --primary: #A4A1F7; --on-primary: #191645; --primary-c: #34325D; --on-primary-c: #D2D0FB;
+      --secondary: #F6A2C0; --secondary-c: #5C3341; --on-secondary-c: #FBD0DF;
+      --tertiary-c: #3D524A; --on-tertiary-c: #DAF1E8;
+    }
+  }
+  @theme inline {
+    --font-sans: Figtree, ui-sans-serif, system-ui, sans-serif;
+    --font-serif: "PT Serif", Georgia, serif;
+    --color-bg: var(--bg); --color-surface: var(--surface); --color-surface-hi: var(--surface-hi); --color-line: var(--border);
+    --color-ink: var(--text); --color-muted: var(--muted);
+    --color-primary: var(--primary); --color-on-primary: var(--on-primary);
+    --color-primary-c: var(--primary-c); --color-on-primary-c: var(--on-primary-c);
+    --color-secondary: var(--secondary); --color-secondary-c: var(--secondary-c); --color-on-secondary-c: var(--on-secondary-c);
+    --color-tertiary-c: var(--tertiary-c); --color-on-tertiary-c: var(--on-tertiary-c);
+  }
+  @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 font-semibold transition-colors focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+  @layer components {
+    .icon { display: inline-block; width: 1.5rem; height: 1.5rem; background: currentColor; mask: var(--i) center / contain no-repeat; flex: none; }
+    .btn-primary { @apply btn bg-primary text-on-primary hover:opacity-90; }
+    .btn-tonal { @apply btn bg-primary-c text-on-primary-c hover:bg-surface-hi; }
+    .shot { @apply w-full rounded-2xl border border-line shadow-lg shadow-black/5; }
+    .is-yours { @apply ring-2 ring-primary; }
+  }
+  .is-yours .yours { display: inline; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body class="bg-bg text-ink font-sans antialiased">
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 btn-primary">Skip to content</a>
+
+<header class="sticky top-0 z-40 border-b border-line/60 bg-bg/85 backdrop-blur">
+  <nav class="mx-auto flex max-w-6xl items-center gap-6 px-5 py-3" aria-label="Main">
+    <a href="#" class="flex items-center gap-2.5 text-xl font-bold">
+      <img src="assets/icon.svg" alt="" width="36" height="36" class="rounded-lg">Fander
+    </a>
+    <div class="ml-auto hidden items-center gap-6 font-semibold text-muted md:flex">
+      <a href="#features" class="hover:text-ink">Features</a>
+      <a href="#tour" class="hover:text-ink">Tour</a>
+      <a href="#faq" class="hover:text-ink">FAQ</a>
+      <a href="https://github.com/Juan17la/fander" class="hover:text-ink">GitHub</a>
+    </div>
+    <a href="#download" class="btn-primary ml-auto py-2 md:ml-0">Download</a>
+  </nav>
+</header>
+
+<main id="main">
+  <!-- Hero -->
+  <section class="mx-auto max-w-6xl px-5 pt-16 pb-10 text-center sm:pt-24">
+    <p class="mx-auto mb-5 inline-flex rounded-full bg-secondary-c px-4 py-1.5 text-sm font-semibold text-on-secondary-c">Free · Works offline · No account</p>
+    <h1 class="mx-auto max-w-3xl font-serif text-4xl leading-tight font-bold text-balance sm:text-6xl">Paste a link. Read it tonight, or listen.</h1>
+    <p class="mx-auto mt-6 max-w-2xl text-lg text-muted text-pretty">Fander brings stories from AO3 and FanFiction.net into your own library in seconds, gives you a reader made for long nights, and reads aloud with natural voices that run on your computer.</p>
+    <div class="mt-9 flex flex-wrap justify-center gap-3">
+      <a id="hero-download" href="#download" class="btn-primary px-7 py-3.5 text-lg">
+        <span class="icon" style="--i:url(assets/icons/download-simple.svg)" aria-hidden="true"></span><span data-label>Download Fander</span>
+      </a>
+      <a href="https://github.com/Juan17la/fander" class="btn-tonal px-7 py-3.5 text-lg">View on GitHub</a>
+    </div>
+    <p class="mt-4 text-sm text-muted">Windows · Linux · macOS · Android</p>
+    <div class="relative mx-auto mt-14 max-w-5xl">
+      <div class="absolute inset-x-10 -inset-y-6 -z-10 rounded-[3rem] bg-primary-c/70 blur-3xl" aria-hidden="true"></div>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/d-library.webp">
+        <img src="assets/screenshots/l-library.webp" alt="The Fander library: a story to continue reading at chapter 46 of 124, and the full shelf below" width="1600" height="1084" class="shot" fetchpriority="high">
+      </picture>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features" class="mx-auto max-w-6xl scroll-mt-20 px-5 py-20">
+    <h2 class="text-center font-serif text-3xl font-bold sm:text-4xl">Everything for the long read</h2>
+    <p class="mx-auto mt-4 max-w-2xl text-center text-lg text-muted">Built for works with hundreds of chapters, read late at night, one more chapter at a time.</p>
+    <ul class="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-primary-c text-on-primary-c"><span class="icon" style="--i:url(assets/icons/link-simple.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">Paste a link, get the story</h3>
+        <p class="mt-2 text-muted">AO3 works come straight from the Archive; FanFiction.net and many more come through FicHub. Check the summary, tags and word count first. Updating a story fetches new chapters.</p>
+      </li>
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-secondary-c text-on-secondary-c"><span class="icon" style="--i:url(assets/icons/headphones.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">Listen with natural voices</h3>
+        <p class="mt-2 text-muted">54 neural voices in 9 languages, fully offline after one download. The current sentence is highlighted and the voice carries on into the next chapter.</p>
+      </li>
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-tertiary-c text-on-tertiary-c"><span class="icon" style="--i:url(assets/icons/text-aa.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">A reader made for long nights</h3>
+        <p class="mt-2 text-muted">Four reading fonts, size, spacing and width, and paper, sepia, night or black pages. Scroll the chapter or turn pages.</p>
+      </li>
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-tertiary-c text-on-tertiary-c"><span class="icon" style="--i:url(assets/icons/translate.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">Translate chapters offline</h3>
+        <p class="mt-2 text-muted">Read English stories in Spanish, Portuguese or French, or those languages in English. Next chapters can translate ahead in the background.</p>
+      </li>
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-primary-c text-on-primary-c"><span class="icon" style="--i:url(assets/icons/arrows-clockwise.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">Never lose your place</h3>
+        <p class="mt-2 text-muted">"Continue reading" takes you straight back to where you stopped, and updating a story keeps your place.</p>
+      </li>
+      <li class="rounded-3xl bg-surface p-7">
+        <span class="grid size-12 place-items-center rounded-2xl bg-secondary-c text-on-secondary-c"><span class="icon" style="--i:url(assets/icons/folder-open.svg)"></span></span>
+        <h3 class="mt-5 text-xl font-bold">Yours, on your machine</h3>
+        <p class="mt-2 text-muted">No account, no server, no tracking. Your library and progress stay in one local file. Bring your own EPUB, HTML and TXT files too.</p>
+      </li>
+    </ul>
+  </section>
+
+  <!-- How it works -->
+  <section class="bg-surface py-20">
+    <div class="mx-auto max-w-6xl px-5">
+      <h2 class="text-center font-serif text-3xl font-bold sm:text-4xl">From link to reading in under a minute</h2>
+      <ol class="mt-12 grid gap-8 md:grid-cols-3">
+        <li>
+          <span class="grid size-11 place-items-center rounded-full bg-primary text-lg font-bold text-on-primary">1</span>
+          <h3 class="mt-4 text-xl font-bold">Paste the link</h3>
+          <p class="mt-2 text-muted">Copy a story's address from AO3, FanFiction.net or another supported site and press Look up.</p>
+        </li>
+        <li>
+          <span class="grid size-11 place-items-center rounded-full bg-primary text-lg font-bold text-on-primary">2</span>
+          <h3 class="mt-4 text-xl font-bold">Check the story</h3>
+          <p class="mt-2 text-muted">See the summary, fandom, tags, chapters and status, then download it to your library.</p>
+        </li>
+        <li>
+          <span class="grid size-11 place-items-center rounded-full bg-primary text-lg font-bold text-on-primary">3</span>
+          <h3 class="mt-4 text-xl font-bold">Read or press play</h3>
+          <p class="mt-2 text-muted">Open it in the reader, or let a voice read it to you. Double-click any sentence to start from there.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Tour -->
+  <section id="tour" class="mx-auto max-w-6xl scroll-mt-20 px-5 py-20">
+    <h2 class="text-center font-serif text-3xl font-bold sm:text-4xl">A quick tour</h2>
+    <div class="mt-12 grid gap-8 md:grid-cols-2">
+      <figure class="md:col-span-2">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/d-narrating.webp">
+          <img src="assets/screenshots/l-narrating.webp" alt="A chapter being read aloud, with the current sentence highlighted and the playback bar below" width="1600" height="1084" loading="lazy" class="shot">
+        </picture>
+        <figcaption class="mt-3 text-center text-muted">Read along while the voice highlights each sentence</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/screenshots/l-lookup.webp" alt="A looked-up story showing its summary, tags, word count and chapters" width="1600" height="1084" loading="lazy" class="shot">
+        <figcaption class="mt-3 text-center text-muted">Check a story before you download it</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/screenshots/d-voices.webp" alt="The voice picker with voices grouped by language" width="1600" height="1084" loading="lazy" class="shot">
+        <figcaption class="mt-3 text-center text-muted">Pick a voice and preview it first</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/screenshots/l-typography.webp" alt="Text and layout settings: font, size, spacing, width and page color" width="1600" height="1084" loading="lazy" class="shot">
+        <figcaption class="mt-3 text-center text-muted">Fonts, sizes, spacing and page colors</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/screenshots/d-settings.webp" alt="Settings in dark mode with theme and accent colors" width="1600" height="1084" loading="lazy" class="shot">
+        <figcaption class="mt-3 text-center text-muted">Light or dark, in your own pastel colors</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- Download -->
+  <section id="download" class="scroll-mt-20 bg-surface py-20">
+    <div class="mx-auto max-w-6xl px-5">
+      <h2 class="text-center font-serif text-3xl font-bold sm:text-4xl">Download Fander</h2>
+      <p id="release-status" class="mt-4 text-center text-lg text-muted" aria-live="polite">Free, for every system you read on.</p>
+      <ul class="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <li data-platform="windows" class="flex flex-col rounded-3xl bg-bg p-7">
+          <h3 class="text-xl font-bold">Windows <span class="yours hidden text-sm font-semibold text-primary">· your system</span></h3>
+          <p class="mt-1 text-muted">Windows 10 and 11, 64-bit</p>
+          <a href="https://github.com/Juan17la/fander/releases" class="btn-primary mt-6">Download .exe <span data-size class="font-normal opacity-80"></span></a>
+        </li>
+        <li data-platform="linux" class="flex flex-col rounded-3xl bg-bg p-7">
+          <h3 class="text-xl font-bold">Linux <span class="yours hidden text-sm font-semibold text-primary">· your system</span></h3>
+          <p class="mt-1 text-muted">x86-64, X11 and Wayland</p>
+          <a href="https://github.com/Juan17la/fander/releases" class="btn-primary mt-6">Download <span data-size class="font-normal opacity-80"></span></a>
+        </li>
+        <li data-platform="macos" class="flex flex-col rounded-3xl bg-bg p-7">
+          <h3 class="text-xl font-bold">macOS <span class="yours hidden text-sm font-semibold text-primary">· your system</span></h3>
+          <p class="mt-1 text-muted">Apple Silicon and Intel</p>
+          <a href="https://github.com/Juan17la/fander/releases" class="btn-primary mt-6">Download <span data-size class="font-normal opacity-80"></span></a>
+        </li>
+        <li data-platform="android" class="flex flex-col rounded-3xl bg-bg p-7">
+          <h3 class="text-xl font-bold">Android <span class="yours hidden text-sm font-semibold text-primary">· your system</span></h3>
+          <p class="mt-1 text-muted">Android 8.0 and newer</p>
+          <a href="https://github.com/Juan17la/fander/releases" class="btn-primary mt-6">Download .apk <span data-size class="font-normal opacity-80"></span></a>
+        </li>
+      </ul>
+      <p class="mx-auto mt-8 max-w-3xl text-center text-muted">On first launch Fander downloads its voices once (about 130 MB). The builds are not code-signed yet, so Windows SmartScreen or macOS Gatekeeper ask you to confirm the first time. All versions are on the <a href="https://github.com/Juan17la/fander/releases" class="font-semibold text-primary underline underline-offset-4">Releases page</a>.</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" class="mx-auto max-w-3xl scroll-mt-20 px-5 py-20">
+    <h2 class="text-center font-serif text-3xl font-bold sm:text-4xl">Good to know</h2>
+    <div class="mt-10 divide-y divide-line border-y border-line">
+      <details class="group py-5">
+        <summary class="cursor-pointer list-none text-lg font-semibold">Is Fander free?</summary>
+        <p class="mt-3 text-muted">Yes. There is no account, no subscription and no ads, and the source code is on GitHub.</p>
+      </details>
+      <details class="group py-5">
+        <summary class="cursor-pointer list-none text-lg font-semibold">Which sites can I download from?</summary>
+        <p class="mt-3 text-muted">Archive of Our Own directly, and FanFiction.net plus the other sites FicHub supports. For AO3 works only visible to logged-in users you can add your own AO3 session in Settings. You can also import EPUB, HTML and TXT files you already have.</p>
+      </details>
+      <details class="group py-5">
+        <summary class="cursor-pointer list-none text-lg font-semibold">Does it work without internet?</summary>
+        <p class="mt-3 text-muted">Reading, read-aloud and translation all run on your device. You only need a connection to download a story, and once for the voices and any translation languages you choose.</p>
+      </details>
+      <details class="group py-5">
+        <summary class="cursor-pointer list-none text-lg font-semibold">What happens to my data?</summary>
+        <p class="mt-3 text-muted">Nothing leaves your machine except the story download itself, which uses your own connection. Your library, progress and settings live in a local folder you can move or back up.</p>
+      </details>
+      <details class="group py-5">
+        <summary class="cursor-pointer list-none text-lg font-semibold">Is Fander affiliated with AO3 or FanFiction.net?</summary>
+        <p class="mt-3 text-muted">No. Fander is an independent project, not affiliated with the Organization for Transformative Works, Archive of Our Own, FanFiction.net or FicHub. Please leave kudos and comments for the authors you read.</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="border-t border-line">
+  <div class="mx-auto flex max-w-6xl flex-col items-center gap-4 px-5 py-10 text-sm text-muted sm:flex-row">
+    <a href="#" class="flex items-center gap-2 font-bold text-ink"><img src="assets/icon.svg" alt="" width="24" height="24" class="rounded-md">Fander</a>
+    <span>© <span id="year">2026</span> Juan Diego López Arias</span>
+    <nav class="flex gap-5 sm:ml-auto" aria-label="Footer">
+      <a href="https://github.com/Juan17la/fander" class="hover:text-ink">GitHub</a>
+      <a href="https://github.com/Juan17la/fander/releases" class="hover:text-ink">Releases</a>
+      <a href="https://github.com/Juan17la/fander/issues" class="hover:text-ink">Report a problem</a>
+    </nav>
+  </div>
+</footer>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

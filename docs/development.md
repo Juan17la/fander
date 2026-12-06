@@ -1,0 +1,116 @@
+# Building and developing Fander
+
+## Layout
+
+```
+crates/core     fander-core: downloads (AO3, FicHub), library (SQLite), book parsing, TTS. No UI.
+crates/desktop  GPUI desktop app (Linux, Windows, macOS).
+crates/ffi      flutter_rust_bridge API over fander-core (src/api/fander.rs); Dart bindings are generated.
+apps/mobile     Flutter Android app (plan: MOBILE_PLAN.md).
+vendor/xattr    one-line Linux fix for a gpui 0.2.2 transitive dep (see Cargo.toml [patch]).
+```
+
+## Build & run
+
+Linux (Fedora) system packages:
+
+```bash
+sudo dnf install alsa-lib-devel libxkbcommon-x11-devel
+```
+
+Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Windows: Visual Studio Build Tools (C++). macOS: Xcode (its Metal compiler builds the shaders).
+
+CI (`.github/workflows/desktop.yml`) builds and tests on all three and uploads each binary as an artifact.
+
+```bash
+cargo run --release -p fander-desktop
+```
+
+First build downloads a prebuilt sherpa-onnx static library (linked into the binary).
+
+### Android
+
+Needs Flutter, the Android SDK + NDK, a JDK 17+ with `javac`, and the Rust Android targets:
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+```
+
+```bash
+cd apps/mobile && flutter_rust_bridge_codegen generate   # after changing crates/ffi/src/api
+cd apps/mobile && flutter run                            # builds the Rust side through cargokit
+```
+
+`apps/mobile/assets/{fonts,icons}` are symlinks to `crates/desktop/assets` (one copy for both apps; on Windows enable git symlinks).
+Min Android 8.0 (API 26, for AAudio). sherpa-onnx links as shared libraries on Android; cargokit's copy step
+(`rust_builder/cargokit/build_tool/lib/src/build_gradle.dart`) is patched to bundle them into the APK.
+
+### Android release build
+
+Release APKs are signed with your own key, kept out of git (`android/.gitignore` covers both files).
+Create it once, choosing your own passwords, and keep a backup: Android only installs updates
+signed with the same key.
+
+```bash
+keytool -genkeypair -v -keystore ~/fander-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias fander
+```
+
+Then create `apps/mobile/android/key.properties`:
+
+```properties
+storeFile=/home/<you>/fander-release.jks
+storePassword=<your store password>
+keyAlias=fander
+keyPassword=<your key password>
+```
+
+```bash
+cd apps/mobile && flutter build apk --release --target-platform android-arm64   # build/app/outputs/flutter-apk/app-release.apk
+```
+
+Without `key.properties` the release APK is signed with the debug key (Gradle prints a warning): fine
+for testing on your own phone, not for sharing. App icon and notification icon are vector drawables
+drawn from `fander-mark.svg` (`android/app/src/main/res`); `res/raw/keep.xml` keeps drawables that
+are only looked up by name, which release resource shrinking would otherwise strip.
+
+## Design
+
+Material-leaning tonal system in pastel, light and dark (`crates/desktop/src/theme.rs`); product context in [`PRODUCT.md`](../PRODUCT.md), design tokens in [`DESIGN.md`](../DESIGN.md).
+UI font Figtree; reading fonts PT Serif, Crimson Text, Atkinson Hyperlegible (all SIL OFL, `crates/desktop/assets/fonts`).
+Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus the authored Fander mark (`fander-mark.svg`).
+
+## Dev
+
+```bash
+cargo test -p fander-core -p fander-desktop
+cargo test -p fander-core -- --ignored                                     # TTS + translation tests (download the models, ~1.4 GB)
+cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
+FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
+                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
+```
+
+## Branches
+
+- `main`: released code only. It changes only by merging `develop`.
+- `develop`: integration branch. Every feature merges here first.
+- `feature/<name>`: one branch per feature or piece of the implementation, cut from `develop`.
+
+```bash
+git checkout develop && git pull
+git checkout -b feature/<name>
+# ...commit work...
+git checkout develop && git merge --no-ff feature/<name>
+# when develop is ready to release:
+git checkout main && git merge --no-ff develop
+```
+
+Machine-specific build settings go in `.cargo/config.toml`, which is not tracked.
+
+## Website
+
+The landing page lives in [`website/`](../website): one `index.html` with Tailwind (browser build, no
+build step) and a small script that fills the download buttons from the latest GitHub release.
+Open `website/index.html` in a browser or serve the folder (`python3 -m http.server -d website`).
+`node website/js/pick.test.mjs` checks which release file each platform gets.
+If the site moves off `https://juan17la.github.io/fander/`, update the URL in `index.html`, `robots.txt` and `sitemap.xml`.

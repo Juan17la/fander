@@ -1,0 +1,13 @@
+{
+  "name": "Fander",
+  "short_name": "Fander",
+  "description": "A free, local-first fanfiction reader with offline read-aloud voices.",
+  "start_url": "./",
+  "display": "browser",
+  "background_color": "#F7F7FD",
+  "theme_color": "#433EAC",
+  "icons": [
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
