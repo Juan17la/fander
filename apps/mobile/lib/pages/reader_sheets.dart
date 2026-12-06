@@ -153,6 +153,21 @@ class TypographyControls extends StatelessWidget {
             for (final pt in PageTheme.values)
               _PageSwatch(theme: pt, selected: p.pageTheme == pt, onTap: () => app.updatePrefs((p) => p.pageTheme = pt)),
           ]),
+          const _GroupLabel('Layout'),
+          SegmentedButton<ReadMode>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: ReadMode.scroll, label: Text('Scroll')),
+              ButtonSegment(value: ReadMode.pages, label: Text('Pages')),
+            ],
+            selected: {p.mode},
+            onSelectionChanged: (s) => app.updatePrefs((p) => p.mode = s.first),
+          ),
+          if (p.mode == ReadMode.pages)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('Swipe, or tap the left or right edge, to turn pages.', style: TextStyle(fontSize: 12, color: t.muted)),
+            ),
         ]);
   }
 }
