@@ -6,9 +6,10 @@ IP (and AO3 session, if you set one), and voices run on your machine.
 ```
 crates/core     fander-core: downloads (AO3, FicHub), library (SQLite), book parsing, TTS. No UI.
 crates/desktop  GPUI desktop app (Windows, Linux).
+crates/ffi      flutter_rust_bridge API over fander-core (src/api/fander.rs); Dart bindings are generated.
+apps/mobile     Flutter Android app (plan: MOBILE_PLAN.md).
 vendor/xattr    one-line Linux fix for a gpui 0.2.2 transitive dep (see Cargo.toml [patch]).
 ```
-The Flutter (Android) app will call `fander-core` through flutter_rust_bridge.
 
 ## Build & run
 
@@ -25,6 +26,23 @@ cargo run --release -p fander-desktop
 ```
 
 First build downloads a prebuilt sherpa-onnx static library (linked into the binary).
+
+### Android
+
+Needs Flutter, the Android SDK + NDK, a JDK 17+ with `javac`, and the Rust Android targets:
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+```
+
+```bash
+cd apps/mobile && flutter_rust_bridge_codegen generate   # after changing crates/ffi/src/api
+cd apps/mobile && flutter run                            # builds the Rust side through cargokit
+```
+
+Min Android 8.0 (API 26, for AAudio). sherpa-onnx links as shared libraries on Android; cargokit's copy step
+(`rust_builder/cargokit/build_tool/lib/src/build_gradle.dart`) is patched to bundle them into the APK.
 
 ## Using it
 
