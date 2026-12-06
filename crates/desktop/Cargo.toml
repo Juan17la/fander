@@ -1,0 +1,14 @@
+[package]
+name = "fander-desktop"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "fander"
+path = "src/main.rs"
+
+[dependencies]
+fander-core = { path = "../core" }
+gpui = "0.2.2"
+anyhow = "1"
+unicode-segmentation = "1"

@@ -1,0 +1,501 @@
+//! Fander desktop: GPUI shell over fander-core. App state, navigation and shared actions
+//! live here; each page renders from its own module.
+
+mod assets;
+mod input;
+mod pages;
+mod theme;
+mod widgets;
+
+use assets::icon;
+use fander_core::library::{Entry, Incoming, Library};
+use fander_core::tts::{self, Speaker};
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use input::TextInput;
+use pages::download::DownloadState;
+use pages::onboarding::OnboardingState;
+use pages::reader::Reader;
+use pages::settings::SettingsState;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use theme::{Prefs, Theme};
+use widgets::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Onboarding,
+    Library,
+    Download,
+    Settings,
+}
+
+pub struct Fander {
+    pub(crate) lib: Arc<Mutex<Library>>,
+    pub(crate) books: Vec<Entry>,
+    pub(crate) prefs: Prefs,
+    pub(crate) theme: Theme,
+    pub(crate) page: Page,
+    pub(crate) reader: Option<Reader>,
+    pub(crate) speaker: Speaker,
+    pub(crate) search: Entity<TextInput>,
+    pub(crate) download: DownloadState,
+    pub(crate) settings: SettingsState,
+    pub(crate) onboarding: OnboardingState,
+    focus: FocusHandle,
+    refocus: bool,
+    /// (message, is_error, shown at, id that replays the arrival)
+    toast: Option<(SharedString, bool, Instant, usize)>,
+    toasts_shown: usize,
+    /// Voice-model install progress (0..=100) while downloading.
+    pub(crate) installing: Arc<Mutex<Option<u8>>>,
+    /// Book being opened (title shown on the reader skeleton).
+    pub(crate) opening: Option<String>,
+    /// Source URLs being re-downloaded ("Update").
+    pub(crate) updating: Vec<String>,
+    /// Whether the OS is in dark mode (for the System theme).
+    pub(crate) system_dark: bool,
+    _ticker: Task<()>,
+    _appearance: Subscription,
+}
+
+impl Fander {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let lib = Library::open_default().expect("cannot open library database");
+        let prefs = Prefs::load(&lib);
+        let system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        let theme = Theme::from_prefs(&prefs, system_dark);
+        cx.set_global(theme);
+        let appearance = cx.observe_window_appearance(window, |this: &mut Self, window, cx| {
+            this.system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+            this.update_prefs(cx, |_| {});
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window);
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let search = cx.new(|cx| TextInput::new("Search title, author, tag or fandom", cx).pill().leading(icon::SEARCH));
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let mut app = Self {
+            page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
+            download: DownloadState::new(cx),
+            settings: SettingsState::new(&prefs, &lib, cx),
+            onboarding: OnboardingState::new(cx),
+            lib: Arc::new(Mutex::new(lib)),
+            books: vec![],
+            prefs,
+            theme,
+            reader: None,
+            speaker: Speaker::new(),
+            search,
+            focus,
+            refocus: false,
+            toast: None,
+            toasts_shown: 0,
+            installing: Arc::default(),
+            opening: None,
+            updating: vec![],
+            system_dark,
+            _ticker: ticker,
+            _appearance: appearance,
+        };
+        app.refresh();
+        // Dev-only: open a page directly (screenshots / UI work). e.g. FANDER_DEV_PAGE=reader
+        #[cfg(debug_assertions)]
+        if let Ok(page) = std::env::var("FANDER_DEV_PAGE") {
+            match page.as_str() {
+                "library" => app.page = Page::Library,
+                "download" => app.page = Page::Download,
+                "settings" => app.page = Page::Settings,
+                "onboarding" => app.page = Page::Onboarding,
+                "opening" => app.opening = Some("Harry Potter and the Methods of Rationality".into()),
+                "lookup" => {
+                    app.page = Page::Download;
+                    app.download.lookup = pages::download::Lookup::Loading;
+                }
+                "reader" | "typography" | "voices" | "contents" | "narrating" => {
+                    app.page = Page::Library;
+                    if let Some(b) = app.books.first() {
+                        let id = b.id;
+                        app.open_book(id, cx);
+                        let panel = match page.as_str() {
+                            "typography" => Some(pages::reader::Panel::Typography),
+                            "voices" => Some(pages::reader::Panel::Voices),
+                            "contents" => Some(pages::reader::Panel::Contents),
+                            _ => None,
+                        };
+                        #[cfg(debug_assertions)]
+                        if page == "narrating" {
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_millis(900)).await;
+                                this.update(cx, |this, cx| this.dev_fake_narration(cx)).ok();
+                            })
+                            .detach();
+                        }
+                        if let Some(panel) = panel {
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_millis(800)).await;
+                                this.update(cx, |this, cx| {
+                                    if let Some(r) = this.reader.as_mut() {
+                                        r.panel = panel;
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        app
+    }
+
+    pub(crate) fn refresh(&mut self) {
+        match self.lib.lock().unwrap().list() {
+            Ok(b) => self.books = b,
+            Err(e) => self.toast = Some((format!("Library error: {e:#}").into(), true, Instant::now(), 0)),
+        }
+    }
+
+    pub(crate) fn notify_user(&mut self, msg: impl Into<SharedString>, error: bool, cx: &mut Context<Self>) {
+        self.toasts_shown += 1;
+        self.toast = Some((msg.into(), error, Instant::now(), self.toasts_shown));
+        cx.notify();
+    }
+
+    /// Changes preferences, saves them and re-themes the app.
+    pub(crate) fn update_prefs(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Prefs)) {
+        f(&mut self.prefs);
+        self.prefs.save(&self.lib.lock().unwrap());
+        self.theme = Theme::from_prefs(&self.prefs, self.system_dark);
+        cx.set_global(self.theme);
+        cx.notify();
+    }
+
+    pub(crate) fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.refocus = true;
+        cx.notify();
+    }
+
+    pub(crate) fn ao3_cookie(&self) -> Option<String> {
+        self.lib.lock().unwrap().setting("ao3_cookie").filter(|c| !c.is_empty())
+    }
+
+    /// Re-downloads a story already in the library, keeping the reading position.
+    pub(crate) fn update_book(&mut self, url: String, cx: &mut Context<Self>) {
+        if self.updating.contains(&url) {
+            return;
+        }
+        self.updating.push(url.clone());
+        cx.notify();
+        let lib = self.lib.clone();
+        let cookie = self.ao3_cookie();
+        cx.spawn(async move |this, cx| {
+            let fetch = url.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move { Incoming::from_url(&fetch, cookie.as_deref()).and_then(|i| lib.lock().unwrap().add(i)) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.updating.retain(|u| *u != url);
+                this.refresh();
+                match res {
+                    Ok(_) => this.notify_user("Story updated.", false, cx),
+                    Err(e) => this.notify_user(format!("Update failed: {e:#}"), true, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn import_files(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Import".into()),
+        });
+        let lib = self.lib.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let errors = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .iter()
+                        .filter_map(|p| {
+                            Incoming::from_file(p).and_then(|i| lib.lock().unwrap().add(i)).err().map(|e| {
+                                format!("{}: {e:#}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.refresh();
+                match errors.is_empty() {
+                    true => this.notify_user("Imported.", false, cx),
+                    false => this.notify_user(errors.join("; "), true, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn delete_book(&mut self, id: i64, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete \"{title}\"?"),
+            Some("The book file is removed from this computer."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                let res = this.lib.lock().unwrap().remove(id);
+                if let Err(e) = res {
+                    this.notify_user(format!("Delete failed: {e:#}"), true, cx);
+                }
+                this.refresh();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts the one-time voice-model download in the background.
+    pub(crate) fn install_model(&mut self, cx: &mut Context<Self>) {
+        self.with_model(cx, |_, _| {});
+    }
+
+    /// Ensures the voice model exists (downloading it once), then runs `then`.
+    pub(crate) fn with_model(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        if tts::model_installed() {
+            return then(self, cx);
+        }
+        if self.installing.lock().unwrap().is_some() {
+            return self.notify_user("The voice is still downloading…", false, cx);
+        }
+        *self.installing.lock().unwrap() = Some(0);
+        let progress = self.installing.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let p = progress.clone();
+                    let r = tts::install_model(move |done, total| {
+                        if total > 0 {
+                            *p.lock().unwrap() = Some((done * 100 / total) as u8);
+                        }
+                    });
+                    *progress.lock().unwrap() = None;
+                    r
+                })
+                .await;
+            this.update(cx, |this, cx| match res {
+                Ok(()) => {
+                    this.notify_user("Offline voice installed.", false, cx);
+                    this.speaker.warm_up(this.prefs.voice);
+                    then(this, cx);
+                }
+                Err(e) => this.notify_user(format!("Voice download failed: {e:#}"), true, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.installing.lock().unwrap().is_some() {
+            cx.notify();
+        }
+        if self.toast.as_ref().is_some_and(|(_, err, at, _)| at.elapsed() > Duration::from_secs(if *err { 8 } else { 4 })) {
+            self.toast = None;
+            cx.notify();
+        }
+        self.tick_reader(cx);
+    }
+
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let installing = *self.installing.lock().unwrap();
+        let installed = tts::model_installed();
+        let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
+        let nav = |id, ic, ic_sel, label, page: Page, this: &Self, cx: &mut Context<Self>| {
+            nav_item(id, ic, ic_sel, label, this.page == page, &t).on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(256.))
+            .h_full()
+            .px_3()
+            .py_6()
+            .bg(t.surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .child(icon(icon::MARK, 30., t.primary))
+                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Fander")),
+            )
+            .child(div().px_4().mt_1().mb_8().text_size(px(13.)).text_color(t.muted).child(greeting))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(nav("nav-lib", icon::LIBRARY, icon::LIBRARY_FILL, "Library", Page::Library, self, cx))
+                    .child(nav("nav-dl", icon::DOWNLOAD, icon::DOWNLOAD_FILL, "Add story", Page::Download, self, cx))
+                    .child(nav("nav-set", icon::SETTINGS, icon::SETTINGS_FILL, "Settings", Page::Settings, self, cx)),
+            )
+            .child(div().flex_1())
+            .when(!installed, |d| {
+                d.child(
+                    div()
+                        .mx_1()
+                        .p_4()
+                        .rounded(px(16.))
+                        .bg(t.tertiary_container)
+                        .text_color(t.on_tertiary_container)
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon(icon::HEADPHONES, 18., t.on_tertiary_container))
+                                .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child("Offline voices")),
+                        )
+                        .map(|d| match installing {
+                            Some(pct) => d
+                                .child(div().text_size(px(12.)).child(format!("Downloading… {pct}%")))
+                                .child(progress_bar(pct as f32 / 100., t.on_tertiary_container, theme::alpha(t.on_tertiary_container, 0.18), 4.)),
+                            None => d.child(div().text_size(px(12.)).child("Needed for read-aloud. About 130 MB, once.")).child(
+                                div().flex().child(
+                                    text_button("sb-voice", Some(icon::DOWNLOAD), "Download", &t)
+                                        .ml(px(-12.))
+                                        .text_color(t.on_tertiary_container)
+                                        .on_click(cx.listener(|this, _, _, cx| this.install_model(cx))),
+                                ),
+                            ),
+                        }),
+                )
+            })
+    }
+
+    fn render_toast(&self) -> Option<impl IntoElement> {
+        let (msg, err, _, n) = self.toast.clone()?;
+        let t = self.theme;
+        // Inverse surface, like a Material snackbar.
+        let (bg, fg) = (t.text, t.bg);
+        Some(
+            div().absolute().bottom(px(24.)).left_0().right_0().flex().justify_center().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .max_w(px(640.))
+                    .px_5()
+                    .py_3()
+                    .rounded(px(12.))
+                    .bg(bg)
+                    .text_color(fg)
+                    .shadow_lg()
+                    .text_size(px(14.))
+                    .child(icon(if err { icon::WARNING } else { icon::DONE }, 18., if err { t.danger_container } else { t.primary_container }))
+                    .child(msg)
+                    .with_animation(("toast", n), Animation::new(Duration::from_millis(260)).with_easing(ease_out), {
+                        let rise = if t.reduce_motion { 0. } else { 16. };
+                        move |d, p| d.opacity(p).relative().top(px(rise * (1. - p)))
+                    }),
+            ),
+        )
+    }
+}
+
+impl Render for Fander {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.refocus) {
+            self.focus.focus(window);
+        }
+        let t = self.theme;
+        let body = if self.reader.is_some() {
+            self.render_reader(cx).into_any_element()
+        } else if let Some(title) = self.opening.clone() {
+            self.render_reader_skeleton(&title, cx).into_any_element()
+        } else if self.page == Page::Onboarding {
+            self.render_onboarding(cx).into_any_element()
+        } else {
+            let page = match self.page {
+                Page::Download => self.render_download(cx).into_any_element(),
+                Page::Settings => self.render_settings(cx).into_any_element(),
+                _ => self.render_library(cx).into_any_element(),
+            };
+            let key = match self.page {
+                Page::Download => "page-dl",
+                Page::Settings => "page-set",
+                _ => "page-lib",
+            };
+            div()
+                .flex()
+                .size_full()
+                .child(self.render_sidebar(cx))
+                .child(div().flex_1().min_w_0().h_full().child(arrive(div().size_full().child(page), key, &t)))
+                .into_any_element()
+        };
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(&e.keystroke.key, cx)))
+            .relative()
+            .size_full()
+            .bg(t.bg)
+            .text_color(t.text)
+            .font_family(theme::UI_FONT)
+            .child(body)
+            .children(self.render_toast())
+    }
+}
+
+fn main() {
+    Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
+        assets::load_fonts(cx);
+        input::bind_keys(cx);
+        let bounds = Bounds::centered(None, size(px(1240.), px(840.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(860.), px(600.))),
+                titlebar: Some(TitlebarOptions { title: Some("Fander".into()), ..Default::default() }),
+                app_id: Some("fander".into()),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Fander::new(window, cx)),
+        )
+        .expect("failed to open window");
+        cx.on_window_closed(|cx| cx.quit()).detach();
+        cx.activate(true);
+    });
+}

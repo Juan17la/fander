@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Fander mark: an open page whose lines are read aloud as waves. Authored for this app. -->
+  <path d="M128 70C104 54 70 50 30 58v132c40-8 74-4 98 12z" stroke-width="14"/>
+  <path d="M56 96c18-2 34 0 48 6M56 126c18-2 34 0 48 6M56 156c18-2 34 0 48 6" stroke-width="12"/>
+  <path d="M158 104a36 36 0 0 1 0 60" stroke-width="16"/>
+  <path d="M184 80a70 70 0 0 1 0 108" stroke-width="16"/>
+  <path d="M210 56a104 104 0 0 1 0 156" stroke-width="16"/>
+</svg>

@@ -1,0 +1,22 @@
+[package]
+name = "fander-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1"
+ureq = { version = "3", features = ["cookies"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+scraper = "0.29"
+ego-tree = "0.11"
+unicode-segmentation = "1"
+dirs = "6"
+# 1.x keeps espeak-ng: names/rare words outside the lexicon get spoken; 2.x silently drops them.
+sherpa-onnx = "=1.13.8"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+tar = "0.4"
+bzip2 = "0.6"

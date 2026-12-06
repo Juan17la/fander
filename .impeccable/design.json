@@ -1,0 +1,442 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T04:36:07+00:00",
+  "title": "Design System: Fander",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Periwinkle Ink",
+        "canonical": "#433EAC",
+        "tonalRamp": [
+          "#1E1D2F",
+          "#2B2956",
+          "#37337F",
+          "#4641B4",
+          "#7773C9",
+          "#ABA9D6",
+          "#D4D3E3",
+          "#F1F1F3"
+        ],
+        "generation": "Seed hue; light L0.46 S*0.55, dark L0.80 S. Resolved for the default periwinkle seed."
+      },
+      "primary-container": {
+        "role": "primary",
+        "displayName": "Periwinkle Mist",
+        "canonical": "#D2D0FB",
+        "tonalRamp": [
+          "#171637",
+          "#1B1768",
+          "#1B159E",
+          "#1D13E1",
+          "#5851EB",
+          "#9B97E8",
+          "#CECDEA",
+          "#F0F0F4"
+        ]
+      },
+      "secondary": {
+        "role": "secondary",
+        "displayName": "Blush Accent",
+        "canonical": "#AB4066",
+        "tonalRamp": [
+          "#2F1D24",
+          "#562A39",
+          "#7E344F",
+          "#B2436A",
+          "#C87592",
+          "#D5A9B9",
+          "#E3D3D9",
+          "#F3F1F2"
+        ]
+      },
+      "secondary-container": {
+        "role": "secondary",
+        "displayName": "Blush",
+        "canonical": "#FBD0DF",
+        "tonalRamp": [
+          "#371621",
+          "#681734",
+          "#9E1545",
+          "#E1135B",
+          "#EB5187",
+          "#E897B3",
+          "#EACDD7",
+          "#F4F0F2"
+        ]
+      },
+      "tertiary-container": {
+        "role": "tertiary",
+        "displayName": "Mint",
+        "canonical": "#DAF1E8",
+        "tonalRamp": [
+          "#1D2F28",
+          "#2A5544",
+          "#357E61",
+          "#43B286",
+          "#75C7A7",
+          "#AAD5C4",
+          "#D4E3DD",
+          "#F1F3F2"
+        ],
+        "generation": "Fixed mint seed #9FD9C2 through family(); light L0.90, dark L0.28."
+      },
+      "seed-mint": {
+        "role": "tertiary",
+        "displayName": "Mint seed",
+        "canonical": "#9FD9C2",
+        "tonalRamp": [
+          "#1E2F28",
+          "#2B5444",
+          "#367C61",
+          "#46AF85",
+          "#77C6A6",
+          "#ABD4C4",
+          "#D4E3DD",
+          "#F1F3F2"
+        ]
+      },
+      "danger-container": {
+        "role": "error",
+        "displayName": "Soft Coral",
+        "canonical": "#FBD0D0",
+        "tonalRamp": [
+          "#371616",
+          "#681717",
+          "#9E1515",
+          "#E11313",
+          "#EB5151",
+          "#E89797",
+          "#EACDCD",
+          "#F4F0F0"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Lilac Paper",
+        "canonical": "#F7F7FD",
+        "tonalRamp": [
+          "#1B1B32",
+          "#23235C",
+          "#29298A",
+          "#3131C4",
+          "#6767D5",
+          "#A3A3DC",
+          "#D1D1E6",
+          "#F1F1F4"
+        ]
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "Ink Night",
+        "canonical": "#0F0F15",
+        "tonalRamp": [
+          "#23232A",
+          "#383848",
+          "#4C4C67",
+          "#66668F",
+          "#8F8FAD",
+          "#B7B7C7",
+          "#D8D8DE",
+          "#F2F2F3"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#EDEDF8",
+        "tonalRamp": [
+          "#1E1E2F",
+          "#2B2B55",
+          "#36367D",
+          "#4545B0",
+          "#7676C6",
+          "#AAAAD4",
+          "#D4D4E3",
+          "#F1F1F3"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#191825",
+        "tonalRamp": [
+          "#23222A",
+          "#37364A",
+          "#4B486B",
+          "#646094",
+          "#8E8BB2",
+          "#B7B5C9",
+          "#D8D8DF",
+          "#F2F2F3"
+        ]
+      },
+      "seed-periwinkle": {
+        "role": "primary",
+        "displayName": "Periwinkle seed",
+        "canonical": "#A8A4FF",
+        "tonalRamp": [
+          "#14133A",
+          "#141070",
+          "#0F08AA",
+          "#0B00F5",
+          "#4B43F9",
+          "#948FEF",
+          "#CCCAEC",
+          "#F0F0F5"
+        ]
+      },
+      "seed-blush": {
+        "role": "secondary",
+        "displayName": "Blush seed",
+        "canonical": "#F7A8C4",
+        "tonalRamp": [
+          "#361622",
+          "#681834",
+          "#9D1646",
+          "#E0155D",
+          "#EA5288",
+          "#E797B4",
+          "#EACDD7",
+          "#F4F0F2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles (Library); 36px on onboarding."
+      },
+      "headline-serif": {
+        "displayName": "Story headline",
+        "purpose": "Hero and preview story titles in PT Serif."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sheet titles, wordmark, success messages."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Interface text; 13-14px for secondary lines."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons and nav; 13px segmented and group labels."
+      },
+      "label-small": {
+        "displayName": "Small label",
+        "purpose": "Chips and badges."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Reading column; user picks font, 14-34px, line spacing 1.45/1.65/1.9."
+      }
+    },
+    "shadows": [
+      {
+        "name": "small",
+        "value": "GPUI shadow_sm",
+        "purpose": "Slider thumb."
+      },
+      {
+        "name": "medium",
+        "value": "GPUI shadow_md",
+        "purpose": "Extended FAB, play button, covers at rest."
+      },
+      {
+        "name": "large",
+        "value": "GPUI shadow_lg",
+        "purpose": "Player bar, side sheet, popover, snackbar, cover hover."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-emphasized-decelerate",
+        "value": "1 - (1 - t)^4",
+        "purpose": "All arrivals."
+      },
+      {
+        "name": "arrive",
+        "value": "320ms, opacity 0-1, rise 10px",
+        "purpose": "Content arrival; rise 0 under reduce-motion."
+      },
+      {
+        "name": "sheet-in",
+        "value": "300ms, fade + slide 48px from right",
+        "purpose": "Reader side sheets; slide 0 under reduce-motion."
+      },
+      {
+        "name": "snackbar-in",
+        "value": "260ms, rise 16px",
+        "purpose": "Toast arrival."
+      },
+      {
+        "name": "popover-in",
+        "value": "220ms",
+        "purpose": "Speed popover."
+      },
+      {
+        "name": "skeleton",
+        "value": "1300ms loop, opacity 0.45-1, ease-in-out bounce",
+        "purpose": "Loading placeholders; static under reduce-motion."
+      },
+      {
+        "name": "spinner",
+        "value": "900ms per rotation; reduce-motion: still, opacity 0.35-1 over 1200ms",
+        "purpose": "Short waits."
+      },
+      {
+        "name": "linear-indeterminate",
+        "value": "1400ms sweep, 36% segment; reduce-motion: full bar, opacity 0.3-1 over 1400ms",
+        "purpose": "Downloads."
+      },
+      {
+        "name": "waveform",
+        "value": "620/480/700/540ms bar loops, 4-18px",
+        "purpose": "Voice speaking; rests flat under reduce-motion."
+      }
+    ],
+    "breakpoints": [],
+    "platform": "Native Rust + GPUI desktop; tokens live in crates/desktop/src/theme.rs as runtime roles generated from user seeds."
+  },
+  "components": [
+    {
+      "name": "Filled Button",
+      "kind": "button",
+      "refersTo": "button-filled",
+      "description": "The screen's main action, full pill.",
+      "html": "<button class=\"ds-btn-filled\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M240 128a15.74 15.74 0 0 1-7.6 13.51L88.32 229.65a16 16 0 0 1-16.2.3A15.86 15.86 0 0 1 64 216.13V39.87a15.86 15.86 0 0 1 8.12-13.82 16 16 0 0 1 16.2.3l144.08 88.14A15.74 15.74 0 0 1 240 128Z\"/></svg>Resume</button>",
+      "css": ".ds-btn-filled{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 20px 0 16px;border:none;border-radius:9999px;background:#433EAC;color:#FCFCFD;font-family: Figtree, system-ui, sans-serif;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}.ds-btn-filled:hover{background:#5450B1}.ds-btn-filled:focus-visible{outline:2px solid #433EAC;outline-offset:2px}"
+    },
+    {
+      "name": "Tonal Button",
+      "kind": "button",
+      "refersTo": "button-tonal",
+      "description": "Secondary emphasis in the secondary container pair.",
+      "html": "<button class=\"ds-btn-tonal\">Import</button>",
+      "css": ".ds-btn-tonal{height:40px;padding:0 20px;border:none;border-radius:9999px;background:#FBD0DF;color:#4C1A2C;font-family: Figtree, system-ui, sans-serif;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}.ds-btn-tonal:hover{background:#F1C1D2}.ds-btn-tonal:focus-visible{outline:2px solid #433EAC;outline-offset:2px}"
+    },
+    {
+      "name": "Outlined Button",
+      "kind": "button",
+      "refersTo": "button-outlined",
+      "description": "Low-emphasis alternative beside a filled button.",
+      "html": "<button class=\"ds-btn-outlined\">Import files</button>",
+      "css": ".ds-btn-outlined{height:40px;padding:0 20px;border:1px solid #7D7C8D;border-radius:9999px;background:transparent;color:#433EAC;font-family: Figtree, system-ui, sans-serif;font-size:14px;font-weight:600;cursor:pointer}.ds-btn-outlined:hover{background:rgba(67,62,172,.08)}.ds-btn-outlined:focus-visible{outline:2px solid #433EAC;outline-offset:2px}"
+    },
+    {
+      "name": "Extended FAB",
+      "kind": "button",
+      "refersTo": "fab-extended",
+      "description": "One per screen; Add story on the Library.",
+      "html": "<button class=\"ds-fab\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M224 128a8 8 0 0 1-8 8h-80v80a8 8 0 0 1-16 0v-80H40a8 8 0 0 1 0-16h80V40a8 8 0 0 1 16 0v80h80a8 8 0 0 1 8 8Z\"/></svg>Add story</button>",
+      "css": ".ds-fab{display:inline-flex;align-items:center;gap:12px;height:52px;padding:0 20px 0 16px;border:none;border-radius:16px;background:#D2D0FB;color:#1B194D;font-family: Figtree, system-ui, sans-serif;font-size:15px;font-weight:600;box-shadow:0 4px 6px -1px rgba(0,0,0,.1),0 2px 4px -2px rgba(0,0,0,.1);cursor:pointer}.ds-fab:hover{background:#C6C3EE}.ds-fab:focus-visible{outline:2px solid #433EAC;outline-offset:2px}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input-search",
+      "description": "Pill input on surface-hi; focus draws a 2px primary border.",
+      "html": "<label class=\"ds-search\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"m229.66 218.34-50.07-50.06a88.11 88.11 0 1 0-11.31 11.31l50.06 50.07a8 8 0 0 0 11.32-11.32ZM40 112a72 72 0 1 1 72 72 72.08 72.08 0 0 1-72-72Z\"/></svg><input placeholder=\"Search title, author, tag or fandom\"></label>",
+      "css": ".ds-search{display:flex;align-items:center;gap:12px;width:300px;height:48px;padding:0 16px;border-radius:9999px;background:#E6E5F2;color:#515062;border:2px solid transparent}.ds-search:focus-within{border-color:#433EAC;color:#433EAC}.ds-search input{flex:1;border:none;background:none;outline:none;color:#191825;font-family: Figtree, system-ui, sans-serif;font-size:15px}"
+    },
+    {
+      "name": "Navigation Drawer Items",
+      "kind": "nav",
+      "refersTo": "nav-item-selected",
+      "description": "Pill destinations; selected uses the secondary container and a filled icon.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item ds-sel\">Library</a><a class=\"ds-nav-item\">Add story</a><a class=\"ds-nav-item\">Settings</a></nav>",
+      "css": ".ds-nav{display:flex;flex-direction:column;gap:4px;width:232px;padding:12px;background:#EDEDF8}.ds-nav-item{display:flex;align-items:center;height:48px;padding:0 16px;border-radius:9999px;color:#515062;font-family: Figtree, system-ui, sans-serif;font-size:14px;font-weight:500;cursor:pointer;text-decoration:none}.ds-nav-item:hover{background:rgba(25,24,37,.06)}.ds-nav-item:focus-visible{outline:2px solid #433EAC}.ds-nav-item.ds-sel{background:#FBD0DF;color:#4C1A2C;font-weight:700}"
+    },
+    {
+      "name": "Segmented Buttons",
+      "kind": "chip",
+      "refersTo": "segmented",
+      "description": "Outlined pill split equally; selected fills secondary container with a check.",
+      "html": "<div class=\"ds-seg\"><button>Compact</button><button class=\"ds-on\">&#10003; Comfortable</button><button>Airy</button></div>",
+      "css": ".ds-seg{display:inline-flex;height:40px;border:1px solid #7D7C8D;border-radius:9999px;overflow:hidden}.ds-seg button{flex:1;padding:0 16px;border:none;border-right:1px solid #7D7C8D;background:none;color:#191825;font-family: Figtree, system-ui, sans-serif;font-size:13px;font-weight:600;cursor:pointer}.ds-seg button:last-child{border-right:none}.ds-seg button:hover{background:rgba(25,24,37,.06)}.ds-seg button.ds-on{background:#FBD0DF;color:#4C1A2C}"
+    },
+    {
+      "name": "Switch",
+      "kind": "custom",
+      "refersTo": "switch-on",
+      "description": "Material switch: outlined small thumb off, filled with check on.",
+      "html": "<button class=\"ds-switch\" aria-pressed=\"true\"><span>&#10003;</span></button>",
+      "css": ".ds-switch{display:flex;align-items:center;justify-content:flex-end;width:52px;height:32px;padding:0 4px;border:none;border-radius:9999px;background:#433EAC;cursor:pointer}.ds-switch span{display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#FCFCFD;color:#433EAC;font-size:13px}.ds-switch:focus-visible{outline:2px solid #433EAC;outline-offset:2px}"
+    },
+    {
+      "name": "Continue Reading Hero",
+      "kind": "card",
+      "refersTo": "card-hero",
+      "description": "Primary-container card with serif title, progress and Resume.",
+      "html": "<div class=\"ds-hero\"><div class=\"ds-hero-t\">The Story Title</div><div class=\"ds-hero-a\">Author</div><div class=\"ds-hero-bar\"><i></i></div></div>",
+      "css": ".ds-hero{padding:24px;border-radius:28px;background:#D2D0FB;color:#1B194D;font-family: Figtree, system-ui, sans-serif;}.ds-hero-t{font-family:'PT Serif',Georgia,serif;font-size:28px;font-weight:700;line-height:1.15}.ds-hero-a{margin-top:8px;font-size:15px;opacity:.75}.ds-hero-bar{margin-top:16px;width:260px;height:6px;border-radius:9999px;background:rgba(27,25,77,.14)}.ds-hero-bar i{display:block;width:37%;height:100%;border-radius:9999px;background:#433EAC}"
+    },
+    {
+      "name": "Voiced Sentence",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Signature: the spoken sentence wears a translucent secondary tint at 32%, legible on every page color.",
+      "html": "<p class=\"ds-read\">A brilliant creature shuffled into view. <mark>The chirps slid off the emptiness.</mark> It began to croon.</p>",
+      "css": ".ds-read{max-width:560px;padding:24px;background:#141418;color:#D9D9DD;font-family:'PT Serif',Georgia,serif;font-size:20px;line-height:1.65}.ds-read mark{background:rgba(246,162,192,.32);color:inherit}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Voiced Page",
+    "overview": "**Creative North Star: \"The Voiced Page\"**\n\nFander is a native Rust + GPUI desktop app, so this system lives in Rust, not CSS. Every color is a role computed at runtime in `crates/desktop/src/theme.rs` from two user-chosen pastel seeds (primary, secondary) and the light or dark theme. The hex values in the frontmatter are the resolved roles for the default seeds, periwinkle (#A8A4FF) and blush (#F7A8C4). They are representative, not fixed: any new surface must take its colors from the `Theme` roles, never from these hex literals.\n\nThe world is Material 3 in feel, desktop in layout, and pastel in temperature. Surfaces are near-neutrals carrying a whisper of the primary hue. Accents come as tonal pairs (container plus on-container) that stay soft in both themes. Forms are pills and generously rounded containers. Type is Figtree for the interface and serif faces for anything that is a story: titles on covers, the hero title, and the reading column. The interface is quiet so a page can be read, and heard, for hours at night.\n\nThe one signature is the page being voiced: the sentence being spoken carries a translucent secondary tint (32%) that steps from sentence to sentence, a live four-bar waveform moves while the voice speaks, and the brand mark is an open page whose lines leave as sound waves.",
+    "keyCharacteristics": [
+      "Tonal roles generated from user seeds; light and dark are first-class and contrast-tested.",
+      "Neutrals tinted toward the primary hue; no pure gray, no pure black UI chrome.",
+      "Pill buttons, pill navigation, pill inputs; 16 to 28 px rounded containers.",
+      "Figtree UI, serif story titles and reading text.",
+      "Phosphor regular icons, filled variant for selected or active.",
+      "Short emphasized-decelerate arrivals, honoring a reduce-motion preference."
+    ],
+    "rules": [
+      {
+        "name": "The Roles-Not-Hex Rule",
+        "body": "No widget names a color. Every fill and text color comes from a `Theme` role, because the seeds belong to the user. The only fixed colors are the mint tertiary seed, the Sepia and Black page themes, the danger seed and the two-tone generated covers.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tonal Pair Rule",
+        "body": "A container is always paired with its own on-container color for text and icons; never place plain `text` on a container.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tinted Neutral Rule",
+        "body": "Neutrals carry the primary hue. Pure black appears only when the reader picks the Black page.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Voices Rule",
+        "body": "Figtree speaks for the app; a serif speaks for the story. Never set interface controls in the serif or story titles in Figtree on covers and heroes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Float-Only Shadow Rule",
+        "body": "A shadow means the element floats over content or is being pointed at. In-flow cards and the drawer stay flat.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** take every color from a `Theme` role and test new on/container pairs in `roles_keep_contrast` across all ten swatches and both themes.",
+      "**Do** pair each container with its own on-container color.",
+      "**Do** use pills (full radius) for buttons, nav items, inputs, segmented groups and badges, and 16 to 28px radii for containers.",
+      "**Do** set story titles in PT Serif and interface text in Figtree, sentence case.",
+      "**Do** use Phosphor regular icons, switching to the fill variant for selected or active states.",
+      "**Do** run arrivals with the decelerate easing in 220 to 320ms and drop movement (keep fades) under reduce-motion."
+    ],
+    "donts": [
+      "**Don't** hard-code seed hex values into widgets; the user can change both seeds.",
+      "**Don't** use Lucide or Google Material icons; the owner ruled both out.",
+      "**Don't** use pure gray or pure black interface chrome; neutrals carry the primary hue, and pure black is only the Black reading page.",
+      "**Don't** put shadows on in-flow cards or the drawer; shadows mark floating layers.",
+      "**Don't** add uppercase tracked labels; labels are sentence case."
+    ]
+  }
+}
