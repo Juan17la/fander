@@ -1,5 +1,7 @@
 //! Fander desktop: GPUI shell over fander-core. App state, navigation and shared actions
 //! live here; each page renders from its own module.
+// Release builds on Windows open no console window next to the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod assets;
 mod input;
@@ -21,7 +23,7 @@ use pages::reader::Reader;
 use pages::settings::SettingsState;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use theme::{Prefs, Theme};
+use theme::{Prefs, Theme, alpha};
 use widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub struct Fander {
     pub(crate) system_dark: bool,
     /// OS media controls (None if the system offers none).
     pub(crate) media: Option<media::Media>,
+    /// Left button went down on our titlebar; the next mouse move starts a window drag.
+    titlebar_drag: bool,
     _ticker: Task<()>,
     _appearance: Subscription,
 }
@@ -112,6 +116,7 @@ impl Fander {
             updating: vec![],
             system_dark,
             media: media::Media::new(window),
+            titlebar_drag: false,
             _ticker: ticker,
             _appearance: appearance,
         };
@@ -478,6 +483,11 @@ impl Render for Fander {
                 .child(div().flex_1().min_w_0().h_full().child(arrive(div().size_full().child(page), key, &t)))
                 .into_any_element()
         };
+        // GNOME (Wayland) draws no titlebar for us, so we draw one plus resize edges.
+        let csd = match window.window_decorations() {
+            Decorations::Client { tiling } => Some(tiling),
+            Decorations::Server => None,
+        };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(&e.keystroke.key, cx)))
@@ -486,16 +496,119 @@ impl Render for Fander {
             .bg(t.bg)
             .text_color(t.text)
             .font_family(theme::UI_FONT)
-            .child(body)
+            .flex()
+            .flex_col()
+            .children(csd.map(|_| self.render_titlebar(window, cx)))
+            .child(div().flex_1().min_h_0().w_full().child(body))
             .children(self.render_toast())
+            .when(csd.is_some_and(|tiling| !tiling.is_tiled()), |d| d.children(resize_edges()))
     }
 }
+
+impl Fander {
+    /// Drag area plus minimize / maximize / close, for client-side decorations only.
+    fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let controls = window.window_controls();
+        let button = |id: &'static str, ic: &'static str, label: &'static str| {
+            let hover = alpha(t.text, 0.14);
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(26.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(alpha(t.text, 0.07))
+                .hover(move |s| s.bg(hover))
+                .tooltip(move |_, cx| cx.new(|_| pages::library::Tip(label)).into())
+                .child(icon(ic, 13., t.text))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(px(38.))
+            .pr(px(8.))
+            .gap(px(12.))
+            .bg(t.bg)
+            .child(
+                div()
+                    .id("titlebar-drag")
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, window, _| {
+                            if e.click_count == 2 {
+                                this.titlebar_drag = false;
+                                window.zoom_window();
+                            } else {
+                                this.titlebar_drag = true;
+                            }
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_drag = false))
+                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                        if std::mem::take(&mut this.titlebar_drag) {
+                            window.start_window_move();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Right, |e, window, _| window.show_window_menu(e.position)),
+            )
+            .when(controls.minimize, |d| {
+                d.child(button("win-min", icon::MINUS, "Minimize").on_click(|_, window, _| window.minimize_window()))
+            })
+            .when(controls.maximize, |d| {
+                d.child(button("win-max", icon::MAXIMIZE, "Maximize").on_click(|_, window, _| window.zoom_window()))
+            })
+            .child(button("win-close", icon::CLOSE, "Close").on_click(|_, window, _| window.remove_window()))
+    }
+}
+
+/// Invisible strips along the window border that start a compositor resize.
+fn resize_edges() -> Vec<AnyElement> {
+    const E: f32 = 6.;
+    let strip = |edge: ResizeEdge, cursor: CursorStyle| {
+        div()
+            .absolute()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            })
+    };
+    use CursorStyle::*;
+    vec![
+        strip(ResizeEdge::Top, ResizeUpDown).top_0().left_0().w_full().h(px(E)),
+        strip(ResizeEdge::Bottom, ResizeUpDown).bottom_0().left_0().w_full().h(px(E)),
+        strip(ResizeEdge::Left, ResizeLeftRight).top_0().left_0().h_full().w(px(E)),
+        strip(ResizeEdge::Right, ResizeLeftRight).top_0().right_0().h_full().w(px(E)),
+        strip(ResizeEdge::TopLeft, ResizeUpLeftDownRight).top_0().left_0().size(px(E * 2.)),
+        strip(ResizeEdge::BottomRight, ResizeUpLeftDownRight).bottom_0().right_0().size(px(E * 2.)),
+        strip(ResizeEdge::TopRight, ResizeUpRightDownLeft).top_0().right_0().size(px(E * 2.)),
+        strip(ResizeEdge::BottomLeft, ResizeUpRightDownLeft).bottom_0().left_0().size(px(E * 2.)),
+    ]
+    .into_iter()
+    .map(IntoElement::into_any_element)
+    .collect()
+}
+
+actions!(fander, [Quit]);
 
 fn main() {
     fander_core::translate::init_threads();
     Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
         assets::load_fonts(cx);
         input::bind_keys(cx);
+        // macOS app menu (Cmd+Q); other platforms ignore menus.
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.set_menus(vec![Menu { name: "Fander".into(), items: vec![MenuItem::action("Quit Fander", Quit)] }]);
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         let bounds = Bounds::centered(None, size(px(1240.), px(840.)), cx);
         cx.open_window(
             WindowOptions {

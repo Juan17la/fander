@@ -1,0 +1,36 @@
+name: desktop
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bin: fander
+          - os: windows-latest
+            bin: fander.exe
+          - os: macos-latest # Apple Silicon
+            bin: fander
+          - os: macos-13 # Intel
+            bin: fander
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev libfontconfig-dev libvulkan1
+      - run: cargo test -p fander-core -p fander-desktop
+      - run: cargo build --release -p fander-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fander-${{ matrix.os }}
+          path: target/release/${{ matrix.bin }}
