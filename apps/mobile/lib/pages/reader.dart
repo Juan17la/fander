@@ -1,33 +1,70 @@
-// Reader: one chapter at a time in the page colors and reading font; tap a paragraph to hear it.
-// shortcut: no sentence highlight, typography sheet, contents, progress saving or player bar yet;
-// the feature/mobile-reader branch adds them.
+// Reader: one chapter at a time, read aloud with the spoken sentence highlighted.
+// Mirrors crates/desktop/src/pages/reader.rs (narration, auto-continue, restart on voice/speed change,
+// progress saving). Double-tap a sentence to read from it, as double-click does on desktop.
+// shortcut: Scroll layout only; Pages layout and background/lock-screen playback are Phase 3.
 
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'reader_sheets.dart';
 
-class ReaderPage extends StatefulWidget {
+/// Everything in the reader, sheets included, takes the page colors (as desktop's `for_page`).
+class ReaderPage extends StatelessWidget {
   const ReaderPage({super.key, required this.entry});
   final BookEntry entry;
 
   @override
-  State<ReaderPage> createState() => _ReaderPageState();
+  Widget build(BuildContext context) => Theme(data: Palette.of(context).forPage().toThemeData(), child: _Reader(entry: entry));
 }
 
-class _ReaderPageState extends State<ReaderPage> {
+class _Reader extends StatefulWidget {
+  const _Reader({required this.entry});
+  final BookEntry entry;
+
+  @override
+  State<_Reader> createState() => _ReaderPageState();
+}
+
+/// A read-aloud run over one chapter.
+class _Narration {
+  _Narration(this.job, this.chapter, this.items);
+  final int job, chapter;
+  final List<NarrationItem> items;
+  int? current = 0; // highlight the start right away, before the first audio is ready
+  bool paused = false;
+  bool speaking = false; // audio has started; until then the play button shows a spinner
+}
+
+class _ReaderPageState extends State<_Reader> {
+  late AppState _app;
   Book? _book;
   List<String> _titles = [];
+  List<int> _offsets = [0]; // blocks before each chapter; last = total
   List<BlockView> _blocks = [];
-  late int _chapter = widget.entry.chapter;
+  int _chapter = 0;
   String? _error;
-  int? _playing;
-  Timer? _poll;
-  final _scroll = ScrollController();
+
+  var _scroll = ItemScrollController();
+  var _positions = ItemPositionsListener.create();
+  int _initialBlock = 0;
+
+  _Narration? _nar;
+  (int, NarrationItem)? _resume; // (chapter, item): where Play and voice/speed changes pick up again
+  Timer? _poll, _restart, _saveTimer;
+  (int, int) _saved = (-1, -1);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _app = AppScope.of(context);
+  }
 
   @override
   void initState() {
@@ -38,114 +75,490 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _open() async {
     try {
       final book = await openBook(path: widget.entry.path);
+      final counts = book.blockCounts();
+      _offsets = [0];
+      for (final c in counts) {
+        _offsets.add(_offsets.last + c);
+      }
       _book = book;
       _titles = book.chapterTitles();
-      await _load(_chapter.clamp(0, _titles.length - 1));
-      if (voiceModelInstalled() && mounted) await warmUp(voice: AppScope.of(context).prefs.voice);
+      _saved = (widget.entry.chapter, widget.entry.block);
+      await _load(widget.entry.chapter.clamp(0, _titles.length - 1), widget.entry.block);
+      if (voiceModelInstalled()) unawaited(warmUp(voice: _app.prefs.voice));
     } catch (e) {
-      setState(() => _error = errorText(e));
+      if (mounted) setState(() => _error = errorText(e));
     }
   }
 
-  Future<void> _load(int chapter) async {
+  /// Shows `chapter` starting at `block`. A fresh list (and controllers) per chapter keeps jumps exact.
+  Future<void> _load(int chapter, int block) async {
     final blocks = await _book!.chapter(index: chapter);
+    if (!mounted) return;
     setState(() {
       _chapter = chapter;
       _blocks = blocks;
+      _initialBlock = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
+      _scroll = ItemScrollController();
+      _positions = ItemPositionsListener.create()..itemPositions.addListener(_scheduleSave);
     });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  Future<void> _speakFrom(BlockView b) async {
-    final items = [for (final s in b.sentences) b.text.substring(s.start, s.end)];
-    if (items.isEmpty) return;
-    final prefs = AppScope.of(context).prefs;
-    final job = await speak(items: items, voice: prefs.voice, speed: prefs.speed);
-    _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 150), (_) {
-      final s = speakState();
-      if (s.job != job) return;
-      setState(() {
-        _playing = s.playing;
-        if (s.error != null) _error = s.error;
-      });
-      if (s.finished || s.error != null) _poll?.cancel();
+  int get _topBlock {
+    final visible = _positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    return visible.isEmpty ? _initialBlock : visible.map((p) => p.index).reduce((a, b) => a < b ? a : b);
+  }
+
+  double get _progress => _offsets.length < 2 ? 0 : ((_offsets[_chapter] + _topBlock) / (_offsets.last < 1 ? 1 : _offsets.last)).clamp(0.0, 1.0);
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 800), _saveProgress);
+  }
+
+  void _saveProgress() {
+    if (_book == null) return;
+    final pos = (_chapter, _topBlock);
+    if (pos == _saved) return;
+    _saved = pos;
+    setProgress(id: widget.entry.id, chapter: pos.$1, block: pos.$2, progress: _progress);
+  }
+
+  // ---------- chapters ----------
+
+  Future<void> _jumpToChapter(int chapter, [int block = 0]) async {
+    if (chapter < 0 || chapter >= _titles.length) return;
+    _stop();
+    await _load(chapter, block);
+    _saveProgress();
+  }
+
+  // ---------- read-aloud ----------
+
+  Future<void> _narrateFrom(int block, int from) async {
+    if (!voiceModelInstalled()) {
+      final ok = await _app.installVoices();
+      if (!ok) {
+        _snack(_app.installError != null ? 'Voice download failed: ${errorText(_app.installError!)}' : 'Voices are still downloading');
+        return;
+      }
+    }
+    _restart?.cancel();
+    _restart = null;
+    final items = _book!.narration(chapter: _chapter, block: block, from: from);
+    if (items.isEmpty || !mounted) return;
+    final job = await speak(items: [for (final i in items) i.text], voice: _app.prefs.voice, speed: _app.prefs.speed);
+    setState(() {
+      _nar = _Narration(job, _chapter, items);
+      _resume = (_chapter, items.first);
     });
+    _reveal(items.first.block);
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick());
+  }
+
+  void _tick() {
+    final n = _nar;
+    if (n == null || !mounted) return;
+    final s = speakState();
+    if (s.job != n.job) return; // update from a run already replaced
+    if (s.error != null) {
+      _stop();
+      return _snack('Read-aloud error: ${s.error}');
+    }
+    if (s.finished) {
+      // Chapter done: continue with the next one, like an audiobook.
+      _poll?.cancel();
+      setState(() => _nar = null);
+      final next = n.chapter + 1;
+      if (_app.prefs.autoContinue && next < _titles.length) {
+        _load(next, 0).then((_) => _narrateFrom(0, 0));
+      }
+      return;
+    }
+    final playing = s.playing;
+    if (playing != null && (!n.speaking || playing != n.current)) {
+      setState(() {
+        n.speaking = true;
+        n.current = playing;
+        _resume = (n.chapter, n.items[playing]);
+      });
+      _reveal(n.items[playing].block);
+    }
+  }
+
+  /// Scrolls `block` into view if it isn't already.
+  void _reveal(int block) {
+    final visible = _positions.itemPositions.value.where((p) => p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1).map((p) => p.index);
+    if (visible.contains(block) || !_scroll.isAttached) return;
+    if (_app.prefs.reduceMotion) {
+      _scroll.jumpTo(index: block, alignment: 0.15);
+    } else {
+      _scroll.scrollTo(index: block, alignment: 0.15, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _togglePlay() {
+    final n = _nar;
+    if (n != null) {
+      setState(() => n.paused = !n.paused);
+      setPaused(paused: n.paused);
+      return;
+    }
+    // Resume where reading stopped if that spot is on screen; else from the top of the page.
+    final top = _topBlock;
+    final r = _resume;
+    if (r != null && r.$1 == _chapter && r.$2.block >= top && r.$2.block < top + 20) {
+      _narrateFrom(r.$2.block, r.$2.span.start);
+    } else {
+      _narrateFrom(top, 0);
+    }
+  }
+
+  void _stop() {
+    _poll?.cancel();
+    _restart?.cancel();
+    _restart = null;
+    stopSpeaking();
+    if (mounted) setState(() => _nar = null);
+  }
+
+  void _step(int delta) {
+    final n = _nar;
+    if (n == null) return;
+    final i = ((n.current ?? 0) + delta).clamp(0, n.items.length - 1);
+    final item = n.items[i];
+    _narrateFrom(item.block, item.span.start);
+  }
+
+  /// Voice or speed changed: cut the audio now, pick up from the same sentence shortly after.
+  void _restartNarration() {
+    if (_nar == null && _restart == null) return;
+    _poll?.cancel();
+    stopSpeaking();
+    setState(() => _nar = null);
+    _restart?.cancel();
+    _restart = Timer(const Duration(milliseconds: 700), () async {
+      _restart = null;
+      final r = _resume;
+      if (r == null) return;
+      if (r.$1 != _chapter) await _load(r.$1, r.$2.block);
+      await _narrateFrom(r.$2.block, r.$2.span.start);
+    });
+    setState(() {});
+  }
+
+  void _setVoice(int voice) {
+    _app.updatePrefs((p) => p.voice = voice);
+    if (_nar != null || _restart != null) {
+      _restartNarration();
+    } else {
+      warmUp(voice: voice);
+    }
+  }
+
+  void _setSpeed(double speed) {
+    _app.updatePrefs((p) => p.speed = (speed * 20).round() / 20);
+    _restartNarration();
+  }
+
+  void _previewVoice(int voice) {
+    if (_nar != null) return _setVoice(voice);
+    final v = voices()[voice];
+    final sample = v.description.startsWith('Spanish')
+        ? 'Hola, soy ${v.name}. Me encantaría leerte tus historias.'
+        : "Hi, I'm ${v.name}. I'd love to read your stories to you.";
+    if (voiceModelInstalled()) speak(items: [sample], voice: voice, speed: _app.prefs.speed);
+  }
+
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _restart?.cancel();
+    _saveTimer?.cancel();
     stopSpeaking();
+    _saveProgress();
+    _app.refreshBooks();
     super.dispose();
   }
 
+  // ---------- UI ----------
+
+  /// The highlighted sentence for this chapter, if any (also while a voice change is pending).
+  (int, Span)? get _mark {
+    final n = _nar;
+    if (n != null && n.current != null && n.chapter == _chapter) {
+      final it = n.items[n.current!];
+      return (it.block, it.span);
+    }
+    final r = _resume;
+    if (_restart != null && r != null && r.$1 == _chapter) return (r.$2.block, r.$2.span);
+    return null;
+  }
+
+  void _openSheet(Widget Function(BuildContext) builder) =>
+      showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true, builder: builder);
+
   @override
   Widget build(BuildContext context) {
-    final app = AppScope.of(context);
     final t = Palette.of(context);
-    final p = app.prefs;
+    final p = _app.prefs;
+    final pageSurface = Color.lerp(t.pageBg, t.pageText, 0.08)!;
     final title = _titles.isEmpty ? widget.entry.title : _titles[_chapter];
+    final mark = _mark;
+
+    Widget iconBtn(String icon, String tip, VoidCallback? onTap) => IconButton(
+          onPressed: onTap,
+          tooltip: tip,
+          icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
+        );
+
+    final body = _error != null
+        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
+        : _book == null
+            ? Center(child: CircularProgressIndicator(color: t.primary))
+            : ScrollablePositionedList.builder(
+                key: ValueKey(_chapter),
+                itemScrollController: _scroll,
+                itemPositionsListener: _positions,
+                initialScrollIndex: _initialBlock,
+                padding: const EdgeInsets.fromLTRB(22, 12, 22, 180),
+                itemCount: _blocks.length,
+                itemBuilder: (_, i) => _BlockText(
+                  block: _blocks[i],
+                  prefs: p,
+                  mark: mark != null && mark.$1 == i ? mark.$2 : null,
+                  markColor: t.secondary.withValues(alpha: 0.32),
+                  text: t.pageText,
+                  muted: t.pageMuted,
+                  onDoubleTap: (offset) {
+                    _stop();
+                    _narrateFrom(i, offset);
+                  },
+                ),
+              );
+
     return Scaffold(
       backgroundColor: t.pageBg,
       appBar: AppBar(
         backgroundColor: t.pageBg,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: t.pageText,
-        leading: IconButton(onPressed: () => Navigator.pop(context), icon: AppIcon(Ic.arrowLeft, color: t.pageText), tooltip: 'Back'),
+        titleSpacing: 0,
+        leading: iconBtn(Ic.arrowLeft, 'Back', () => Navigator.pop(context)),
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: t.pageMuted)),
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: t.pageText)),
         ]),
         actions: [
-          IconButton(
-            onPressed: _chapter > 0 ? () => _load(_chapter - 1) : null,
-            icon: AppIcon(Ic.caretLeft, color: _chapter > 0 ? t.pageText : t.pageMuted),
-            tooltip: 'Previous chapter',
-          ),
-          IconButton(
-            onPressed: _chapter < _titles.length - 1 ? () => _load(_chapter + 1) : null,
-            icon: AppIcon(Ic.caretRight, color: _chapter < _titles.length - 1 ? t.pageText : t.pageMuted),
-            tooltip: 'Next chapter',
-          ),
+          iconBtn(Ic.list, 'Contents', _titles.isEmpty ? null : () => _openSheet((_) => ContentsSheet(titles: _titles, current: _chapter, onPick: (c) {
+                Navigator.pop(context);
+                _jumpToChapter(c);
+              }))),
+          iconBtn(Ic.textAa, 'Text & layout', () => _openSheet((_) => const TypographySheet())),
         ],
       ),
-      body: _error != null
-          ? Padding(padding: const EdgeInsets.all(20), child: Text(_error!, style: TextStyle(color: t.pageText)))
-          : ListView.builder(
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
-              itemCount: _blocks.length,
-              itemBuilder: (_, i) {
-                final b = _blocks[i];
-                if (b.kind == BlockKind.rule) return Divider(color: t.pageMuted, indent: 80, endIndent: 80, height: 40);
-                final heading = b.kind == BlockKind.heading;
-                return GestureDetector(
-                  onTap: voiceModelInstalled() ? () => _speakFrom(b) : null,
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: p.fontSize * 0.8, left: b.kind == BlockKind.quote ? 20 : 0),
-                    child: Text(
-                      b.text,
-                      style: TextStyle(
-                        fontFamily: p.fontFamily,
-                        fontSize: heading ? p.fontSize * 1.4 : p.fontSize,
-                        fontWeight: heading ? FontWeight.bold : FontWeight.normal,
-                        fontStyle: b.kind == BlockKind.quote ? FontStyle.italic : FontStyle.normal,
-                        height: heading ? 1.2 : p.lineHeight,
-                        color: t.pageText,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-      bottomNavigationBar: _playing == null
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text('Speaking sentence ${_playing! + 1}', style: TextStyle(color: t.pageMuted)),
-              ),
-            ),
+      body: Stack(children: [
+        Positioned.fill(child: body),
+        if (_book != null)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(top: false, child: _playerBar(t, pageSurface)),
+          ),
+      ]),
     );
   }
+
+  Widget _playerBar(Palette t, Color surface) {
+    final n = _nar;
+    final active = n != null || _restart != null;
+    final preparing = (n != null && !n.speaking && !n.paused) || _restart != null;
+    final speaking = n != null && n.speaking && !n.paused;
+    final v = voices()[_app.prefs.voice];
+    final (va, vb) = coverColors(v.name);
+    final progress = _progress;
+    final installing = _app.installing;
+    final speed = _app.prefs.speed;
+
+    Widget control(String icon, String tip, VoidCallback onTap, {bool visible = true}) => Opacity(
+          opacity: visible ? 1 : 0.38,
+          child: IconButton(onPressed: visible ? onTap : null, tooltip: tip, visualDensity: VisualDensity.compact, icon: AppIcon(icon, size: 22, color: t.pageText)),
+        );
+
+    return Material(
+      color: surface,
+      elevation: 6,
+      shadowColor: const Color(0x55000000),
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                  installing != null ? 'Downloading voices… $installing%' : 'Chapter ${_chapter + 1} of ${_titles.length}',
+                  style: TextStyle(fontSize: 13, color: t.pageMuted),
+                ),
+              ),
+              Text('${(progress * 100).round()}%', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: t.pageText)),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: installing != null ? (installing == 0 ? null : installing / 100) : progress,
+                minHeight: 4,
+                color: t.primary,
+                backgroundColor: Color.lerp(surface, t.pageText, 0.12),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(children: [
+            // Voice chip: initial (or live bars) in the voice's own colors.
+            Semantics(
+              button: true,
+              label: 'Voice: ${v.name}',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: () => _openSheet((_) => VoiceSheet(reading: _nar != null, onPick: _setVoice, onPreview: _previewVoice)),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: va,
+                    child: speaking ? AppIcon(Ic.waveform, size: 20, color: vb) : Text(v.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb)),
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            control(Ic.skipBack, 'Previous sentence', () => _step(-1), visible: active),
+            const SizedBox(width: 4),
+            Semantics(
+              button: true,
+              label: speaking ? 'Pause' : 'Read aloud',
+              child: Material(
+                color: t.primaryContainer,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: installing != null ? null : _togglePlay,
+                  child: SizedBox.square(
+                    dimension: 56,
+                    child: Center(
+                      child: preparing
+                          ? SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2.5, color: t.onPrimaryContainer))
+                          : AppIcon(speaking ? Ic.pause : Ic.play, size: 24, color: t.onPrimaryContainer),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            control(Ic.skipForward, 'Next sentence', () => _step(1), visible: active),
+            const Spacer(),
+            if (active) control(Ic.stop, 'Stop', _stop),
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 8)),
+              onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
+              child: Text('${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold)),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One block of text: bold/italic runs plus the spoken-sentence highlight. Double-tap reads from the tapped sentence.
+class _BlockText extends StatefulWidget {
+  const _BlockText({required this.block, required this.prefs, required this.mark, required this.markColor, required this.text, required this.muted, required this.onDoubleTap});
+  final BlockView block;
+  final Prefs prefs;
+  final Span? mark;
+  final Color markColor, text, muted;
+  final void Function(int utf16Offset) onDoubleTap;
+
+  @override
+  State<_BlockText> createState() => _BlockTextState();
+}
+
+class _BlockTextState extends State<_BlockText> {
+  final _key = GlobalKey(); // to map a tap position to a text offset
+  Offset? _down;
+
+  @override
+  Widget build(BuildContext context) {
+    final (prefs, mark, markColor, text, muted) = (widget.prefs, widget.mark, widget.markColor, widget.text, widget.muted);
+    final size = prefs.fontSize;
+    final b = widget.block;
+    if (b.kind == BlockKind.rule) {
+      return Padding(padding: EdgeInsets.symmetric(vertical: size), child: Center(child: SizedBox(width: 64, child: Divider(color: muted))));
+    }
+    final heading = b.kind == BlockKind.heading;
+    final quote = b.kind == BlockKind.quote;
+    final style = TextStyle(
+      fontFamily: prefs.fontFamily,
+      fontSize: heading ? size * 1.45 : size,
+      height: heading ? 1.25 : prefs.lineHeight,
+      fontWeight: heading ? FontWeight.bold : FontWeight.normal,
+      fontStyle: quote ? FontStyle.italic : FontStyle.normal,
+      color: quote ? muted : text,
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: heading ? size * 1.2 : 0, bottom: heading ? size * 1.2 : size * 0.9, left: quote ? 24 : 0),
+      child: GestureDetector(
+        onDoubleTapDown: (d) => _down = d.localPosition,
+        onDoubleTap: () {
+          final para = _key.currentContext?.findRenderObject() as RenderParagraph?;
+          if (para == null || _down == null) return;
+          final at = para.getPositionForOffset(_down!).offset;
+          // Start from the tapped sentence (or the last one before the tap).
+          final s = b.sentences.lastWhere((s) => s.start <= at, orElse: () => b.sentences.isEmpty ? Span(start: 0, end: 0) : b.sentences.first);
+          widget.onDoubleTap(s.start);
+        },
+        child: Text.rich(TextSpan(style: style, children: runs(b, mark, markColor)), key: _key),
+      ),
+    );
+  }
+}
+
+/// Splits a block into spans at every style and highlight boundary (port of desktop `runs`).
+List<TextSpan> runs(BlockView b, Span? mark, Color markColor) {
+  final len = b.text.length;
+  final cuts = <int>{0, len};
+  for (final s in b.styles) {
+    cuts..add(s.span.start.clamp(0, len))..add(s.span.end.clamp(0, len));
+  }
+  if (mark != null) cuts..add(mark.start.clamp(0, len))..add(mark.end.clamp(0, len));
+  final points = cuts.toList()..sort();
+  final out = <TextSpan>[];
+  for (var i = 0; i + 1 < points.length; i++) {
+    final a = points[i], z = points[i + 1];
+    if (a == z) continue;
+    bool covers(Span s) => s.start <= a && z <= s.end;
+    final bold = b.styles.any((s) => s.bold && covers(s.span));
+    final italic = b.styles.any((s) => s.italic && covers(s.span));
+    final marked = mark != null && covers(mark);
+    out.add(TextSpan(
+      text: b.text.substring(a, z),
+      style: TextStyle(
+        fontWeight: bold ? FontWeight.bold : null,
+        fontStyle: italic ? FontStyle.italic : null,
+        backgroundColor: marked ? markColor : null,
+      ),
+    ));
+  }
+  return out;
 }

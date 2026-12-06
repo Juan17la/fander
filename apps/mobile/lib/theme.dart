@@ -265,6 +265,14 @@ class Palette extends ThemeExtension<Palette> {
         border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(999)), borderSide: BorderSide.none),
         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       ),
+      // Phones are narrow: tighter segments so labels like "Comfortable" stay on one line.
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+          textStyle: WidgetStatePropertyAll(label.copyWith(fontSize: 13)),
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
         indicatorColor: secondaryContainer,
@@ -282,6 +290,40 @@ class Palette extends ThemeExtension<Palette> {
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
+    );
+  }
+
+  /// The same palette re-based on the reading page colors, for controls drawn over the page
+  /// (port of desktop `Theme::for_page`).
+  Palette forPage() {
+    Color mix(double f) => Color.lerp(pageBg, pageText, f)!;
+    return Palette(
+      dark: pageDark,
+      bg: pageBg,
+      surface: mix(0.06),
+      surfaceHi: mix(0.10),
+      surfaceTop: mix(0.14),
+      border: mix(0.14),
+      outline: mix(0.4),
+      text: pageText,
+      muted: pageMuted,
+      subtle: mix(0.35),
+      primary: primary,
+      onPrimary: onPrimary,
+      primaryContainer: primaryContainer,
+      onPrimaryContainer: onPrimaryContainer,
+      secondary: secondary,
+      secondaryContainer: secondaryContainer,
+      onSecondaryContainer: onSecondaryContainer,
+      tertiaryContainer: tertiaryContainer,
+      onTertiaryContainer: onTertiaryContainer,
+      dangerContainer: dangerContainer,
+      onDangerContainer: onDangerContainer,
+      pageBg: pageBg,
+      pageText: pageText,
+      pageMuted: pageMuted,
+      pageDark: pageDark,
+      reduceMotion: reduceMotion,
     );
   }
 

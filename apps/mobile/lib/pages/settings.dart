@@ -1,8 +1,6 @@
 // Settings: appearance (theme, primary/secondary seeds) and the voice model.
 // shortcut: reading defaults, voices list and AO3 session arrive with the feature/mobile-settings branch.
 
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -18,24 +16,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  int? _installing; // percent while the voice model downloads
-  String? _installError;
-
-  Future<void> _installVoices() async {
-    setState(() {
-      _installing = 0;
-      _installError = null;
-    });
-    try {
-      await for (final p in installVoiceModel()) {
-        if (p.total > 0) setState(() => _installing = p.done * 100 ~/ p.total);
-      }
-    } catch (e) {
-      _installError = errorText(e);
-    }
-    if (mounted) setState(() => _installing = null);
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -73,18 +53,19 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Offline voices', style: TextStyle(fontWeight: FontWeight.bold, color: t.onTertiaryContainer)),
               Text(
-                _installError ??
-                    (voiceModelInstalled()
+                app.installError != null
+                    ? errorText(app.installError!)
+                    : voiceModelInstalled()
                         ? '54 voices installed'
-                        : _installing != null
-                            ? 'Downloading… $_installing%'
-                            : 'One-time download, about 130 MB'),
+                        : app.installing != null
+                            ? 'Downloading… ${app.installing}%'
+                            : 'One-time download, about 130 MB',
                 style: TextStyle(color: t.onTertiaryContainer),
               ),
             ]),
           ),
           if (!voiceModelInstalled())
-            FilledButton(onPressed: _installing == null ? _installVoices : null, child: const Text('Download')),
+            FilledButton(onPressed: app.installing == null ? app.installVoices : null, child: const Text('Download')),
         ]),
       ),
     ]);
