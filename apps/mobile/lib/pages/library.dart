@@ -23,10 +23,19 @@ class LibraryPage extends StatefulWidget {
 }
 
 class _LibraryPageState extends State<LibraryPage> {
-  final _search = TextEditingController();
+  final _search = _Search();
   final _updating = <int>{}; // book ids being re-downloaded
 
-  void _open(BookEntry b) => Navigator.push(context, MaterialPageRoute(builder: (_) => ReaderPage(entry: b)));
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _open(BookEntry b) {
+    _search.clearFocus();
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ReaderPage(entry: b)));
+  }
 
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
@@ -68,6 +77,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _actions(BookEntry b) {
+    _search.clearFocus();
     final t = Palette.of(context);
     showModalBottomSheet(
       context: context,
@@ -111,7 +121,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final words = books.fold<int>(0, (sum, b) => sum + b.words);
     final hero = q.isEmpty ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
 
-    return CustomScrollView(slivers: [
+    return CustomScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
       SliverPadding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
         sliver: SliverList.list(children: [
@@ -126,7 +136,9 @@ class _LibraryPageState extends State<LibraryPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _search,
+              focusNode: _search.focus,
               onChanged: (_) => setState(() {}),
+              onTapOutside: (_) => _search.clearFocus(),
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: 'Search title, author, tag or fandom',
@@ -178,6 +190,19 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
         ),
     ]);
+  }
+}
+
+/// Search text plus its focus. Dropping focus (not just hiding the keyboard) keeps dialogs and
+/// sheets from handing focus back to the field, which reopened the keyboard after they closed.
+class _Search extends TextEditingController {
+  final focus = FocusNode();
+  void clearFocus() => focus.unfocus();
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
   }
 }
 
