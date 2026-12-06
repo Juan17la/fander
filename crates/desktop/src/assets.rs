@@ -41,6 +41,7 @@ icons! {
     CHECK = "check",
     PLUS = "plus",
     MINUS = "minus",
+    MAXIMIZE = "square",
     TRASH = "trash",
     REFRESH = "arrows-clockwise",
     LINK = "link-simple",
