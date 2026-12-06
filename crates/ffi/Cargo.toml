@@ -1,0 +1,17 @@
+[package]
+name = "fander-ffi"
+edition.workspace = true
+version.workspace = true
+
+[lib]
+# Name is wired into cargokit (rust_builder) and the generated Dart loader.
+name = "rust_lib_fander"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+fander-core = { path = "../core" }
+anyhow = "1"
+flutter_rust_bridge = "=2.13.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
