@@ -1,0 +1,306 @@
+//! Settings: profile, appearance, reading, read-aloud model, sources, storage, about.
+
+use crate::Fander;
+use crate::assets::icon;
+use crate::input::{Submit, TextInput};
+use crate::theme::{AppTheme, Prefs, SWATCHES, parse_hex};
+use crate::widgets::*;
+use fander_core::library::Library;
+use fander_core::{paths, tts};
+use gpui::*;
+use std::rc::Rc;
+
+pub struct SettingsState {
+    pub name: Entity<TextInput>,
+    pub cookie: Entity<TextInput>,
+    pub primary_hex: Entity<TextInput>,
+    pub secondary_hex: Entity<TextInput>,
+}
+
+impl SettingsState {
+    pub fn new(prefs: &Prefs, lib: &Library, cx: &mut Context<Fander>) -> Self {
+        let mk = |ph: &str, text: String, cx: &mut Context<Fander>| {
+            cx.new(|cx| {
+                let mut i = TextInput::new(ph, cx);
+                i.set_text(text, cx);
+                i
+            })
+        };
+        let name = mk("Your name", prefs.name.clone(), cx);
+        let cookie = cx.new(|cx| {
+            let mut i = TextInput::new("_otwarchive_session value", cx).masked();
+            i.set_text(lib.setting("ao3_cookie").unwrap_or_default(), cx);
+            i
+        });
+        let primary_hex = mk("#RRGGBB", format!("#{:06X}", prefs.primary), cx);
+        let secondary_hex = mk("#RRGGBB", format!("#{:06X}", prefs.secondary), cx);
+        cx.subscribe(&name, |this, _, _: &Submit, cx| this.save_name(cx)).detach();
+        cx.subscribe(&cookie, |this, _, _: &Submit, cx| this.save_cookie(cx)).detach();
+        cx.subscribe(&primary_hex, |this, _, _: &Submit, cx| this.apply_hex(true, cx)).detach();
+        cx.subscribe(&secondary_hex, |this, _, _: &Submit, cx| this.apply_hex(false, cx)).detach();
+        Self { name, cookie, primary_hex, secondary_hex }
+    }
+
+    /// Keeps the hex boxes in step when a swatch is picked.
+    pub fn sync_colors(&self, prefs: &Prefs, cx: &mut App) {
+        self.primary_hex.update(cx, |i, cx| i.set_text(format!("#{:06X}", prefs.primary), cx));
+        self.secondary_hex.update(cx, |i, cx| i.set_text(format!("#{:06X}", prefs.secondary), cx));
+    }
+}
+
+impl Fander {
+    fn save_name(&mut self, cx: &mut Context<Self>) {
+        let name = self.settings.name.read(cx).text().trim().to_string();
+        self.update_prefs(cx, |p| p.name = name);
+        self.notify_user("Name saved.", false, cx);
+    }
+
+    fn save_cookie(&mut self, cx: &mut Context<Self>) {
+        let text = self.settings.cookie.read(cx).text();
+        let text = text.trim();
+        // Accept a bare value or a full "name=value" cookie string.
+        let cookie = if text.is_empty() || text.contains('=') { text.to_string() } else { format!("_otwarchive_session={text}") };
+        let _ = self.lib.lock().unwrap().set_setting("ao3_cookie", &cookie);
+        self.notify_user(if cookie.is_empty() { "AO3 session removed." } else { "AO3 session saved." }, false, cx);
+    }
+
+    fn apply_hex(&mut self, primary: bool, cx: &mut Context<Self>) {
+        let input = if primary { &self.settings.primary_hex } else { &self.settings.secondary_hex };
+        match parse_hex(&input.read(cx).text()) {
+            Some(hex) => self.update_prefs(cx, |p| if primary { p.primary = hex } else { p.secondary = hex }),
+            None => self.notify_user("Use a color like #5E5CE6.", true, cx),
+        }
+    }
+
+    fn remove_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Remove the offline voices?",
+            Some("Frees about 180 MB. Read-aloud will download them again the next time you use it."),
+            &["Remove", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.speaker.stop();
+                match tts::remove_model() {
+                    Ok(()) => this.notify_user("Voices removed.", false, cx),
+                    Err(e) => this.notify_user(format!("Could not remove voices: {e:#}"), true, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let p = self.prefs.clone();
+        let weak = cx.entity().downgrade();
+        let handler = |f: fn(&mut Prefs)| -> Handler {
+            let weak = weak.clone();
+            Rc::new(move |_, cx| {
+                weak.update(cx, |this, cx| this.update_prefs(cx, f)).ok();
+            })
+        };
+        let section = |title: &'static str, ic: &'static str, rows: Vec<AnyElement>| {
+            let mut body = card(&t).flex().flex_col();
+            for (i, row) in rows.into_iter().enumerate() {
+                if i > 0 {
+                    body = body.child(divider(&t));
+                }
+                body = body.child(row);
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().flex().items_center().gap_2().px_2().child(icon(ic, 20., t.primary)).child(section_heading(title, &t)))
+                .child(body)
+        };
+        let swatch_row = |primary: bool, cx: &mut Context<Self>| {
+            let current = if primary { p.primary } else { p.secondary };
+            let input = if primary { self.settings.primary_hex.clone() } else { self.settings.secondary_hex.clone() };
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().flex().flex_wrap().gap_2().children(SWATCHES.iter().map(|(hex, _)| {
+                    let hex = *hex;
+                    swatch(SharedString::from(format!("set-sw-{primary}-{hex:06X}")), rgb(hex).into(), current == hex, &t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.update_prefs(cx, |p| if primary { p.primary = hex } else { p.secondary = hex });
+                            this.settings.sync_colors(&this.prefs, cx);
+                        },
+                    ))
+                })))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().w(px(140.)).child(input))
+                        .child(tonal_button(SharedString::from(format!("hex-{primary}")), None, "Apply", &t).on_click(cx.listener(move |this, _, _, cx| this.apply_hex(primary, cx)))),
+                )
+        };
+
+        let installed = tts::model_installed();
+        let installing = *self.installing.lock().unwrap();
+        let model_status = match (installed, installing) {
+            (true, _) => format!("Kokoro-82M · installed · {} MB", tts::model_size() / 1_000_000),
+            (false, Some(pct)) => format!("Downloading… {pct}%"),
+            (false, None) => "Not installed · ~130 MB download".into(),
+        };
+        let weak2 = cx.entity().downgrade();
+        let speed_set: Rc<dyn Fn(f32, &mut Window, &mut App)> = Rc::new(move |v, _, cx| {
+            weak2.update(cx, |this, cx| this.set_speed(v, cx)).ok();
+        });
+        let data_dir = paths::data_dir();
+
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .w_full()
+            .max_w(px(820.))
+            .child(div().child(large_title("Settings", &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child("Everything stays on this computer.")))
+            .child(section(
+                "Profile",
+                icon::USER,
+                vec![setting_row(
+                    "Name",
+                    Some("Used to greet you."),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().w(px(220.)).child(self.settings.name.clone()))
+                        .child(tonal_button("save-name", None, "Save", &t).on_click(cx.listener(|this, _, _, cx| this.save_name(cx)))),
+                    &t,
+                )
+                .into_any_element()],
+            ))
+            .child(section(
+                "Appearance",
+                icon::PALETTE,
+                vec![
+                    setting_row(
+                        "Theme",
+                        Some("System follows your computer's light or dark mode."),
+                        segmented(
+                            "set-theme",
+                            vec![
+                                ("System".into(), p.app_theme == AppTheme::System, handler(|p| p.app_theme = AppTheme::System)),
+                                ("Light".into(), p.app_theme == AppTheme::Light, handler(|p| p.app_theme = AppTheme::Light)),
+                                ("Dark".into(), p.app_theme == AppTheme::Dark, handler(|p| p.app_theme = AppTheme::Dark)),
+                            ],
+                            &t,
+                        ),
+                        &t,
+                    )
+                    .into_any_element(),
+                    div().px_6().py_4().flex().flex_col().gap_3().child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Primary color")).child(swatch_row(true, cx)).into_any_element(),
+                    div().px_6().py_4().flex().flex_col().gap_3().child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Secondary color")).child(swatch_row(false, cx)).into_any_element(),
+                    setting_row(
+                        "Reduce motion",
+                        Some("Keeps fades and loading indicators, removes sliding and bouncing."),
+                        switch("reduce-motion", p.reduce_motion, &t).on_click(cx.listener(|this, _, _, cx| this.update_prefs(cx, |p| p.reduce_motion = !p.reduce_motion))),
+                        &t,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(section("Reading", icon::TYPE, vec![self.typography(&t, cx).into_any_element()]))
+            .child(section(
+                "Read aloud",
+                icon::WAVE,
+                vec![
+                    setting_row(
+                        "Offline voices",
+                        Some(&model_status),
+                        match (installed, installing) {
+                            (true, _) => tonal_button("rm-model", Some(icon::TRASH), "Remove", &t)
+                                .on_click(cx.listener(|this, _, window, cx| this.remove_model(window, cx)))
+                                .into_any_element(),
+                            (false, Some(pct)) => div().w(px(160.)).child(progress_bar(pct as f32 / 100., t.primary, t.surface_hi, 6.)).into_any_element(),
+                            (false, None) => filled_button("get-model", Some(icon::DOWNLOAD), "Download", &t)
+                                .on_click(cx.listener(|this, _, _, cx| this.install_model(cx)))
+                                .into_any_element(),
+                        },
+                        &t,
+                    )
+                    .into_any_element(),
+                    setting_row(
+                        "Speed",
+                        Some(&format!("{:.2}×", p.speed)),
+                        slider("set-speed", p.speed, 0.5..2.0, 0.05, 240., &t, speed_set),
+                        &t,
+                    )
+                    .into_any_element(),
+                    setting_row(
+                        "Continue to the next chapter",
+                        Some("Keep reading aloud when a chapter ends."),
+                        switch("auto-cont", p.auto_continue, &t).on_click(cx.listener(|this, _, _, cx| this.update_prefs(cx, |p| p.auto_continue = !p.auto_continue))),
+                        &t,
+                    )
+                    .into_any_element(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().px_6().pt_4().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Voice"))
+                        .child(div().id("set-voices").h(px(360.)).overflow_y_scroll().child(self.voice_list(&t, cx)))
+                        .into_any_element(),
+                ],
+            ))
+            .child(section(
+                "Sources",
+                icon::LINK,
+                vec![setting_row(
+                    "AO3 session",
+                    Some("Only needed for works restricted to logged-in users. In your browser, copy the value of the _otwarchive_session cookie for archiveofourown.org and paste it here. Stored only on this computer."),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().w(px(220.)).child(self.settings.cookie.clone()))
+                        .child(tonal_button("save-cookie", None, "Save", &t).on_click(cx.listener(|this, _, _, cx| this.save_cookie(cx)))),
+                    &t,
+                )
+                .into_any_element()],
+            ))
+            .child(section(
+                "Storage",
+                icon::FOLDER,
+                vec![setting_row(
+                    "Library folder",
+                    Some(&format!("{}  ·  {} stories", data_dir.display(), self.books.len())),
+                    tonal_button("open-dir", Some(icon::FOLDER), "Open", &t).on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&paths::data_dir()))),
+                    &t,
+                )
+                .into_any_element()],
+            ))
+            .child(section(
+                "About",
+                icon::INFO,
+                vec![div()
+                    .px_6()
+                    .py_4()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .text_color(t.muted)
+                    .child(div().text_color(t.text).font_weight(FontWeight::SEMIBOLD).child(format!("Fander {}", env!("CARGO_PKG_VERSION"))))
+                    .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.")
+                    .child("Fonts: Inter, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Lucide (ISC).")
+                    .into_any_element()],
+            ));
+
+        div()
+            .id("settings")
+            .size_full()
+            .overflow_y_scroll()
+            .child(div().flex().justify_center().px_10().pt_10().pb_16().child(content))
+    }
+}

@@ -1,0 +1,55 @@
+# Fander
+
+Local-first fanfic / EPUB reader with offline neural read-aloud. No backend: downloads use your own
+IP (and AO3 session, if you set one), and voices run on your machine.
+
+```
+crates/core     fander-core: downloads (AO3, FicHub), library (SQLite), book parsing, TTS. No UI.
+crates/desktop  GPUI desktop app (Windows, Linux).
+vendor/xattr    one-line Linux fix for a gpui 0.2.2 transitive dep (see Cargo.toml [patch]).
+```
+The Flutter (Android) app will call `fander-core` through flutter_rust_bridge.
+
+## Build & run
+
+Linux (Fedora) system packages:
+
+```bash
+sudo dnf install alsa-lib-devel libxkbcommon-x11-devel
+```
+
+Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev`. Windows: no extra packages.
+
+```bash
+cargo run --release -p fander-desktop
+```
+
+First build downloads a prebuilt sherpa-onnx static library (linked into the binary).
+
+## Using it
+
+- **First launch** walks you through your name, accent colors, reading style and the one-time voice download (~130 MB).
+- **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to update or delete it.
+- **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Re-downloading a story already in the library updates it and keeps your place.
+- **Reader**: font, size, line spacing, width, page color and **Scroll / Pages** layout (Aa button). Contents panel for chapters.
+  Read-aloud bar: play/pause, previous/next sentence, voice picker (54 offline voices, preview each), speed.
+  Double-click a sentence to read from there. Keys: `Space` play/pause, `←`/`→` chapter (page in Pages layout), `PgUp`/`PgDn` page, `Esc` close.
+- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, voices, AO3 session (for logged-in-only works), data folder.
+
+Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.
+
+## Design
+
+Material-leaning tonal system in pastel, light and dark (`crates/desktop/src/theme.rs`); product context in `PRODUCT.md`, direction in `.impeccable/surfaces/`.
+UI font Figtree; reading fonts PT Serif, Crimson Text, Atkinson Hyperlegible (all SIL OFL, `crates/desktop/assets/fonts`).
+Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus the authored Fander mark (`fander-mark.svg`).
+
+## Dev
+
+```bash
+cargo test -p fander-core -p fander-desktop
+cargo test -p fander-core -- --ignored                                     # TTS test, needs the model installed
+cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
+FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
+                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, opening, lookup)
+```
