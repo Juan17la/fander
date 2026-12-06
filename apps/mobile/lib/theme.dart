@@ -48,6 +48,7 @@ class Prefs {
   int font = 0;
   double fontSize = 20;
   double lineHeight = 1.65;
+  double width = 720; // reading column cap; only narrower than a tablet or landscape phone
   PageTheme pageTheme = PageTheme.auto;
   ReadMode mode = ReadMode.scroll;
   int voice = defaultVoice;
@@ -58,7 +59,7 @@ class Prefs {
   String get fontFamily => fonts[font].$1;
 
   static const _keys = [
-    'name', 'onboarded', 'app_theme', 'primary', 'secondary', 'font', 'font_size', 'line_height', //
+    'name', 'onboarded', 'app_theme', 'primary', 'secondary', 'font', 'font_size', 'line_height', 'width', //
     'page_theme', 'mode', 'voice', 'speed', 'auto_continue', 'reduce_motion',
   ];
 
@@ -79,6 +80,7 @@ class Prefs {
       ..font = num('font', 0).toInt().clamp(0, fonts.length - 1)
       ..fontSize = num('font_size', 20).clamp(14, 34)
       ..lineHeight = num('line_height', 1.65)
+      ..width = num('width', 720)
       ..pageTheme = PageTheme.values.firstWhere((p) => p.name == v['page_theme'], orElse: () => PageTheme.auto)
       ..mode = v['mode'] == 'pages' ? ReadMode.pages : ReadMode.scroll
       ..voice = num('voice', defaultVoice.toDouble()).toInt().clamp(0, 53)
@@ -97,6 +99,7 @@ class Prefs {
       'font': '$font',
       'font_size': '$fontSize',
       'line_height': '$lineHeight',
+      'width': '$width',
       'page_theme': pageTheme.name,
       'mode': mode.name,
       'voice': '$voice',
