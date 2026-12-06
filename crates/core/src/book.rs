@@ -74,7 +74,7 @@ pub fn open(path: &Path) -> Result<Document> {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled").to_string();
     match ext.as_str() {
         "epub" => parse_epub(&bytes),
-        "html" | "htm" | "xhtml" => Ok(single(stem, parse_html(&String::from_utf8_lossy(&bytes)))),
+        "html" | "htm" | "xhtml" => Ok(parse_html_document(&String::from_utf8_lossy(&bytes), &stem)),
         "txt" | "md" => Ok(single(stem, parse_txt(&String::from_utf8_lossy(&bytes)))),
         _ => bail!("Unsupported format: .{ext}"),
     }
@@ -171,6 +171,40 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// An HTML file as a document. AO3's HTML download is split into its chapters (its
+/// `#chapters` part, one chapter per heading, preface and end notes left out); any other
+/// HTML is one chapter titled `fallback_title`.
+pub fn parse_html_document(html: &str, fallback_title: &str) -> Document {
+    let doc = Html::parse_document(html);
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let text_of = |s: &str| doc.select(&sel(s)).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
+    let Some(chapters) = doc.select(&sel("#chapters")).next() else {
+        return single(fallback_title.to_string(), parse_html(html));
+    };
+    let title = text_of("#preface h1").filter(|t| !t.is_empty()).unwrap_or_else(|| fallback_title.to_string());
+    let author = doc.select(&sel("#preface a[rel=author]")).map(|a| a.text().collect::<String>()).collect::<Vec<_>>().join(", ");
+
+    // Every block of #chapters in order; a heading starts the next chapter.
+    let mut b = Builder::default();
+    b.walk(*chapters, Style::default(), BlockKind::Para);
+    b.flush();
+    let mut out: Vec<Chapter> = vec![];
+    for block in b.blocks {
+        if block.kind == BlockKind::Heading && block.text.to_lowercase().starts_with("chapter") {
+            out.push(Chapter { title: block.text.clone(), blocks: vec![block] });
+        } else {
+            match out.last_mut() {
+                Some(c) => c.blocks.push(block),
+                None => out.push(Chapter { title: title.clone(), blocks: vec![block] }),
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(Chapter { title: title.clone(), blocks: vec![] });
+    }
+    Document { title, author, chapters: out, ..Default::default() }
 }
 
 pub fn parse_txt(text: &str) -> Vec<Block> {
@@ -336,6 +370,40 @@ mod tests {
         assert_eq!(q[0].text, "\u{201C}Fawkes,\u{201D} he said, \u{201C}help \u{2013} please.\u{201D} It\u{2019}s \u{2018}fine\u{2019}.");
         let cut = parse_html("<p>\"help him, please -\"</p>");
         assert_eq!(cut[0].text, "\u{201C}help him, please \u{2014}\u{201D}");
+    }
+
+    #[test]
+    fn splits_ao3_html_download() {
+        let page = r#"<html><head><title>My Fic - Author A - Naruto [Archive of Our Own]</title></head><body>
+            <div id="preface"><p class="message">Posted originally on the Archive of Our Own.</p>
+              <div class="meta"><h1>My Fic</h1><div class="byline">by <a rel="author" href="/u">Author A</a></div>
+              <p>Summary</p><blockquote class="userstuff"><p>Not story text.</p></blockquote></div></div>
+            <div id="chapters" class="userstuff">
+              <div class="meta group"><h2 class="heading">Chapter 1: Start</h2></div>
+              <div class="userstuff"><p>First <em>words</em>.</p><p>More.</p></div>
+              <div class="meta group"><h2 class="heading">Chapter 2</h2></div>
+              <div class="userstuff"><p>Second chapter.</p></div>
+            </div>
+            <div id="afterword"><p>End notes, not story text.</p></div>
+            </body></html>"#;
+        let d = parse_html_document(page, "file name");
+        assert_eq!((d.title.as_str(), d.author.as_str()), ("My Fic", "Author A"));
+        let titles: Vec<_> = d.chapters.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Chapter 1: Start", "Chapter 2"]);
+        let texts: Vec<_> = d.chapters[0].blocks.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, ["Chapter 1: Start", "First words.", "More."]);
+        assert!(d.chapters[0].blocks[1].styles[0].1.italic);
+        assert_eq!(d.word_count(), 10); // headings count too, as in EPUBs
+
+        // One-shot: no chapter headings, one chapter named after the work.
+        let one = parse_html_document(r#"<html><body><div id="preface"><h1>Short</h1></div>
+            <div id="chapters" class="userstuff"><p>Only text.</p></div></body></html>"#, "x");
+        assert_eq!(one.chapters.len(), 1);
+        assert_eq!((one.chapters[0].title.as_str(), one.chapters[0].blocks[0].text.as_str()), ("Short", "Only text."));
+
+        // Plain HTML keeps the old behavior.
+        let plain = parse_html_document("<html><body><p>Hi.</p></body></html>", "notes");
+        assert_eq!((plain.title.as_str(), plain.chapters.len()), ("notes", 1));
     }
 
     #[test]
