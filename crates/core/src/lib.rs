@@ -3,6 +3,8 @@
 
 pub mod book;
 pub mod library;
+mod marian;
 pub mod paths;
 pub mod source;
+pub mod translate;
 pub mod tts;

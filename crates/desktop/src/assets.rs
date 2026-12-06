@@ -62,6 +62,7 @@ icons! {
     VOLUME = "speaker-high",
     WAVE = "waveform",
     HEADPHONES = "headphones",
+    TRANSLATE = "translate",
 }
 
 pub struct Assets;

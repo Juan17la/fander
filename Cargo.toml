@@ -13,7 +13,16 @@ strip = true
 
 # gpui is slow in debug; optimize deps even in dev builds.
 [profile.dev.package."*"]
-opt-level = 2
+opt-level = 3
+# candle/gemm's debug checks sit in the matrix loops: with them a chapter translates ~3x slower.
+debug-assertions = false
+overflow-checks = false
+
+# The translator's decode loop and Marian model live here.
+[profile.dev.package.fander-core]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
 
 # gpui 0.2.2 -> zed-async-tar -> xattr 0.2.3 uses libc::ENOATTR, which Linux libc lacks.
 # shortcut: vendored one-line fix; drop when gpui stops depending on xattr 0.2.

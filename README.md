@@ -75,14 +75,20 @@ are only looked up by name, which release resource shrinking would otherwise str
 
 ## Using it
 
-- **First launch** walks you through your name, accent colors, reading style and the one-time voice download (~130 MB).
+- **First launch** walks you through your name, accent colors, reading style, your languages and the one-time voice download (~130 MB).
 - **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to update or delete it.
 - **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Re-downloading a story already in the library updates it and keeps your place.
 - **Reader**: font, size, line spacing, width, page color and **Scroll / Pages** layout (Aa button). Contents panel for chapters.
-  Read-aloud bar: play/pause, previous/next sentence, voice picker (54 offline voices, preview each), speed.
+  Read-aloud bar: play/pause, previous/next sentence, voice picker (offline voices in your languages, preview each), speed.
+  **Translate** (文A button): shows the chapter in one of your languages, translated offline. A dialog shows progress
+  until the whole chapter is ready (~15 s for a 400-sentence chapter on a desktop) and lets you translate the next
+  chapters ahead in the background (Off / Next / Next 3 / Next 10), so they open instantly. Finished chapters are cached.
+- **Languages** (English, Español, Português, Français): pick yours in onboarding or Settings. Voices for all of them
+  come with the voice pack; each language's translation model (Opus-MT, ~300 MB) is downloaded only if you want it.
+  Into Spanish/Portuguese/French translates English stories; into English translates Spanish, Portuguese and French ones.
   Double-click a sentence to read from there. Keys: `Space` play/pause, `←`/`→` chapter (page in Pages layout), `PgUp`/`PgDn` page, `Esc` close.
   Media keys, headset buttons and the system's media controls (MPRIS on Linux, SMTC on Windows) play, pause, skip sentences and stop.
-- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, voices, AO3 session (for logged-in-only works), data folder.
+- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, languages and translations, voices, AO3 session (for logged-in-only works), data folder.
 
 Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.
 
@@ -96,10 +102,10 @@ Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus t
 
 ```bash
 cargo test -p fander-core -p fander-desktop
-cargo test -p fander-core -- --ignored                                     # TTS test, needs the model installed
+cargo test -p fander-core -- --ignored                                     # TTS + translation tests (download the models, ~1.4 GB)
 cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
 FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
-                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, opening, lookup)
+                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
 ```
 
 ## Branches

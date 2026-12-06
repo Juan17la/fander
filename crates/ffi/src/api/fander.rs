@@ -4,19 +4,21 @@
 
 use crate::frb_generated::StreamSink;
 use anyhow::{Context, Result};
-use fander_core::{book, library, paths, source, tts};
+use fander_core::{book, library, paths, source, translate, tts};
 use flutter_rust_bridge::frb;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, OnceLock};
 
 static LIBRARY: OnceLock<Mutex<library::Library>> = OnceLock::new();
 static SPEAKER: LazyLock<tts::Speaker> = LazyLock::new(tts::Speaker::new);
+static TRANSLATOR: LazyLock<translate::Translator> = LazyLock::new(translate::Translator::new);
 
 #[frb(init)]
 pub fn init_app() {
     // Not frb's default (Trace): html5ever logs every character it parses at that level.
     flutter_rust_bridge::setup_log_to_console(log::LevelFilter::Info);
     flutter_rust_bridge::setup_backtrace();
+    translate::init_threads();
     // Android drops stderr, so panics (e.g. in the narrator thread) would vanish without this.
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -218,9 +220,41 @@ impl Book {
         self.doc.chapters.iter().map(|c| c.title.clone()).collect()
     }
 
-    /// One chapter at a time, so a huge book never crosses the bridge whole.
-    pub fn chapter(&self, index: u32) -> Vec<BlockView> {
-        self.doc.chapters.get(index as usize).map_or_else(Vec::new, |c| c.blocks.iter().map(block_view).collect())
+    /// One chapter at a time, so a huge book never crosses the bridge whole. `translated` shows
+    /// the finished translation (from `translate_chapter`) in place of the original.
+    pub fn chapter(&self, index: u32, translated: bool) -> Vec<BlockView> {
+        self.shown(index, translated).map_or_else(Vec::new, |c| c.blocks.iter().map(block_view).collect())
+    }
+
+    fn shown(&self, index: u32, translated: bool) -> Option<std::borrow::Cow<'_, book::Chapter>> {
+        let c = self.doc.chapters.get(index as usize)?;
+        Some(if translated { std::borrow::Cow::Owned(c.with_texts(&TRANSLATOR.blocks())) } else { std::borrow::Cow::Borrowed(c) })
+    }
+
+    /// Language the book is written in, guessed from its text ("en", "es", ...), if recognized.
+    #[frb(sync)]
+    pub fn language(&self) -> Option<String> {
+        let sample: Vec<&str> = self.doc.chapters.iter().flat_map(|c| &c.blocks).take(200).map(|b| b.text.as_str()).collect();
+        translate::detect(&sample.join(" ")).map(String::from)
+    }
+
+    /// Starts translating a chapter into `to` in the background, ahead of anything else; a
+    /// cached chapter is finished at once. Returns the run id `translate_state` carries.
+    #[frb(sync)]
+    pub fn translate_chapter(&self, index: u32, to: String) -> i64 {
+        TRANSLATOR.translate(self.texts(index as usize), &to) as i64
+    }
+
+    /// Translates the `count` chapters after `index` in the background, after the current one,
+    /// so they open instantly (replaces the previous request).
+    #[frb(sync)]
+    pub fn translate_ahead(&self, index: u32, count: u32, to: String) {
+        let chapters = (index as usize + 1..self.doc.chapters.len()).take(count as usize).map(|c| self.texts(c)).collect();
+        TRANSLATOR.translate_ahead(chapters, &to);
+    }
+
+    fn texts(&self, chapter: usize) -> Vec<String> {
+        self.doc.chapters.get(chapter).map_or_else(Vec::new, |c| c.blocks.iter().map(|b| b.text.clone()).collect())
     }
 
     /// Blocks per chapter (for "% read" across the whole book).
@@ -232,8 +266,8 @@ impl Book {
     /// What to speak from the sentence at UTF-16 offset `from` of `block` to the chapter's end,
     /// as the desktop does: rules skipped, a short first clause and long sentences cut into even slices.
     #[frb(sync)]
-    pub fn narration(&self, chapter: u32, block: u32, from: u32) -> Vec<NarrationItem> {
-        let Some(ch) = self.doc.chapters.get(chapter as usize) else { return vec![] };
+    pub fn narration(&self, chapter: u32, block: u32, from: u32, translated: bool) -> Vec<NarrationItem> {
+        let Some(ch) = self.shown(chapter, translated) else { return vec![] };
         let block = block as usize;
         let mut out = vec![];
         for (bi, b) in ch.blocks.iter().enumerate().skip(block) {
@@ -336,6 +370,92 @@ pub fn remove_voice_model() -> Result<()> {
     tts::remove_model()
 }
 
+// ---------- languages & translation ----------
+
+pub struct Language {
+    pub code: String,
+    /// The language's own name for itself.
+    pub name: String,
+}
+
+#[frb(sync)]
+pub fn languages() -> Vec<Language> {
+    translate::LANGS.iter().map(|l| Language { code: l.code.into(), name: l.name.into() }).collect()
+}
+
+/// ISO 639-1 code of the language a voice speaks.
+#[frb(sync)]
+pub fn voice_language(voice: i32) -> String {
+    tts::voice_language(voice).into()
+}
+
+/// The voice to read `lang` with: `preferred` if it speaks it, else that language's default voice.
+#[frb(sync)]
+pub fn voice_for(lang: String, preferred: i32) -> i32 {
+    translate::voice_for(&lang, preferred)
+}
+
+#[frb(sync)]
+pub fn can_translate(from: String, to: String) -> bool {
+    translate::can_translate(&from, &to)
+}
+
+#[frb(sync)]
+pub fn translation_installed(lang: String) -> bool {
+    translate::model_installed(&lang)
+}
+
+/// Bytes the model translating into `lang` uses (0 if not installed).
+#[frb(sync)]
+pub fn translation_size(lang: String) -> i64 {
+    translate::model_size(&lang) as i64
+}
+
+/// Download size of one translation model, in MB.
+#[frb(sync)]
+pub fn translation_model_mb() -> i64 {
+    translate::MODEL_MB as i64
+}
+
+/// Downloads the model translating into `lang` (~300 MB), reporting progress on `sink`.
+pub fn install_translation(lang: String, sink: StreamSink<DownloadProgress>) -> Result<()> {
+    translate::install_model(&lang, |done, total| {
+        let _ = sink.add(DownloadProgress { done: done as i64, total: total as i64 });
+    })
+}
+
+pub fn remove_translation(lang: String) -> Result<()> {
+    TRANSLATOR.unload();
+    translate::remove_model(&lang)
+}
+
+pub fn stop_translating() {
+    TRANSLATOR.stop();
+}
+
+/// Stops and frees the translation model (call when the reader closes; ~300 MB).
+pub fn release_translator() {
+    TRANSLATOR.unload();
+}
+
+pub struct TranslateState {
+    pub job: i64,
+    /// Detected language of the chapter.
+    pub from: Option<String>,
+    /// Sentences translated so far, of `total` (0 while the model loads).
+    pub done: u32,
+    pub total: u32,
+    pub finished: bool,
+    pub error: Option<String>,
+}
+
+/// Polled by the reader, like `speak_state`.
+#[frb(sync)]
+pub fn translate_state() -> TranslateState {
+    let s = TRANSLATOR.state();
+    TranslateState { job: s.job as i64, from: s.from.map(String::from), done: s.done as u32, total: s.total as u32, finished: s.finished, error: s.error }
+}
+
 /// The app version (the Cargo workspace version, as desktop's Settings > About shows).
 #[frb(sync)]
 pub fn app_version() -> String {
@@ -429,10 +549,10 @@ mod tests {
             ..Default::default()
         };
         let b = Book { doc };
-        let all: Vec<_> = b.narration(0, 0, 0).into_iter().map(|i| (i.block, i.text)).collect();
+        let all: Vec<_> = b.narration(0, 0, 0, false).into_iter().map(|i| (i.block, i.text)).collect();
         assert_eq!(all, [(0, "Héllo there.".into()), (0, "Second one.".into()), (2, "Next block.".into())]);
         // UTF-16 offset 13 is the start of "Second" ("é" is one unit, two bytes).
-        let from_second = b.narration(0, 0, 13);
+        let from_second = b.narration(0, 0, 13, false);
         assert_eq!(from_second[0].text, "Second one.");
         assert_eq!((from_second[0].span.start, from_second[0].span.end), (13, 24));
     }

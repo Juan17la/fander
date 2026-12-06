@@ -266,9 +266,12 @@ class VoiceSheet extends StatelessWidget {
 void previewVoice(int voice, double speed) {
   if (!voiceModelInstalled()) return;
   final v = voices()[voice];
-  final sample = v.description.startsWith('Spanish')
-      ? 'Hola, soy ${v.name}. ¿Te leo una historia?'
-      : "Hi, I'm ${v.name}. Shall I read to you?";
+  final sample = switch (voiceLanguage(voice: voice)) {
+    'es' => 'Hola, soy ${v.name}. ¿Te leo una historia?',
+    'pt' => 'Olá, eu sou ${v.name}. Quer que eu leia uma história?',
+    'fr' => 'Bonjour, je suis ${v.name}. Je vous lis une histoire ?',
+    _ => "Hi, I'm ${v.name}. Shall I read to you?",
+  };
   speak(items: [sample], voice: voice, speed: speed);
 }
 
@@ -281,11 +284,13 @@ class VoiceList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    final selected = AppScope.of(context).prefs.voice;
+    final prefs = AppScope.of(context).prefs;
+    final selected = prefs.voice;
     final all = voices();
-    final recommended = recommendedVoices();
+    bool mine(int id) => prefs.languages.contains(voiceLanguage(voice: id)); // only the user's languages
+    final recommended = recommendedVoices().where(mine).toList();
     final groups = <String, List<Voice>>{};
-    for (final v in all.where((v) => !recommended.contains(v.id))) {
+    for (final v in all.where((v) => !recommendedVoices().contains(v.id) && mine(v.id))) {
       groups.putIfAbsent(v.description.split(' · ').first, () => []).add(v);
     }
 
@@ -316,9 +321,12 @@ class VoiceList extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Text('All voices run on this phone, no internet needed. Tap the speaker to hear one.', style: TextStyle(fontSize: 12, color: t.muted)),
+        child: Text(
+          'All voices run on this phone, no internet needed. Tap the speaker to hear one. Showing your languages (Settings › Languages).',
+          style: TextStyle(fontSize: 12, color: t.muted),
+        ),
       ),
-      const Padding(padding: EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel('Recommended')),
+      if (recommended.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel('Recommended')),
       for (final id in recommended) row(all[id]),
       for (final e in groups.entries) ...[
         Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: _GroupLabel(e.key)),

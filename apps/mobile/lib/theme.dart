@@ -56,13 +56,18 @@ class Prefs {
   double speed = 1.0;
   bool autoContinue = true;
   bool reduceMotion = false;
+  List<String> languages = ['en']; // codes from rust.languages(); never empty
+  int translateAhead = 3; // chapters translated in the background, one of aheadChoices
 
   String get fontFamily => fonts[font].$1;
 
   static const _keys = [
     'name', 'onboarded', 'app_theme', 'primary', 'secondary', 'font', 'font_size', 'line_height', 'width', //
-    'page_theme', 'mode', 'read_aloud', 'voice', 'speed', 'auto_continue', 'reduce_motion',
+    'page_theme', 'mode', 'read_aloud', 'voice', 'speed', 'auto_continue', 'reduce_motion', 'languages', 'translate_ahead',
   ];
+
+  /// What the translating dialog offers for "translate ahead" (desktop `AHEAD_CHOICES`).
+  static const aheadChoices = [(0, 'Off'), (1, 'Next'), (3, 'Next 3'), (10, 'Next 10')];
 
   static Future<Prefs> load() async {
     final v = <String, String?>{for (final k in _keys) k: await rust.getSetting(key: k)};
@@ -88,7 +93,15 @@ class Prefs {
       ..voice = num('voice', defaultVoice.toDouble()).toInt().clamp(0, 53)
       ..speed = num('speed', 1).clamp(0.5, 2.0)
       ..autoContinue = v['auto_continue'] != '0'
-      ..reduceMotion = v['reduce_motion'] == '1';
+      ..reduceMotion = v['reduce_motion'] == '1'
+      ..languages = _languages(v['languages'])
+      ..translateAhead = aheadChoices.map((c) => c.$1).firstWhere((n) => '$n' == v['translate_ahead'], orElse: () => 3);
+  }
+
+  static List<String> _languages(String? saved) {
+    final known = {for (final l in rust.languages()) l.code};
+    final picked = (saved ?? '').split(',').where(known.contains).toList();
+    return picked.isEmpty ? ['en'] : picked;
   }
 
   Future<void> save() async {
@@ -109,6 +122,8 @@ class Prefs {
       'speed': '$speed',
       'auto_continue': autoContinue ? '1' : '0',
       'reduce_motion': reduceMotion ? '1' : '0',
+      'languages': languages.join(','),
+      'translate_ahead': '$translateAhead',
       if (onboarded) 'onboarded': '1',
     };
     for (final e in pairs.entries) {

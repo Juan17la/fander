@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Document {
     pub title: String,
     pub author: String,
@@ -19,7 +19,7 @@ pub struct Document {
     pub chapters: Vec<Chapter>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Chapter {
     pub title: String,
     pub blocks: Vec<Block>,
@@ -39,12 +39,29 @@ pub struct Style {
     pub italic: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Block {
     pub kind: BlockKind,
     pub text: String,
     /// Byte ranges into `text` that are bold/italic.
     pub styles: Vec<(Range<usize>, Style)>,
+}
+
+impl Chapter {
+    /// This chapter with block texts replaced where `texts` has one (a translation as it comes
+    /// in); replaced blocks lose their bold/italic, whose ranges no longer fit.
+    pub fn with_texts(&self, texts: &[Option<String>]) -> Chapter {
+        let blocks = self
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| match texts.get(i) {
+                Some(Some(t)) if b.kind != BlockKind::Rule => Block { kind: b.kind, text: t.clone(), styles: vec![] },
+                _ => b.clone(),
+            })
+            .collect();
+        Chapter { title: self.title.clone(), blocks }
+    }
 }
 
 impl Block {

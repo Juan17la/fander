@@ -1,4 +1,4 @@
-// Settings: profile, appearance, reading, read aloud, sources, storage, about.
+// Settings: profile, appearance, reading, languages, read aloud, sources, storage, about.
 // Port of crates/desktop/src/pages/settings.rs; same settings keys, so both apps agree on library.db.
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'languages.dart';
 import 'reader_sheets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -199,6 +200,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const _Section('Reading', Ic.textAa, [
           Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 20), child: TypographyControls()),
         ]),
+        const _Section('Languages', Ic.translate, [LanguageList()]),
         _Section('Read aloud', Ic.waveform, [
           SwitchListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -267,7 +269,8 @@ class _SettingsPageState extends State<SettingsPage> {
             Text('Fander ${appVersion()}', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
             const SizedBox(height: 4),
             Text(
-              'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.\n'
+              'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. '
+              'Downloads: AO3 directly, other sites through FicHub.\n'
               'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
               style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
             ),

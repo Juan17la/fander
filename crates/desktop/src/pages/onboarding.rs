@@ -1,5 +1,5 @@
 //! First-run onboarding: what Fander does (shown, not listed), name, colors, reading
-//! style, and the voice download before the user is inside a story.
+//! style, languages, and the voice download before the user is inside a story.
 
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
@@ -12,7 +12,7 @@ use gpui::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-const STEPS: usize = 6;
+const STEPS: usize = 7;
 
 pub struct OnboardingState {
     pub step: usize,
@@ -73,6 +73,12 @@ impl Fander {
             2 => ("Make it yours", "Pick two colors and a theme. You can change them any time in Settings.".into(), self.ob_colors(&t, cx).into_any_element(), "Continue"),
             3 => ("How do you like to read?", "Font, size, page color and layout. The preview updates as you choose.".into(), self.ob_reading(&t, cx).into_any_element(), "Continue"),
             4 => (
+                "Which languages do you read?",
+                "Pick every language you want stories in. Their voices come with the voice pack. To have stories translated into one, download its translation: about 300 MB each, only for the languages you pick. You can change this any time in Settings.".into(),
+                card(&t).flex().flex_col().children(self.language_rows(&t, cx)).into_any_element(),
+                "Continue",
+            ),
+            5 => (
                 "Read aloud, or just read?",
                 "54 natural voices that run on your computer, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.".into(),
                 self.ob_voice(&t, cx).into_any_element(),
@@ -133,7 +139,7 @@ impl Fander {
                     .pb_8()
                     .when(step > 0, |d| d.child(text_button("ob-back", Some(icon::BACK), "Back", &t).on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx)))))
                     .child(div().flex_1())
-                    .when(step == 1 || step == 4, |d| {
+                    .when(step == 1 || step == 5, |d| {
                         d.child(text_button("ob-skip", None, "Skip for now", &t).on_click(cx.listener(|this, _, _, cx| {
                             this.onboarding.step += 1;
                             cx.notify();

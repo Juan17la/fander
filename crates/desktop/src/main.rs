@@ -10,6 +10,7 @@ mod widgets;
 
 use assets::icon;
 use fander_core::library::{Entry, Incoming, Library};
+use fander_core::translate::Translator;
 use fander_core::tts::{self, Speaker};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -39,6 +40,7 @@ pub struct Fander {
     pub(crate) page: Page,
     pub(crate) reader: Option<Reader>,
     pub(crate) speaker: Speaker,
+    pub(crate) translator: Translator,
     pub(crate) search: Entity<TextInput>,
     pub(crate) download: DownloadState,
     pub(crate) settings: SettingsState,
@@ -50,6 +52,8 @@ pub struct Fander {
     toasts_shown: usize,
     /// Voice-model install progress (0..=100) while downloading.
     pub(crate) installing: Arc<Mutex<Option<u8>>>,
+    /// Translation model being downloaded: (language, progress 0..=100).
+    pub(crate) tr_installing: Arc<Mutex<Option<(&'static str, u8)>>>,
     /// Book being opened (title shown on the reader skeleton).
     pub(crate) opening: Option<String>,
     /// Source URLs being re-downloaded ("Update").
@@ -96,12 +100,14 @@ impl Fander {
             theme,
             reader: None,
             speaker: Speaker::new(),
+            translator: Translator::new(),
             search,
             focus,
             refocus: false,
             toast: None,
             toasts_shown: 0,
             installing: Arc::default(),
+            tr_installing: Arc::default(),
             opening: None,
             updating: vec![],
             system_dark,
@@ -123,7 +129,7 @@ impl Fander {
                     app.page = Page::Download;
                     app.download.lookup = pages::download::Lookup::Loading;
                 }
-                "reader" | "typography" | "voices" | "contents" | "narrating" => {
+                "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" => {
                     app.page = Page::Library;
                     if let Some(b) = app.books.first() {
                         let id = b.id;
@@ -132,6 +138,7 @@ impl Fander {
                             "typography" => Some(pages::reader::Panel::Typography),
                             "voices" => Some(pages::reader::Panel::Voices),
                             "contents" => Some(pages::reader::Panel::Contents),
+                            "translate" => Some(pages::reader::Panel::Translate),
                             _ => None,
                         };
                         #[cfg(debug_assertions)]
@@ -326,7 +333,7 @@ impl Fander {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.installing.lock().unwrap().is_some() {
+        if self.installing.lock().unwrap().is_some() || self.tr_installing.lock().unwrap().is_some() {
             cx.notify();
         }
         if self.toast.as_ref().is_some_and(|(_, err, at, _)| at.elapsed() > Duration::from_secs(if *err { 8 } else { 4 })) {
@@ -485,6 +492,7 @@ impl Render for Fander {
 }
 
 fn main() {
+    fander_core::translate::init_threads();
     Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
         assets::load_fonts(cx);
         input::bind_keys(cx);

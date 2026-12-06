@@ -1,4 +1,5 @@
 pub mod download;
+pub mod languages;
 pub mod library;
 pub mod onboarding;
 pub mod reader;

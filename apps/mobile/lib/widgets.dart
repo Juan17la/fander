@@ -19,7 +19,7 @@ abstract final class Ic {
   static const palette = 'palette', pause = 'pause-fill', play = 'play-fill', plus = 'plus';
   static const skipBack = 'skip-back-fill', skipForward = 'skip-forward-fill', sparkle = 'sparkle-fill';
   static const speaker = 'speaker-high', stop = 'stop-fill', textAa = 'text-aa', trash = 'trash';
-  static const user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x';
+  static const user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x', translate = 'translate';
 }
 
 class AppIcon extends StatelessWidget {
