@@ -293,7 +293,7 @@ impl Fander {
                     .text_color(t.muted)
                     .child(div().text_color(t.text).font_weight(FontWeight::SEMIBOLD).child(format!("Fander {}", env!("CARGO_PKG_VERSION"))))
                     .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Downloads: AO3 directly, other sites through FicHub.")
-                    .child("Fonts: Inter, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Lucide (ISC).")
+                    .child("Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).")
                     .into_any_element()],
             ));
 
