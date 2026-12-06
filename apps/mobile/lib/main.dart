@@ -68,7 +68,7 @@ class ShellState extends State<Shell> {
         bottom: false,
         child: IndexedStack(index: _tab, children: [
           LibraryPage(onAddStory: () => goTo(1)),
-          AddStoryPage(onAdded: () => goTo(0)),
+          AddStoryPage(onGoToLibrary: () => goTo(0)),
           const SettingsPage(),
         ]),
       ),
