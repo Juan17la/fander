@@ -95,6 +95,10 @@ Future<void> setPaused({required bool paused}) =>
 Future<void> stopSpeaking() =>
     RustLib.instance.api.crateApiFanderStopSpeaking();
 
+/// Stops and frees the voice model (call when the reader closes; ~400 MB on a phone).
+Future<void> releaseVoice() =>
+    RustLib.instance.api.crateApiFanderReleaseVoice();
+
 /// Polled by the UI (like the desktop) to move the sentence highlight.
 SpeakState speakState() => RustLib.instance.api.crateApiFanderSpeakState();
 

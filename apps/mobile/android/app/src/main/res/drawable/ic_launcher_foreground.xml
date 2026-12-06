@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher foreground (and themed-icon monochrome layer). Drawn from crates/desktop/assets/icons/fander-mark.svg; keep in step with it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:scaleX="0.56" android:scaleY="0.56" android:pivotX="128" android:pivotY="128">
+        <path android:pathData="M128,70C104,54 70,50 30,58v132c40,-8 74,-4 98,12z" android:strokeColor="#433EAC" android:strokeWidth="14"
+            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <path android:pathData="M56,96c18,-2 34,0 48,6M56,126c18,-2 34,0 48,6M56,156c18,-2 34,0 48,6" android:strokeColor="#433EAC" android:strokeWidth="12"
+            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <path android:pathData="M158,104a36,36 0,0 1,0 60" android:strokeColor="#433EAC" android:strokeWidth="16"
+            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <path android:pathData="M184,80a70,70 0,0 1,0 108" android:strokeColor="#433EAC" android:strokeWidth="16"
+            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <path android:pathData="M210,56a104,104 0,0 1,0 156" android:strokeColor="#433EAC" android:strokeWidth="16"
+            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    </group>
+</vector>

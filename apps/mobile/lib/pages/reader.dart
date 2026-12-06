@@ -336,7 +336,7 @@ class _ReaderPageState extends State<_Reader> {
     _poll?.cancel();
     _restart?.cancel();
     _saveTimer?.cancel();
-    stopSpeaking();
+    releaseVoice(); // stops, and frees the ~400 MB voice model until the next book opens
     media.controls = null;
     media.hide();
     _saveProgress();
