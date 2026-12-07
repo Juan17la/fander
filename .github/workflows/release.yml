@@ -17,10 +17,37 @@ jobs:
     with:
       require-signing: true
     secrets: inherit
+  appimage:
+    needs: desktop
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fander-linux-x86_64
+          path: bin
+      # shortcut: the system libs (ALSA, Wayland, X11, fontconfig, Vulkan) are not bundled; every desktop distro has them.
+      - name: Build AppImage
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p Fander.AppDir/usr/bin
+          install -m755 bin/fander Fander.AppDir/usr/bin/fander
+          ln -s usr/bin/fander Fander.AppDir/AppRun
+          cp website/assets/icon-512.png Fander.AppDir/fander.png
+          printf '[Desktop Entry]\nType=Application\nName=Fander\nExec=fander\nIcon=fander\nCategories=Office;\n' > Fander.AppDir/fander.desktop
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool Fander.AppDir "fander-$TAG-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fander-linux-appimage
+          path: '*.AppImage'
   publish:
-    needs: [desktop, android]
+    needs: [desktop, android, appimage]
     runs-on: macos-latest # for lipo: one macOS binary for Apple Silicon and Intel
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -30,11 +57,31 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir out
-          chmod +x dist/fander-linux-x86_64/fander dist/fander-macos-*/fander
           cp dist/fander-windows-x64/fander.exe "out/fander-$TAG-windows-x64.exe"
-          tar -czf "out/fander-$TAG-linux-x86_64.tar.gz" -C dist/fander-linux-x86_64 fander
-          lipo -create dist/fander-macos-arm64/fander dist/fander-macos-x64/fander -output fander
-          tar -czf "out/fander-$TAG-macos-universal.tar.gz" fander
+          cp dist/fander-linux-appimage/*.AppImage out/
+          # macOS: Fander.app in a .dmg with an Applications shortcut. Ad-hoc signed only, not notarized.
+          app=dmg/Fander.app/Contents
+          mkdir -p "$app/MacOS" "$app/Resources"
+          lipo -create dist/fander-macos-arm64/fander dist/fander-macos-x64/fander -output "$app/MacOS/fander"
+          chmod +x "$app/MacOS/fander"
+          sips -s format icns website/assets/icon-512.png --out "$app/Resources/fander.icns"
+          cat > "$app/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Fander</string>
+            <key>CFBundleExecutable</key><string>fander</string>
+            <key>CFBundleIdentifier</key><string>app.fander.fander</string>
+            <key>CFBundleIconFile</key><string>fander</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${TAG#v}</string>
+            <key>CFBundleVersion</key><string>${TAG#v}</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+          codesign --force --deep -s - dmg/Fander.app
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Fander -srcfolder dmg -format UDZO "out/fander-$TAG-macos-universal.dmg"
           cp dist/fander-android-arm64/app-release.apk "out/fander-$TAG-android-arm64.apk"
           pre=""; [[ "$TAG" == *-* ]] && pre="--prerelease"
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Fander $TAG" --generate-notes $pre

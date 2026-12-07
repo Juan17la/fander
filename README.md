@@ -143,11 +143,12 @@ or the [website](https://juan17la.github.io/fander/#download).
 | System | File to pick |
 |--------|--------------|
 | Windows 10 and 11 | `fander-...-windows-x64.exe` |
-| Linux (x86-64) | `fander-...-linux-x86_64.tar.gz` |
-| macOS (Apple Silicon and Intel) | `fander-...-macos-universal.tar.gz` |
+| Linux (x86-64) | `fander-...-linux-x86_64.AppImage` |
+| macOS (Apple Silicon and Intel) | `fander-...-macos-universal.dmg` |
 | Android 8.0 and newer | `fander-...-android-arm64.apk` |
 
-On Linux and macOS, extract the archive and run `fander`.
+On Linux, make the AppImage executable (`chmod +x`) and run it. On macOS, open
+the .dmg and drag Fander to Applications.
 
 On first launch Fander walks you through a short setup and downloads its
 voices once (about 130 MB); after that, reading aloud works offline. The
