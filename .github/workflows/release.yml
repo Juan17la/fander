@@ -81,7 +81,8 @@ jobs:
           EOF
           codesign --force --deep -s - dmg/Fander.app
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Fander -srcfolder dmg -format UDZO "out/fander-$TAG-macos-universal.dmg"
+          # Fixed size: hdiutil's own estimate runs out of space on CI runners. UDZO compresses the unused space away.
+          hdiutil create -volname Fander -srcfolder dmg -size 400m -format UDZO "out/fander-$TAG-macos-universal.dmg"
           cp dist/fander-android-arm64/app-release.apk "out/fander-$TAG-android-arm64.apk"
           pre=""; [[ "$TAG" == *-* ]] && pre="--prerelease"
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Fander $TAG" --generate-notes $pre
