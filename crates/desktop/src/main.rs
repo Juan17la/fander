@@ -616,6 +616,8 @@ fn main() {
                 window_min_size: Some(size(px(860.), px(600.))),
                 titlebar: Some(TitlebarOptions { title: Some("Fander".into()), ..Default::default() }),
                 app_id: Some("fander".into()),
+                // gpui asks for server decorations by default; GNOME never answers that, so the window had no titlebar at all.
+                window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| Fander::new(window, cx)),
