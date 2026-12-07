@@ -23,7 +23,7 @@ Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev libwayland-dev libfontconfig
 CI (`.github/workflows/`): `desktop.yml` tests and builds on Linux, Windows and macOS (Apple Silicon and Intel);
 `android.yml` runs `flutter analyze`, `flutter test` and builds the arm64 APK. Both upload their builds as artifacts.
 `release.yml` runs both on a `v*` tag and publishes a GitHub release with
-`fander-<tag>-windows-x64.exe`, `-linux-x86_64.tar.gz`, `-macos-universal.tar.gz` and `-android-arm64.apk`
+`fander-<tag>-windows-x64.exe`, `-linux-x86_64.AppImage`, `-macos-universal.dmg` and `-android-arm64.apk`
 (the website's download buttons pick these names). Release APKs are signed in CI from the repository secrets
 `ANDROID_KEYSTORE_BASE64` (`base64 -w0 fander-release.jks`), `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 
