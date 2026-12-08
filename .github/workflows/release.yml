@@ -1,6 +1,7 @@
 name: release
 
-# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build every platform and publish a GitHub release.
+# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build Windows, macOS and the Linux AppImage
+# and publish a GitHub release whose notes are that version's section of CHANGELOG.md.
 # The website's download buttons pick these files by name (website/js/pick.js).
 on:
   push:
@@ -10,13 +11,37 @@ permissions:
   contents: write
 
 jobs:
+  # Tests already ran on the push to develop/main; this only builds.
   desktop:
-    uses: ./.github/workflows/desktop.yml
-  android:
-    uses: ./.github/workflows/android.yml
-    with:
-      require-signing: true
-    secrets: inherit
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04 # oldest glibc we support, so the binary runs on older distros
+            name: linux-x86_64
+            bin: fander
+          - os: windows-latest
+            name: windows-x64
+            bin: fander.exe
+          - os: macos-latest # Apple Silicon
+            name: macos-arm64
+            bin: fander
+          - os: macos-15-intel
+            name: macos-x64
+            bin: fander
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev libfontconfig-dev libvulkan1
+      - run: cargo build --release -p fander-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fander-${{ matrix.name }}
+          path: target/release/${{ matrix.bin }}
   appimage:
     needs: desktop
     runs-on: ubuntu-22.04
@@ -44,7 +69,7 @@ jobs:
           name: fander-linux-appimage
           path: '*.AppImage'
   publish:
-    needs: [desktop, android, appimage]
+    needs: [desktop, appimage]
     runs-on: macos-latest # for lipo: one macOS binary for Apple Silicon and Intel
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +108,8 @@ jobs:
           ln -s /Applications dmg/Applications
           # Fixed size: hdiutil's own estimate runs out of space on CI runners. UDZO compresses the unused space away.
           hdiutil create -volname Fander -srcfolder dmg -size 400m -format UDZO "out/fander-$TAG-macos-universal.dmg"
-          cp dist/fander-android-arm64/app-release.apk "out/fander-$TAG-android-arm64.apk"
+          # Release notes: this version's section of CHANGELOG.md (heading "## 0.2.0 ..."), else GitHub's generated list.
+          awk -v v="## ${TAG#v} " 'index($0, v) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
           pre=""; [[ "$TAG" == *-* ]] && pre="--prerelease"
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Fander $TAG" --generate-notes $pre
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Fander $TAG" "${notes[@]}" $pre

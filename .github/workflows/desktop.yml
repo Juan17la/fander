@@ -1,41 +1,22 @@
 name: desktop
 
+# Every push and PR: one quick Linux test run. Windows and macOS binaries are only built for releases (release.yml).
 on:
   push:
     branches: [main, develop]
   pull_request:
   workflow_dispatch:
-  workflow_call: # release.yml builds the release binaries with this same workflow
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04 # oldest glibc we support, so the binary runs on older distros
-            name: linux-x86_64
-            bin: fander
-          - os: windows-latest
-            name: windows-x64
-            bin: fander.exe
-          - os: macos-latest # Apple Silicon
-            name: macos-arm64
-            bin: fander
-          - os: macos-15-intel
-            name: macos-x64
-            bin: fander
-    runs-on: ${{ matrix.os }}
+  test:
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Linux packages
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev libfontconfig-dev libvulkan1
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev libfontconfig-dev libvulkan1
       - run: cargo test -p fander-core -p fander-desktop
-      - run: cargo build --release -p fander-desktop
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fander-${{ matrix.name }}
-          path: target/release/${{ matrix.bin }}
