@@ -161,7 +161,8 @@ fn create_engine(lang: &str) -> Result<OfflineTts> {
         "zh" => Some(format!("{},{}", p("lexicon-us-en.txt").unwrap(), p("lexicon-zh.txt").unwrap())),
         _ => None,
     };
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4) as i32;
+    // One thread each: speed comes from generating `IN_FLIGHT` pieces at once, not from threads.
+    let threads = 1;
     let config = OfflineTtsConfig {
         model: OfflineTtsModelConfig {
             kokoro: OfflineTtsKokoroModelConfig {
@@ -301,19 +302,26 @@ struct Job {
     next: usize,
     /// Item index of each buffer queued in the player, oldest first.
     queued: VecDeque<usize>,
+    /// Pieces being generated, in item order; appended to the player as the front one finishes.
+    pending: VecDeque<(usize, std::thread::JoinHandle<Result<Vec<f32>>>)>,
     /// Items that produced audio, and the last generation error. A run where nothing could be
     /// voiced reports that error instead of "finished" (which would skip to the next chapter).
     voiced: usize,
     last_err: Option<String>,
 }
 
-const AHEAD: usize = 3;
+/// Pieces kept ready or generating ahead of playback.
+const AHEAD: usize = 6;
+/// Pieces generated at once. One generation runs at or below real time on a phone or a busy
+/// desktop (so playback stalled at every piece break, mostly commas); four in parallel on the
+/// shared model cut the stalls from 15 s to ~4 s in 21 s of speech on a busy laptop.
+const IN_FLIGHT: usize = 4;
 
 fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
     let mut sink = rodio::DeviceSinkBuilder::open_default_sink().context("no audio output device")?;
     sink.log_on_drop(false);
     let player = rodio::Player::connect_new(sink.mixer());
-    let mut engine: Option<(&str, OfflineTts)> = None;
+    let mut engine: Option<(&str, Arc<OfflineTts>)> = None;
     let mut job: Option<Job> = None;
 
     loop {
@@ -337,7 +345,7 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
             Some(Cmd::Speak { id, items, voice, speed }) => {
                 player.clear();
                 player.play();
-                job = Some(Job { id, items, voice, speed, next: 0, queued: VecDeque::new(), voiced: 0, last_err: None });
+                job = Some(Job { id, items, voice, speed, next: 0, queued: VecDeque::new(), pending: VecDeque::new(), voiced: 0, last_err: None });
             }
             Some(Cmd::Pause(p)) => {
                 if p { player.pause() } else { player.play() }
@@ -369,23 +377,34 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
             }
         }
 
-        if j.queued.len() < AHEAD && j.next < j.items.len() {
+        let mut failed = false;
+        // Until the first piece plays only two generate, so it isn't slowed by the rest.
+        let limit = if j.voiced == 0 { 2 } else { IN_FLIGHT };
+        while j.pending.len() < limit && j.queued.len() + j.pending.len() < AHEAD && j.next < j.items.len() {
             let tts = match ensure_engine(&mut engine, j.voice) {
-                Ok(t) => t,
+                Ok(t) => t.clone(),
                 Err(e) => {
                     let mut s = state.lock().unwrap();
                     if s.job == j.id {
                         s.error = Some(format!("{e:#}"));
                     }
-                    job = None;
-                    continue;
+                    failed = true;
+                    break;
                 }
             };
-            let i = j.next;
+            let (text, voice, speed) = (j.items[j.next].clone(), j.voice, j.speed);
+            j.pending.push_back((j.next, std::thread::spawn(move || generate(&tts, &text, voice, speed))));
             j.next += 1;
-            match generate(tts, &j.items[i], j.voice, j.speed) {
+        }
+        if failed {
+            job = None;
+            continue;
+        }
+        while j.pending.front().is_some_and(|(_, h)| h.is_finished()) {
+            let (i, h) = j.pending.pop_front().unwrap();
+            match h.join().unwrap_or_else(|_| Err(anyhow!("speech generation crashed"))) {
                 Ok(samples) if !samples.is_empty() => {
-                    let rate = NonZero::new(tts.sample_rate() as u32).unwrap();
+                    let rate = NonZero::new(engine.as_ref().map_or(24000, |(_, t)| t.sample_rate()) as u32).unwrap();
                     player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), rate, samples));
                     j.queued.push_back(i);
                     j.voiced += 1;
@@ -394,7 +413,8 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
                 Ok(_) => j.last_err = Some("the voice produced no audio".into()),
                 Err(e) => j.last_err = Some(format!("{e:#}")),
             }
-        } else if j.queued.is_empty() && j.next >= j.items.len() {
+        }
+        if j.queued.is_empty() && j.pending.is_empty() && j.next >= j.items.len() {
             let mut s = state.lock().unwrap();
             if s.job == j.id {
                 s.playing = None;
@@ -408,11 +428,11 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
     }
 }
 
-fn ensure_engine<'a>(engine: &'a mut Option<(&'static str, OfflineTts)>, voice: i32) -> Result<&'a OfflineTts> {
+fn ensure_engine<'a>(engine: &'a mut Option<(&'static str, Arc<OfflineTts>)>, voice: i32) -> Result<&'a Arc<OfflineTts>> {
     let lang = lang_of(voice);
     if engine.as_ref().is_none_or(|(l, _)| *l != lang) {
         drop(engine.take()); // free the old model before loading another
-        *engine = Some((lang, create_engine(lang)?));
+        *engine = Some((lang, Arc::new(create_engine(lang)?)));
     }
     Ok(&engine.as_ref().unwrap().1)
 }
@@ -555,6 +575,23 @@ mod tests {
         for (v, text) in samples {
             let r = synthesize(text, v, 1.0);
             assert!(r.as_ref().is_ok_and(|(s, rate)| s.len() > *rate as usize / 2), "voice {} ({}) failed: {:?}", v, VOICES[v as usize], r.err());
+        }
+    }
+
+    /// The worker generates `IN_FLIGHT` pieces at once on one model; espeak (names, numbers,
+    /// non-English) must give the same audio in parallel as alone.
+    #[test]
+    #[ignore]
+    fn parallel_generation_matches_sequential() {
+        for (lang, v, texts) in [
+            ("en-us", 3, ["Naruto Uzumaki envisioned 1 future,", "and Sasuke Uchiha said 42 things,", "while Kakashi read quietly,", "then left."]),
+            ("es", 28, ["Hola, ¿cómo estás?", "Me llamo Dora,", "y vivo en Madrid.", "Adiós."]),
+        ] {
+            let tts = create_engine(lang).unwrap();
+            let seq: Vec<_> = texts.iter().map(|t| generate(&tts, t, v, 1.0).unwrap().len()).collect();
+            let par: Vec<_> = std::thread::scope(|sc| texts.map(|t| sc.spawn(|| generate(&tts, t, v, 1.0).unwrap().len())).map(|h| h.join().unwrap()).to_vec());
+            // The int8 model's lengths wobble a few samples run to run; garbled phonemes would be far off.
+            assert!(seq.iter().zip(&par).all(|(a, b)| a.abs_diff(*b) * 50 < *a), "{lang}: {seq:?} vs {par:?}");
         }
     }
 }
