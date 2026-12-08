@@ -1,12 +1,11 @@
-//! Add story: paste a link → look it up (skeleton) → check the preview → download
-//! (indeterminate progress) into the library.
+//! Add story: paste a link → look it up (skeleton) → check the preview → download in the
+//! background (Activity), so the next link can go in right away.
 
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
 use crate::theme::Theme;
 use crate::widgets::*;
 use crate::{Fander, Page};
-use fander_core::library::Incoming;
 use fander_core::source::{self, StoryInfo};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -16,13 +15,11 @@ pub enum Lookup {
     Loading,
     Found { info: StoryInfo, existing: Option<i64> },
     Failed(String),
-    Added(i64),
 }
 
 pub struct DownloadState {
     pub input: Entity<TextInput>,
     pub lookup: Lookup,
-    pub busy: bool,
     /// Bumped per lookup so each result replays its arrival.
     pub round: usize,
 }
@@ -31,7 +28,7 @@ impl DownloadState {
     pub fn new(cx: &mut Context<Fander>) -> Self {
         let input = cx.new(|cx| TextInput::new("Paste a story link, e.g. archiveofourown.org/works/…", cx).leading(icon::LINK));
         cx.subscribe(&input, |this, _, _: &Submit, cx| this.lookup(cx)).detach();
-        Self { input, lookup: Lookup::Idle, busy: false, round: 0 }
+        Self { input, lookup: Lookup::Idle, round: 0 }
     }
 }
 
@@ -76,33 +73,9 @@ impl Fander {
 
     fn download_found(&mut self, cx: &mut Context<Self>) {
         let Lookup::Found { info, .. } = &self.download.lookup else { return };
-        if self.download.busy {
-            return;
-        }
         let info = info.clone();
-        self.download.busy = true;
-        cx.notify();
-        let (lib, cookie) = (self.lib.clone(), self.ao3_cookie());
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { Incoming::from_info(&info, cookie.as_deref()).and_then(|i| lib.lock().unwrap().add(i)) })
-                .await;
-            this.update(cx, |this, cx| {
-                this.download.busy = false;
-                this.refresh();
-                match res {
-                    Ok(id) => {
-                        this.download.round += 1;
-                        this.download.lookup = Lookup::Added(id);
-                    }
-                    Err(e) => this.notify_user(format!("Download failed: {e:#}"), true, cx),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.start_download(info.url.clone(), info.title.clone(), Some(info), cx);
+        self.reset_download(cx);
     }
 
     fn reset_download(&mut self, cx: &mut Context<Self>) {
@@ -137,7 +110,33 @@ impl Fander {
 
         let round = self.download.round;
         let state = match &self.download.lookup {
-            Lookup::Idle => self.recent_downloads(cx),
+            Lookup::Idle => {
+                let running = self.job_rows(true, cx);
+                let recent = self.recent_downloads(cx);
+                (!running.is_empty() || recent.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_6()
+                        .when(!running.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .mt_4()
+                                    .child(
+                                        div().flex().items_center().justify_between().child(section_heading("Downloading", &t)).child(
+                                            text_button("dl-act", None, "See all activity", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Activity, cx))),
+                                        ),
+                                    )
+                                    .child(card(&t).p_2().flex().flex_col().children(running)),
+                            )
+                        })
+                        .children(recent)
+                        .into_any_element()
+                })
+            }
             Lookup::Loading => Some(preview_skeleton(&t).into_any_element()),
             Lookup::Failed(msg) => Some(
                 div()
@@ -159,29 +158,6 @@ impl Fander {
                     .into_any_element(),
             ),
             Lookup::Found { info, existing } => Some(self.preview(info, existing.is_some(), cx).into_any_element()),
-            Lookup::Added(id) => {
-                let id = *id;
-                Some(
-                    card(&t)
-                        .p_8()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_3()
-                        .child(icon(icon::DONE, 44., t.primary))
-                        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Added to your library"))
-                        .child(
-                            div()
-                                .flex()
-                                .gap_3()
-                                .mt_2()
-                                .child(filled_button("dl-read", Some(icon::BOOK), "Start reading", &t).on_click(cx.listener(move |this, _, _, cx| this.open_book(id, cx))))
-                                .child(tonal_button("dl-again", Some(icon::PLUS), "Add another", &t).on_click(cx.listener(|this, _, _, cx| this.reset_download(cx))))
-                                .child(text_button("dl-lib", None, "Go to library", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Library, cx)))),
-                        )
-                        .into_any_element(),
-                )
-            }
         }
         .map(|el| arrive(div().child(el), ("dl-state", round), &t));
 
@@ -219,7 +195,7 @@ impl Fander {
 
     fn preview(&self, info: &StoryInfo, existing: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let busy = self.download.busy;
+        let busy = self.is_downloading(&info.url);
         let label = info.fandoms.first().cloned().unwrap_or_else(|| info.site.clone());
         let stat = |ic: &'static str, text: String| {
             div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text)
@@ -278,12 +254,11 @@ impl Fander {
                                 },
                                 &t,
                             )
-                            .when(busy, |b| b.pl_4().child(spinner("dl-go-spin", 18., t.on_primary, &t)))
-                            .on_click(cx.listener(|this, _, _, cx| this.download_found(cx))),
+                                    .when(busy, |b| b.pl_4().child(spinner("dl-go-spin", 18., t.on_primary, &t)))
+                            .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.download_found(cx)))),
                         )
-                        .when(!busy, |d| d.child(text_button("dl-clear", None, "Clear", &t).on_click(cx.listener(|this, _, _, cx| this.reset_download(cx))))),
-                )
-                .when(busy, |d| d.child(progress_indeterminate("dl-progress", &t))),
+                        .child(text_button("dl-clear", None, "Clear", &t).on_click(cx.listener(|this, _, _, cx| this.reset_download(cx)))),
+                ),
         )
     }
 }

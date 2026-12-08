@@ -2,8 +2,8 @@
 
 
 - **First launch** walks you through your name, accent colors, reading style, your languages and the one-time voice download (~130 MB).
-- **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to update or delete it.
-- **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Re-downloading a story already in the library updates it and keeps your place.
+- **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to see its details (full summary and tags), update it or delete it. **Select** picks several stories to update or delete at once.
+- **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Downloads run in the background, several at a time: keep adding links and follow them on the **Activity** page. Re-downloading a story already in the library updates it and keeps your place.
 - **Reader**: font, size, line spacing, width, page color and **Scroll / Pages** layout (Aa button). Contents panel for chapters.
   Read-aloud bar: play/pause, previous/next sentence, voice picker (offline voices in your languages, preview each), speed.
   **Translate** (文A button): shows the chapter in one of your languages, translated offline. A dialog shows progress

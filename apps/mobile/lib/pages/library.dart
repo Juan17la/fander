@@ -1,5 +1,5 @@
 // Library: Continue reading card, search, and the cover grid (port of crates/desktop/src/pages/library.rs).
-// Long-press a story for Update / Delete (desktop shows them on hover).
+// Long-press (or Select) picks stories for bulk Update / Delete; the info button opens the details.
 
 import 'dart:io';
 
@@ -11,9 +11,39 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'details.dart';
 import 'reader.dart';
 
 /// Search over title, author, site, tags and fandoms (as desktop `matches`).
+/// Asks once, then deletes [books]. True when they were deleted.
+Future<bool> confirmDelete(BuildContext context, List<BookEntry> books) async {
+  final app = AppScope.of(context);
+  final one = books.length == 1;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(one ? 'Delete "${books.first.title}"?' : 'Delete ${books.length} stories?'),
+      content: Text(one ? 'The book file is removed from this phone.' : 'Their book files are removed from this phone.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  final errors = <String>[];
+  for (final b in books) {
+    try {
+      await removeBook(id: b.id);
+    } catch (e) {
+      errors.add('${b.title}: ${errorText(e)}');
+    }
+  }
+  if (errors.isNotEmpty) messenger.currentState?.showSnackBar(SnackBar(content: Text('Delete failed: ${errors.join('\n')}')));
+  await app.refreshBooks();
+  return true;
+}
+
 bool bookMatches(BookEntry b, String q) =>
     q.isEmpty || [b.title, b.author, b.site, ...b.tags, ...b.fandoms].any((s) => s.toLowerCase().contains(q));
 
@@ -27,7 +57,7 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
-  final _updating = <int>{}; // book ids being re-downloaded
+  Set<int>? _selected; // selection mode while not null
 
   @override
   void dispose() {
@@ -41,21 +71,6 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
-  Future<void> _update(BookEntry b) async {
-    final url = b.sourceUrl;
-    if (url == null || _updating.contains(b.id)) return;
-    final app = AppScope.of(context);
-    setState(() => _updating.add(b.id));
-    try {
-      await addFromUrl(url: url); // re-downloading updates in place and keeps the reading position
-      _snack('Story updated.');
-    } catch (e) {
-      _snack('Update failed: ${errorText(e)}');
-    }
-    if (mounted) setState(() => _updating.remove(b.id));
-    await app.refreshBooks();
-  }
 
   bool _importing = false;
 
@@ -90,60 +105,64 @@ class _LibraryPageState extends State<LibraryPage> {
     _snack(errors.isEmpty ? (ok == 1 ? 'Imported.' : 'Imported $ok stories.') : errors.join('\n'));
   }
 
-  Future<void> _delete(BookEntry b) async {
-    final app = AppScope.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete "${b.title}"?'),
-        content: const Text('The book file is removed from this phone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await removeBook(id: b.id);
-    } catch (e) {
-      _snack('Delete failed: ${errorText(e)}');
-    }
-    await app.refreshBooks();
+  void _toggle(int id) => setState(() {
+        _search.clearFocus();
+        final sel = _selected ??= {};
+        if (!sel.remove(id)) sel.add(id);
+      });
+
+  void _details(BookEntry b) {
+    _search.clearFocus();
+    Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsPage(id: b.id)));
   }
 
-  void _actions(BookEntry b) {
-    _search.clearFocus();
+  /// Replaces the title row while selecting: count, select all, and the bulk actions.
+  Widget _selectionBar(List<BookEntry> shown) {
+    final app = AppScope.of(context);
     final t = Palette.of(context);
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text(b.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+    final sel = _selected!;
+    final picked = app.books.where((b) => sel.contains(b.id)).toList();
+    final all = shown.every((b) => sel.contains(b.id));
+    final on = t.onSecondaryContainer;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+      decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+      child: Row(children: [
+        IconButton(tooltip: 'Done selecting', onPressed: () => setState(() => _selected = null), icon: AppIcon(Ic.x, size: 20, color: on)),
+        Expanded(
+          // Shrinks instead of wrapping at large font sizes.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(picked.isEmpty ? 'Select stories' : '${picked.length} selected', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: on)),
           ),
-          if (b.sourceUrl != null)
-            ListTile(
-              leading: AppIcon(Ic.refresh, color: t.text),
-              title: const Text('Check for new chapters'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _update(b);
-              },
-            ),
-          ListTile(
-            leading: AppIcon(Ic.trash, color: t.onDangerContainer),
-            title: Text('Delete', style: TextStyle(color: t.onDangerContainer)),
-            onTap: () {
-              Navigator.pop(ctx);
-              _delete(b);
+        ),
+        TextButton(
+          onPressed: () => setState(() => _selected = all ? {} : {...sel, ...shown.map((b) => b.id)}),
+          style: TextButton.styleFrom(foregroundColor: on),
+          child: Text(all ? 'Select none' : 'Select all'),
+        ),
+        if (picked.any((b) => b.sourceUrl != null))
+          IconButton(
+            tooltip: 'Check for new chapters',
+            onPressed: () {
+              for (final b in picked) {
+                if (b.sourceUrl case final url?) app.startDownload(url, b.title);
+              }
+              setState(() => _selected = null);
+              _snack('Updating in the background. Follow it in Activity.');
             },
+            icon: AppIcon(Ic.refresh, size: 20, color: on),
           ),
-          const SizedBox(height: 8),
-        ]),
-      ),
+        if (picked.isNotEmpty)
+          IconButton(
+            tooltip: 'Delete',
+            onPressed: () async {
+              if (await confirmDelete(context, picked) && mounted) setState(() => _selected = null);
+            },
+            icon: AppIcon(Ic.trash, size: 20, color: t.onDangerContainer),
+          ),
+      ]),
     );
   }
 
@@ -155,9 +174,15 @@ class _LibraryPageState extends State<LibraryPage> {
     final q = _search.text.trim().toLowerCase();
     final shown = books.where((b) => bookMatches(b, q)).toList();
     final words = books.fold<int>(0, (sum, b) => sum + b.words);
-    final hero = q.isEmpty ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
+    final hero = q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
 
-    return CustomScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
+    // Back leaves selection first.
+    return PopScope(
+      canPop: _selected == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _selected = null);
+      },
+      child: CustomScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
       SliverPadding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
         sliver: SliverList.list(children: [
@@ -167,9 +192,18 @@ class _LibraryPageState extends State<LibraryPage> {
             Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600)),
           ]),
           const SizedBox(height: 12),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (_selected != null) _selectionBar(shown) else Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words')),
-            if (books.isNotEmpty)
+            if (books.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: IconButton.outlined(
+                  tooltip: 'Select stories',
+                  onPressed: () => setState(() => _selected = {}),
+                  icon: AppIcon(Ic.check, size: 22, color: t.primary),
+                ),
+              ),
+              const SizedBox(width: 8),
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: IconButton.filledTonal(
@@ -180,6 +214,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       : AppIcon(Ic.fileUp, size: 22, color: t.onSecondaryContainer),
                 ),
               ),
+            ],
           ]),
           if (app.prefs.readAloud && !voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
           if (books.isNotEmpty) ...[
@@ -231,15 +266,18 @@ class _LibraryPageState extends State<LibraryPage> {
             delegate: SliverChildBuilderDelegate(
               (context, i) => _BookTile(
                 book: shown[i],
-                updating: _updating.contains(shown[i].id),
-                onTap: () => _open(shown[i]),
-                onLongPress: () => _actions(shown[i]),
+                updating: shown[i].sourceUrl != null && app.isDownloading(shown[i].sourceUrl!),
+                selected: _selected?.contains(shown[i].id),
+                onTap: () => _selected != null ? _toggle(shown[i].id) : _open(shown[i]),
+                onLongPress: () => _toggle(shown[i].id),
+                onInfo: () => _details(shown[i]),
               ),
               childCount: shown.length,
             ),
           ),
         ),
-    ]);
+      ]),
+    );
   }
 }
 
@@ -296,10 +334,11 @@ class _HeroCard extends StatelessWidget {
 }
 
 class _BookTile extends StatelessWidget {
-  const _BookTile({required this.book, required this.updating, required this.onTap, required this.onLongPress});
+  const _BookTile({required this.book, required this.updating, required this.selected, required this.onTap, required this.onLongPress, required this.onInfo});
   final BookEntry book;
   final bool updating;
-  final VoidCallback onTap, onLongPress;
+  final bool? selected; // null: not selecting
+  final VoidCallback onTap, onLongPress, onInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -310,12 +349,14 @@ class _BookTile extends StatelessWidget {
       'In progress' => StatusBadge('WIP', container: t.secondaryContainer, on: t.onSecondaryContainer),
       _ => null,
     };
+    final sel = selected;
     return Semantics(
       button: true,
-      hint: 'Long-press for update and delete',
+      selected: sel,
+      hint: sel == null ? 'Long-press to select' : null,
       child: GestureDetector(
-        onTap: updating ? null : onTap,
-        onLongPress: updating ? null : onLongPress,
+        onTap: updating && sel == null ? null : onTap,
+        onLongPress: onLongPress,
         child: LayoutBuilder(
           builder: (context, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Stack(children: [
@@ -329,6 +370,42 @@ class _BookTile extends StatelessWidget {
                       const SizedBox(height: 8),
                       Text('Updating…', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.text)),
                     ]),
+                  ),
+                ),
+              if (sel == true)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: t.primary.withValues(alpha: 0.16),
+                      border: Border.all(color: t.primary, width: 4),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              if (sel != null)
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: sel ? t.primary : t.bg.withValues(alpha: 0.86),
+                      border: sel ? null : Border.all(color: t.outline, width: 2),
+                    ),
+                    child: sel ? Center(child: AppIcon(Ic.check, size: 16, color: t.onPrimary)) : null,
+                  ),
+                )
+              else if (!updating)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IconButton(
+                    tooltip: 'About this story',
+                    onPressed: onInfo,
+                    style: IconButton.styleFrom(backgroundColor: t.bg.withValues(alpha: 0.72)),
+                    icon: AppIcon(Ic.info, size: 18, color: t.text),
                   ),
                 ),
             ]),

@@ -72,28 +72,20 @@ impl Fander {
         }
     }
 
-    fn remove_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
+    fn remove_model(&mut self, cx: &mut Context<Self>) {
+        self.ask(
             "Remove the offline voices?",
-            Some("Frees about 180 MB. Read-aloud will download them again the next time you use it."),
-            &["Remove", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await.ok() != Some(0) {
-                return;
-            }
-            this.update(cx, |this, cx| {
+            "Frees about 180 MB. Read-aloud will download them again the next time you use it.",
+            "Remove",
+            |this, cx| {
                 this.speaker.stop();
                 match tts::remove_model() {
                     Ok(()) => this.notify_user("Voices removed.", false, cx),
                     Err(e) => this.notify_user(format!("Could not remove voices: {e:#}"), true, cx),
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -232,7 +224,7 @@ impl Fander {
                         Some(&model_status),
                         match (installed, installing) {
                             (true, _) => tonal_button("rm-model", Some(icon::TRASH), "Remove", &t)
-                                .on_click(cx.listener(|this, _, window, cx| this.remove_model(window, cx)))
+                                .on_click(cx.listener(|this, _, _, cx| this.remove_model(cx)))
                                 .into_any_element(),
                             (false, Some(pct)) => div().w(px(160.)).child(progress_bar(pct as f32 / 100., t.primary, t.surface_hi, 6.)).into_any_element(),
                             (false, None) => filled_button("get-model", Some(icon::DOWNLOAD), "Download", &t)

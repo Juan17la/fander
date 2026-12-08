@@ -69,29 +69,21 @@ impl Fander {
         .detach();
     }
 
-    fn remove_translation_model(&mut self, code: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Remove translation into {}?", lang_name(code)),
-            Some(&format!("Frees about {} MB. You can download it again any time.", translate::MODEL_MB)),
-            &["Remove", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await.ok() != Some(0) {
-                return;
-            }
-            this.update(cx, |this, cx| {
+    fn remove_translation_model(&mut self, code: &'static str, cx: &mut Context<Self>) {
+        self.ask(
+            format!("Remove translation into {}?", lang_name(code)),
+            format!("Frees about {} MB. You can download it again any time.", translate::MODEL_MB),
+            "Remove",
+            move |this, cx| {
                 this.set_translation(None, cx);
                 this.translator.unload();
                 match translate::remove_model(code) {
                     Ok(()) => this.notify_user("Translation removed.", false, cx),
                     Err(e) => this.notify_user(format!("Could not remove it: {e:#}"), true, cx),
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     /// One row per language: picked or not, and its translation model (download, progress, remove).
@@ -112,7 +104,7 @@ impl Fander {
                 let model = match (installed, installing) {
                     (_, Some((c, pct))) if c == code => div().w(px(120.)).child(progress_bar(pct as f32 / 100., t.primary, t.surface_top, 4.)).into_any_element(),
                     (true, _) => icon_button(SharedString::from(format!("lang-rm-{code}")), icon::TRASH, t)
-                        .on_click(cx.listener(move |this, _, window, cx| this.remove_translation_model(code, window, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_translation_model(code, cx)))
                         .into_any_element(),
                     _ if on => tonal_button(SharedString::from(format!("lang-dl-{code}")), Some(icon::DOWNLOAD), "Translation", t)
                         .on_click(cx.listener(move |this, _, _, cx| this.with_translation_model(code, cx, |_, _| {})))

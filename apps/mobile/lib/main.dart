@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_state.dart';
 import 'media.dart';
 import 'share.dart';
+import 'pages/activity.dart';
 import 'pages/add_story.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
@@ -37,6 +38,7 @@ class FanderApp extends StatelessWidget {
           return MaterialApp(
             title: 'Fander',
             debugShowCheckedModeBanner: false,
+            scaffoldMessengerKey: messenger,
             theme: Palette.from(state.prefs, systemDark: systemDark).toThemeData(),
             // Onboarding until it's finished; then the Shell, on Add story while the library is empty.
             home: state.prefs.onboarded ? Shell(initialTab: state.books.isEmpty ? 1 : 0) : const OnboardingPage(),
@@ -90,9 +92,10 @@ class ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    NavigationDestination dest(String icon, String selected, String label) => NavigationDestination(
-          icon: AppIcon(icon, color: t.muted),
-          selectedIcon: AppIcon(selected, color: t.onSecondaryContainer),
+    final running = AppScope.of(context).jobs.where((j) => j.running).length;
+    NavigationDestination dest(String icon, String selected, String label, {int count = 0}) => NavigationDestination(
+          icon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: AppIcon(icon, color: t.muted)),
+          selectedIcon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: AppIcon(selected, color: t.onSecondaryContainer)),
           label: label,
         );
     return Scaffold(
@@ -100,7 +103,8 @@ class ShellState extends State<Shell> {
         bottom: false,
         child: IndexedStack(index: _tab, children: [
           LibraryPage(onAddStory: () => goTo(1)),
-          AddStoryPage(key: _addStory, onGoToLibrary: () => goTo(0)),
+          AddStoryPage(key: _addStory, onGoToActivity: () => goTo(2)),
+          ActivityPage(onAddStory: () => goTo(1)),
           const SettingsPage(),
         ]),
       ),
@@ -110,6 +114,7 @@ class ShellState extends State<Shell> {
         destinations: [
           dest(Ic.books, Ic.booksFill, 'Library'),
           dest(Ic.download, Ic.downloadFill, 'Add story'),
+          dest(Ic.pulse, Ic.pulse, 'Activity', count: running),
           dest(Ic.gear, Ic.gearFill, 'Settings'),
         ],
       ),

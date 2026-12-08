@@ -64,6 +64,7 @@ icons! {
     WAVE = "waveform",
     HEADPHONES = "headphones",
     TRANSLATE = "translate",
+    ACTIVITY = "pulse",
 }
 
 pub struct Assets;

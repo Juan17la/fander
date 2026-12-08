@@ -31,7 +31,18 @@ pub enum Page {
     Onboarding,
     Library,
     Download,
+    Activity,
     Settings,
+    /// About one story: summary, tags, stats.
+    Details(i64),
+}
+
+/// In-app confirmation dialog (replaces the OS prompt so it matches the app).
+pub struct Confirm {
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub action: SharedString,
+    pub on_yes: Box<dyn FnOnce(&mut Fander, &mut Context<Fander>)>,
 }
 
 pub struct Fander {
@@ -58,8 +69,11 @@ pub struct Fander {
     pub(crate) tr_installing: Arc<Mutex<Option<(&'static str, u8)>>>,
     /// Book being opened (title shown on the reader skeleton).
     pub(crate) opening: Option<String>,
-    /// Source URLs being re-downloaded ("Update").
-    pub(crate) updating: Vec<String>,
+    /// Downloads and updates, newest first (the Activity page).
+    pub(crate) jobs: Vec<pages::activity::Job>,
+    /// Library selection mode: the picked book ids (None when not selecting).
+    pub(crate) selected: Option<Vec<i64>>,
+    pub(crate) confirm: Option<Confirm>,
     /// Whether the OS is in dark mode (for the System theme).
     pub(crate) system_dark: bool,
     /// OS media controls (None if the system offers none).
@@ -113,7 +127,9 @@ impl Fander {
             installing: Arc::default(),
             tr_installing: Arc::default(),
             opening: None,
-            updating: vec![],
+            jobs: vec![],
+            selected: None,
+            confirm: None,
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -199,6 +215,7 @@ impl Fander {
 
     pub(crate) fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.selected = None;
         self.refocus = true;
         cx.notify();
     }
@@ -208,31 +225,8 @@ impl Fander {
     }
 
     /// Re-downloads a story already in the library, keeping the reading position.
-    pub(crate) fn update_book(&mut self, url: String, cx: &mut Context<Self>) {
-        if self.updating.contains(&url) {
-            return;
-        }
-        self.updating.push(url.clone());
-        cx.notify();
-        let lib = self.lib.clone();
-        let cookie = self.ao3_cookie();
-        cx.spawn(async move |this, cx| {
-            let fetch = url.clone();
-            let res = cx
-                .background_executor()
-                .spawn(async move { Incoming::from_url(&fetch, cookie.as_deref()).and_then(|i| lib.lock().unwrap().add(i)) })
-                .await;
-            this.update(cx, |this, cx| {
-                this.updating.retain(|u| *u != url);
-                this.refresh();
-                match res {
-                    Ok(_) => this.notify_user("Story updated.", false, cx),
-                    Err(e) => this.notify_user(format!("Update failed: {e:#}"), true, cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+    pub(crate) fn update_book(&mut self, url: String, title: String, cx: &mut Context<Self>) {
+        self.start_download(url, title, None, cx);
     }
 
     pub(crate) fn import_files(&mut self, cx: &mut Context<Self>) {
@@ -270,29 +264,50 @@ impl Fander {
         .detach();
     }
 
-    pub(crate) fn delete_book(&mut self, id: i64, title: String, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Delete \"{title}\"?"),
-            Some("The book file is removed from this computer."),
-            &["Delete", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await.ok() != Some(0) {
-                return;
+    /// Asks in an in-app dialog; `on_yes` runs only if the user confirms.
+    pub(crate) fn ask(
+        &mut self,
+        title: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        action: impl Into<SharedString>,
+        on_yes: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = Some(Confirm { title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
+        cx.notify();
+    }
+
+    fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(c) = self.confirm.take() {
+            if yes {
+                (c.on_yes)(self, cx);
             }
-            this.update(cx, |this, cx| {
-                let res = this.lib.lock().unwrap().remove(id);
-                if let Err(e) = res {
-                    this.notify_user(format!("Delete failed: {e:#}"), true, cx);
-                }
-                this.refresh();
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        }
+        cx.notify();
+    }
+
+    /// Deletes books after asking once (one or many).
+    pub(crate) fn delete_books(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let title = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let name = self.books.iter().find(|b| b.id == *id).map(|b| b.meta.title.clone()).unwrap_or_default();
+                format!("Delete \"{name}\"?")
+            }
+            ids => format!("Delete {} stories?", ids.len()),
+        };
+        let detail = if ids.len() == 1 { "The book file is removed from this computer." } else { "The book files are removed from this computer." };
+        self.ask(title, detail, "Delete", move |this, cx| {
+            let errors: Vec<String> = ids.iter().filter_map(|id| this.lib.lock().unwrap().remove(*id).err().map(|e| format!("{e:#}"))).collect();
+            if !errors.is_empty() {
+                this.notify_user(format!("Delete failed: {}", errors.join("; ")), true, cx);
+            }
+            this.selected = None;
+            this.refresh();
+            if matches!(this.page, Page::Details(_)) {
+                this.go(Page::Library, cx);
+            }
+        }, cx);
     }
 
     /// Starts the one-time voice-model download in the background.
@@ -353,9 +368,10 @@ impl Fander {
         let t = self.theme;
         let installing = *self.installing.lock().unwrap();
         let installed = tts::model_installed();
+        let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
         let nav = |id, ic, ic_sel, label, page: Page, this: &Self, cx: &mut Context<Self>| {
-            nav_item(id, ic, ic_sel, label, this.page == page, &t).on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+            nav_item(id, ic, ic_sel, label, this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))), &t).on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         };
 
         div()
@@ -384,6 +400,9 @@ impl Fander {
                     .gap_1()
                     .child(nav("nav-lib", icon::LIBRARY, icon::LIBRARY_FILL, "Library", Page::Library, self, cx))
                     .child(nav("nav-dl", icon::DOWNLOAD, icon::DOWNLOAD_FILL, "Add story", Page::Download, self, cx))
+                    .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
+                        d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
+                    }))
                     .child(nav("nav-set", icon::SETTINGS, icon::SETTINGS_FILL, "Settings", Page::Settings, self, cx)),
             )
             .child(div().flex_1())
@@ -421,6 +440,60 @@ impl Fander {
                         }),
                 )
             })
+    }
+
+    /// The confirmation dialog, styled like the app's other dialogs.
+    fn render_confirm(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let c = self.confirm.as_ref()?;
+        let t = self.theme;
+        let danger_hover = theme::mix(t.danger_container, t.on_danger_container, 0.08);
+        let rise = if t.reduce_motion { 0. } else { 12. };
+        Some(
+            div()
+                .id("confirm-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(alpha(t.bg, 0.6))
+                .occlude()
+                .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx)))
+                .child(
+                    div()
+                        .id("confirm")
+                        .w(px(420.))
+                        .p_6()
+                        .rounded(px(28.))
+                        .bg(t.surface_hi)
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(icon(icon::TRASH, 24., t.on_danger_container))
+                        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).line_clamp(3).child(c.title.clone()))
+                        .child(div().text_size(px(14.)).text_color(t.muted).child(c.detail.clone()))
+                        .child(
+                            div()
+                                .mt_3()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(text_button("confirm-no", None, "Cancel", &t).on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))))
+                                .child(
+                                    filled_button("confirm-yes", None, c.action.clone(), &t)
+                                        .bg(t.danger_container)
+                                        .text_color(t.on_danger_container)
+                                        .hover(move |s| s.bg(danger_hover))
+                                        .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
+                                ),
+                        )
+                        .with_animation("confirm-in", Animation::new(Duration::from_millis(220)).with_easing(ease_out), move |d, p| {
+                            d.opacity(p).relative().top(px(rise * (1. - p)))
+                        }),
+                ),
+        )
     }
 
     fn render_toast(&self) -> Option<impl IntoElement> {
@@ -468,13 +541,17 @@ impl Render for Fander {
         } else {
             let page = match self.page {
                 Page::Download => self.render_download(cx).into_any_element(),
+                Page::Activity => self.render_activity(cx).into_any_element(),
                 Page::Settings => self.render_settings(cx).into_any_element(),
+                Page::Details(id) => self.render_details(id, cx).into_any_element(),
                 _ => self.render_library(cx).into_any_element(),
             };
-            let key = match self.page {
-                Page::Download => "page-dl",
-                Page::Settings => "page-set",
-                _ => "page-lib",
+            let key: ElementId = match self.page {
+                Page::Download => "page-dl".into(),
+                Page::Activity => "page-act".into(),
+                Page::Settings => "page-set".into(),
+                Page::Details(id) => ("page-info", id as usize).into(),
+                _ => "page-lib".into(),
             };
             div()
                 .flex()
@@ -490,7 +567,16 @@ impl Render for Fander {
         };
         div()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(&e.keystroke.key, cx)))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
+                "escape" if this.confirm.is_some() => this.answer(false, cx),
+                "enter" if this.confirm.is_some() => this.answer(true, cx),
+                _ if this.confirm.is_some() => {}
+                "escape" if this.selected.is_some() && this.reader.is_none() => {
+                    this.selected = None;
+                    cx.notify();
+                }
+                key => this.on_key(key, cx),
+            }))
             .relative()
             .size_full()
             .bg(t.bg)
@@ -500,6 +586,7 @@ impl Render for Fander {
             .flex_col()
             .children(csd.map(|_| self.render_titlebar(window, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .children(self.render_confirm(cx))
             .children(self.render_toast())
             .when(csd.is_some_and(|tiling| !tiling.is_tiled()), |d| d.children(resize_edges()))
     }

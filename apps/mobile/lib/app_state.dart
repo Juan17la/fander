@@ -5,6 +5,20 @@ import 'package:material_ui/material_ui.dart';
 
 import 'src/rust/api/fander.dart' as rust;
 import 'theme.dart';
+import 'widgets.dart';
+
+/// Shows snackbars from outside a page (background downloads finishing).
+final messenger = GlobalKey<ScaffoldMessengerState>();
+
+/// A background download or update (desktop's Activity job).
+class Job {
+  Job(this.url, this.title, this.update);
+  final String url, title;
+  final bool update; // re-download of a story already in the library
+  int? doneId;
+  String? error;
+  bool get running => doneId == null && error == null;
+}
 
 class AppState extends ChangeNotifier {
   AppState(this.prefs, this.books);
@@ -16,6 +30,35 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshBooks() async {
     books = await rust.listBooks();
+    notifyListeners();
+  }
+
+  /// Newest first; finished ones stay until dismissed.
+  final jobs = <Job>[];
+
+  bool isDownloading(String url) => jobs.any((j) => j.running && j.url == url);
+
+  /// Downloads (or re-downloads) a story in the background; several run at once.
+  /// [found] skips the second lookup when the story was already looked up.
+  Future<void> startDownload(String url, String title, {rust.Lookup? found}) async {
+    if (isDownloading(url)) return;
+    final job = Job(url, title, books.any((b) => b.sourceUrl == url));
+    jobs
+      ..removeWhere((j) => j.url == url)
+      ..insert(0, job);
+    notifyListeners();
+    try {
+      job.doneId = await (found?.download() ?? rust.addFromUrl(url: url));
+      messenger.currentState?.showSnackBar(SnackBar(content: Text(job.update ? 'Updated "$title".' : '"$title" is in your library.')));
+    } catch (e) {
+      job.error = errorText(e);
+      messenger.currentState?.showSnackBar(SnackBar(content: Text('"$title" failed.')));
+    }
+    await refreshBooks();
+  }
+
+  void dismissJobs(bool Function(Job j) test) {
+    jobs.removeWhere((j) => !j.running && test(j));
     notifyListeners();
   }
 

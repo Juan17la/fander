@@ -255,24 +255,29 @@ class _ReaderPageState extends State<_Reader> {
     final playing = s.playing;
     if (playing != null && (!n.speaking || playing != n.current)) {
       final started = !n.speaking;
+      final prev = started || n.current == null ? null : n.items[n.current!].block;
       setState(() {
         n.speaking = true;
         n.current = playing;
         _resume = (n.chapter, n.items[playing]);
       });
       if (started) _publish();
-      _reveal(n.items[playing].block);
+      _reveal(n.items[playing].block, after: prev);
     }
   }
 
-  /// Scrolls `block` into view if it isn't already.
-  void _reveal(int block) {
-    final visible = _positions.itemPositions.value.where((p) => p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1).map((p) => p.index);
-    if (visible.contains(block) || !_scroll.isAttached) return;
+  /// Scrolls `block` to the top unless it already fits on screen. With `after` (the paragraph
+  /// read before), only while that one is still on screen: if the reader scrolled away, stay put.
+  void _reveal(int block, {int? after}) {
+    if (after == block || !_scroll.isAttached) return;
+    final bottom = 1 - _playerSpace / _viewport; // the player bar covers the rest
+    final pos = _positions.itemPositions.value;
+    if (after != null && !pos.any((p) => p.index == after && p.itemLeadingEdge < bottom && p.itemTrailingEdge > 0)) return;
+    if (pos.any((p) => p.index == block && p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= bottom)) return;
     if (_app.prefs.reduceMotion) {
-      _scroll.jumpTo(index: block, alignment: 0.15);
+      _scroll.jumpTo(index: block);
     } else {
-      _scroll.scrollTo(index: block, alignment: 0.15, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+      _scroll.scrollTo(index: block, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
     }
   }
 

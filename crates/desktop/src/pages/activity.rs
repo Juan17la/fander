@@ -1,0 +1,185 @@
+//! Activity: downloads and updates running side by side in the background, then their
+//! results (read it, retry it, dismiss it).
+
+use crate::assets::icon;
+use crate::widgets::*;
+use crate::{Fander, Page};
+use fander_core::library::Incoming;
+use fander_core::source::StoryInfo;
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+
+pub enum JobState {
+    Running,
+    Done(i64),
+    Failed(String),
+}
+
+pub struct Job {
+    pub url: String,
+    pub title: String,
+    /// Re-download of a story already in the library.
+    pub update: bool,
+    pub state: JobState,
+}
+
+impl Job {
+    pub fn running(&self) -> bool {
+        matches!(self.state, JobState::Running)
+    }
+}
+
+impl Fander {
+    pub(crate) fn is_downloading(&self, url: &str) -> bool {
+        self.jobs.iter().any(|j| j.running() && j.url == url)
+    }
+
+    /// Downloads (or re-downloads) a story in the background; several can run at once.
+    /// `info` skips the lookup when the story was already looked up.
+    pub(crate) fn start_download(&mut self, url: String, title: String, info: Option<StoryInfo>, cx: &mut Context<Self>) {
+        if self.is_downloading(&url) {
+            return;
+        }
+        let update = self.lib.lock().unwrap().find_by_url(&url).ok().flatten().is_some();
+        self.jobs.retain(|j| j.url != url);
+        self.jobs.insert(0, Job { url: url.clone(), title, update, state: JobState::Running });
+        cx.notify();
+        let (lib, cookie) = (self.lib.clone(), self.ao3_cookie());
+        cx.spawn(async move |this, cx| {
+            let fetch = url.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let inc = match info {
+                        Some(info) => Incoming::from_info(&info, cookie.as_deref()),
+                        None => Incoming::from_url(&fetch, cookie.as_deref()),
+                    }?;
+                    lib.lock().unwrap().add(inc)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.refresh();
+                let Some(job) = this.jobs.iter_mut().find(|j| j.running() && j.url == url) else { return };
+                let msg = match &res {
+                    Ok(_) if job.update => format!("Updated \"{}\".", job.title),
+                    Ok(_) => format!("\"{}\" is in your library.", job.title),
+                    Err(e) => format!("\"{}\" failed: {e:#}", job.title),
+                };
+                job.state = match res {
+                    Ok(id) => JobState::Done(id),
+                    Err(e) => JobState::Failed(format!("{e:#}")),
+                };
+                let failed = matches!(job.state, JobState::Failed(_));
+                this.notify_user(msg, failed, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One row per job; shared by the Activity page and the Add story page.
+    pub(crate) fn job_rows(&self, running_only: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = self.theme;
+        self.jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| !running_only || j.running())
+            .map(|(i, j)| {
+                let url = j.url.clone();
+                let title = j.title.clone();
+                let (lead, status, color) = match &j.state {
+                    JobState::Running => (spinner(("job-spin", i), 22., t.primary, &t), if j.update { "Updating…" } else { "Downloading…" }.to_string(), t.muted),
+                    JobState::Done(_) => (
+                        icon(icon::DONE, 22., t.primary).into_any_element(),
+                        if j.update { "Updated" } else { "In your library" }.to_string(),
+                        t.muted,
+                    ),
+                    JobState::Failed(e) => (icon(icon::WARNING, 22., t.on_danger_container).into_any_element(), e.clone(), t.on_danger_container),
+                };
+                let dismiss = {
+                    let url = url.clone();
+                    icon_button(("job-x", i), icon::CLOSE, &t).on_click(cx.listener(move |this, _, _, cx| {
+                        this.jobs.retain(|j| j.running() || j.url != url);
+                        cx.notify();
+                    }))
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .p_3()
+                    .child(div().size(px(40.)).flex().flex_none().items_center().justify_center().child(lead))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).truncate().child(j.title.clone()))
+                            .child(div().text_size(px(13.)).text_color(color).line_clamp(2).child(status))
+                            .when(j.running(), |d| d.child(div().mt_1().child(progress_indeterminate(("job-bar", i), &t)))),
+                    )
+                    .map(|d| match j.state {
+                        JobState::Running => d,
+                        JobState::Done(id) => d
+                            .child(text_button(("job-read", i), Some(icon::BOOK), "Read", &t).on_click(cx.listener(move |this, _, _, cx| this.open_book(id, cx))))
+                            .child(dismiss),
+                        JobState::Failed(_) => d
+                            .child(text_button(("job-retry", i), Some(icon::REFRESH), "Retry", &t).on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_download(url.clone(), title.clone(), None, cx)
+                            })))
+                            .child(dismiss),
+                    })
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    pub(crate) fn render_activity(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let finished = self.jobs.iter().any(|j| !j.running());
+        let rows = self.job_rows(false, cx);
+        let body = if rows.is_empty() {
+            div()
+                .pt_16()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(icon(icon::ACTIVITY, 40., t.subtle))
+                .child(div().text_color(t.muted).child("Nothing downloading right now."))
+                .child(filled_button("act-add", Some(icon::PLUS), "Add a story", &t).mt_2().on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx))))
+                .into_any_element()
+        } else {
+            card(&t).p_2().flex().flex_col().children(rows).into_any_element()
+        };
+        div().id("activity").size_full().overflow_y_scroll().child(
+            div().flex().justify_center().px_10().pt_10().pb_16().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .w_full()
+                    .max_w(px(840.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .justify_between()
+                            .gap_6()
+                            .child(div().child(large_title("Activity", &t)).child(div().mt_1().text_size(px(15.)).text_color(t.muted).child(
+                                "Downloads and updates run here in the background, several at a time. Keep adding stories while they finish.",
+                            )))
+                            .when(finished, |d| {
+                                d.child(text_button("act-clear", None, "Clear finished", &t).on_click(cx.listener(|this, _, _, cx| {
+                                    this.jobs.retain(|j| j.running());
+                                    cx.notify();
+                                })))
+                            }),
+                    )
+                    .child(body),
+            ),
+        )
+    }
+}
