@@ -130,7 +130,12 @@ class _LibraryPageState extends State<LibraryPage> {
       child: Row(children: [
         IconButton(tooltip: 'Done selecting', onPressed: () => setState(() => _selected = null), icon: AppIcon(Ic.x, size: 20, color: on)),
         Expanded(
-          child: Text(picked.isEmpty ? 'Select stories' : '${picked.length} selected', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: on)),
+          // Shrinks instead of wrapping at large font sizes.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(picked.isEmpty ? 'Select stories' : '${picked.length} selected', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: on)),
+          ),
         ),
         TextButton(
           onPressed: () => setState(() => _selected = all ? {} : {...sel, ...shown.map((b) => b.id)}),

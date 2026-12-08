@@ -151,7 +151,8 @@ class AddStoryPageState extends State<AddStoryPage> {
             if (AppScope.of(context).jobs.where((j) => j.running).toList() case final running when running.isNotEmpty) ...[
               Row(children: [
                 const Expanded(child: SectionHeading('Downloading')),
-                TextButton(onPressed: widget.onGoToActivity, child: const Text('See all activity')),
+                // SectionHeading pads 24 above, 12 below: line up with its text.
+                Padding(padding: const EdgeInsets.only(top: 12), child: TextButton(onPressed: widget.onGoToActivity, child: const Text('See all activity'))),
               ]),
               JobList(running),
             ],
