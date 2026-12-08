@@ -34,9 +34,13 @@ impl Fander {
         let q = self.search.read(cx).text().trim().to_lowercase();
         let shown: Vec<(usize, &Entry)> = self.books.iter().enumerate().filter(|(_, b)| matches(b, &q)).collect();
         let total_words: i64 = self.books.iter().map(|b| b.meta.words).sum();
-        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty()).cloned();
+        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none()).cloned();
+        let shown_ids: Vec<i64> = shown.iter().map(|(_, b)| b.id).collect();
 
-        let header = div()
+        let header = if let Some(sel) = &self.selected {
+            self.selection_bar(sel, shown_ids, cx)
+        } else {
+            div()
             .flex()
             .items_center()
             .justify_between()
@@ -55,9 +59,16 @@ impl Fander {
                     .items_center()
                     .gap_3()
                     .child(div().w(px(300.)).child(self.search.clone()))
+                    .when(!self.books.is_empty(), |d| {
+                        d.child(outlined_button("lib-select", Some(icon::CHECK), "Select", &t).on_click(cx.listener(|this, _, _, cx| {
+                            this.selected = Some(vec![]);
+                            cx.notify();
+                        })))
+                    })
                     .child(tonal_button("lib-import", Some(icon::IMPORT), "Import", &t).on_click(cx.listener(|this, _, _, cx| this.import_files(cx))))
                     .child(fab("lib-add", icon::PLUS, "Add story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx)))),
-            );
+            )
+        };
 
         let body = if self.books.is_empty() {
             self.empty_library(cx).into_any_element()
@@ -141,7 +152,9 @@ impl Fander {
     fn book_card(&self, ix: usize, b: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let (id, title, url) = (b.id, b.meta.title.clone(), b.source_url.clone());
-        let updating = url.as_ref().is_some_and(|u| self.updating.contains(u));
+        let updating = url.as_ref().is_some_and(|u| self.is_downloading(u));
+        let selecting = self.selected.is_some();
+        let picked = self.selected.as_ref().is_some_and(|s| s.contains(&id));
         let w = 168.;
         let action = |id: (&'static str, usize), ic: &'static str, tip: &'static str| {
             div()
@@ -170,7 +183,16 @@ impl Fander {
             .flex_col()
             .gap(px(6.))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_book(id, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| match this.selected.as_mut() {
+                Some(sel) => {
+                    match sel.iter().position(|x| *x == id) {
+                        Some(i) => _ = sel.remove(i),
+                        None => sel.push(id),
+                    }
+                    cx.notify();
+                }
+                None => this.open_book(id, cx),
+            }))
             .child(
                 div()
                     .relative()
@@ -194,7 +216,23 @@ impl Fander {
                                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("Updating…")),
                         )
                     })
-                    .when(!updating, |d| {
+                    .when(selecting, |d| {
+                        d.when(picked, |d| d.child(div().absolute().inset_0().rounded(px(12.)).border_4().border_color(t.primary).bg(alpha(t.primary, 0.16))))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_2()
+                                    .left_2()
+                                    .size(px(28.))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .map(|d| if picked { d.bg(t.primary) } else { d.bg(alpha(t.bg, 0.86)).border_2().border_color(t.outline) })
+                                    .when(picked, |d| d.child(icon(icon::CHECK, 16., t.on_primary))),
+                            )
+                    })
+                    .when(!updating && !selecting, |d| {
                         d.child(
                             div()
                                 .absolute()
@@ -204,15 +242,19 @@ impl Fander {
                                 .gap_1()
                                 .opacity(0.)
                                 .group_hover("card", |s| s.opacity(1.))
+                                .child(action(("info", ix), icon::INFO, "About this story").on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.go(Page::Details(id), cx);
+                                })))
                                 .when_some(url, |d, url| {
                                     d.child(action(("upd", ix), icon::REFRESH, "Check for new chapters").on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.update_book(url.clone(), cx);
+                                        this.update_book(url.clone(), title.clone(), cx);
                                     })))
                                 })
-                                .child(action(("del", ix), icon::TRASH, "Delete").on_click(cx.listener(move |this, _, window, cx| {
+                                .child(action(("del", ix), icon::TRASH, "Delete").on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.delete_book(id, title.clone(), window, cx);
+                                    this.delete_books(vec![id], cx);
                                 }))),
                         )
                     }),
@@ -239,6 +281,57 @@ impl Fander {
                     ),
             )
             .child(div().flex().gap_1().mt_1().overflow_hidden().children(status).children(b.meta.tags.iter().take(2).map(|tag| chip(truncate(tag, 16), &t))))
+    }
+
+    /// Replaces the header while selecting: count, select all, and the bulk actions.
+    fn selection_bar(&self, sel: &[i64], shown: Vec<i64>, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let n = sel.len();
+        let all = shown.iter().all(|id| sel.contains(id));
+        let updatable: Vec<(String, String)> =
+            self.books.iter().filter(|b| sel.contains(&b.id)).filter_map(|b| Some((b.source_url.clone()?, b.meta.title.clone()))).collect();
+        let danger_hover = crate::theme::mix(t.danger_container, t.on_danger_container, 0.08);
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(px(72.))
+            .px_4()
+            .rounded(px(20.))
+            .bg(t.secondary_container)
+            .text_color(t.on_secondary_container)
+            .child(icon_button("sel-close", icon::CLOSE, &t).on_click(cx.listener(|this, _, _, cx| {
+                this.selected = None;
+                cx.notify();
+            })))
+            .child(div().flex_1().text_size(px(18.)).font_weight(FontWeight::BOLD).child(match n {
+                0 => "Select stories".to_string(),
+                1 => "1 selected".to_string(),
+                n => format!("{n} selected"),
+            }))
+            .child(text_button("sel-all", None, if all { "Select none" } else { "Select all" }, &t).on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(if all { vec![] } else { shown.clone() });
+                cx.notify();
+            })))
+            .when(!updatable.is_empty(), |d| {
+                d.child(outlined_button("sel-update", Some(icon::REFRESH), "Update", &t).on_click(cx.listener(move |this, _, _, cx| {
+                    for (url, title) in updatable.clone() {
+                        this.update_book(url, title, cx);
+                    }
+                    this.selected = None;
+                    this.notify_user("Updating in the background. Follow it in Activity.", false, cx);
+                })))
+            })
+            .when(n > 0, |d| {
+                let ids = sel.to_vec();
+                d.child(
+                    filled_button("sel-delete", None, "Delete", &t)
+                        .bg(t.danger_container)
+                        .text_color(t.on_danger_container)
+                        .hover(move |s| s.bg(danger_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete_books(ids.clone(), cx))),
+                )
+            })
     }
 
     fn empty_library(&self, cx: &mut Context<Self>) -> impl IntoElement {

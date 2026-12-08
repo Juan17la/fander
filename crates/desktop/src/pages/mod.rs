@@ -1,3 +1,5 @@
+pub mod activity;
+pub mod details;
 pub mod download;
 pub mod languages;
 pub mod library;

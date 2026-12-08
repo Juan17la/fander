@@ -540,11 +540,17 @@ impl Fander {
                 cx.notify();
             }
             if st.playing != n.current && st.playing.is_some() {
+                let prev = n.current.map(|i| n.map[i].0);
                 n.current = st.playing;
                 let (block, range) = n.map[st.playing.unwrap()].clone();
                 r.resume = Some(Spot { chapter: n.chapter, block, range });
-                if block != r.top_block() {
-                    r.list.scroll_to_reveal_item(block);
+                // Follow the voice a screen at a time (new paragraph goes to the top), but only while
+                // the reader is following it: if they scrolled away, leave the view where they put it.
+                let view = r.list.viewport_bounds();
+                let on_screen = |ix| r.list.bounds_for_item(ix).is_some_and(|b| b.intersects(&view));
+                let fits = r.list.bounds_for_item(block).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom());
+                if prev != Some(block) && prev.is_none_or(on_screen) && !fits {
+                    r.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
                 }
                 cx.notify();
             }
