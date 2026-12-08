@@ -1,4 +1,5 @@
-// Add story: paste a link -> look it up -> check the preview -> download into the library.
+// Add story: paste a link -> look it up -> check the preview -> download in the background
+// (Activity), so the next link can go in right away.
 // Port of crates/desktop/src/pages/download.rs, stacked for a phone.
 
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'activity.dart';
 import 'reader.dart';
 
 const _sites = ['Archive of Our Own', 'FanFiction.net', 'FictionPress', 'SpaceBattles', 'Sufficient Velocity', 'Royal Road'];
@@ -29,14 +31,9 @@ class _Found extends _State {
   final StoryPreview preview;
 }
 
-class _Added extends _State {
-  _Added(this.id);
-  final int id;
-}
-
 class AddStoryPage extends StatefulWidget {
-  const AddStoryPage({super.key, required this.onGoToLibrary});
-  final VoidCallback onGoToLibrary;
+  const AddStoryPage({super.key, required this.onGoToActivity});
+  final VoidCallback onGoToActivity;
 
   @override
   State<AddStoryPage> createState() => AddStoryPageState();
@@ -46,7 +43,6 @@ class AddStoryPageState extends State<AddStoryPage> {
   final _url = TextEditingController();
   final _focus = FocusNode();
   _State _state = _Idle();
-  bool _busy = false; // downloading the found story
 
   @override
   void dispose() {
@@ -57,7 +53,7 @@ class AddStoryPageState extends State<AddStoryPage> {
 
   /// A link shared from another app: fill it in and look it up right away.
   void lookUpShared(String url) {
-    if (_state is _Loading || _busy) return;
+    if (_state is _Loading) return;
     _url.text = url;
     _lookUp();
   }
@@ -82,18 +78,9 @@ class AddStoryPageState extends State<AddStoryPage> {
     }
   }
 
-  Future<void> _download(Lookup found) async {
-    if (_busy) return;
-    final app = AppScope.of(context);
-    setState(() => _busy = true);
-    try {
-      final id = await found.download();
-      await app.refreshBooks();
-      if (mounted) setState(() => _state = _Added(id));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Download failed: ${errorText(e)}')));
-    }
-    if (mounted) setState(() => _busy = false);
+  void _download(Lookup found, StoryPreview info) {
+    AppScope.of(context).startDownload(info.url, info.title, found: found);
+    _reset();
   }
 
   void _reset() => setState(() {
@@ -160,7 +147,16 @@ class AddStoryPageState extends State<AddStoryPage> {
   }
 
   Widget _body(Palette t) => switch (_state) {
-        _Idle() => _RecentDownloads(onOpen: _openBook),
+        _Idle() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (AppScope.of(context).jobs.where((j) => j.running).toList() case final running when running.isNotEmpty) ...[
+              Row(children: [
+                const Expanded(child: SectionHeading('Downloading')),
+                TextButton(onPressed: widget.onGoToActivity, child: const Text('See all activity')),
+              ]),
+              JobList(running),
+            ],
+            _RecentDownloads(onOpen: _openBook),
+          ]),
         _Loading() => const _PreviewSkeleton(),
         _Failed(:final message) => Container(
             padding: const EdgeInsets.all(20),
@@ -177,26 +173,7 @@ class AddStoryPageState extends State<AddStoryPage> {
               ),
             ]),
           ),
-        _Found(:final lookup, :final preview) => _Preview(info: preview, busy: _busy, onDownload: () => _download(lookup), onClear: _reset),
-        _Added(:final id) => Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
-            child: Column(children: [
-              AppIcon(Ic.checkCircle, size: 44, color: t.primary),
-              const SizedBox(height: 12),
-              Text('Added to your library', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(onPressed: () => _openBook(id), icon: AppIcon(Ic.bookOpen, size: 20, color: t.onPrimary), label: const Text('Start reading')),
-              ),
-              const SizedBox(height: 8),
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                TextButton(onPressed: _reset, child: const Text('Add another')),
-                TextButton(onPressed: widget.onGoToLibrary, child: const Text('Go to library')),
-              ]),
-            ]),
-          ),
+        _Found(:final lookup, :final preview) => _Preview(info: preview, busy: AppScope.of(context).isDownloading(preview.url), onDownload: () => _download(lookup, preview), onClear: _reset),
       };
 }
 
@@ -269,11 +246,7 @@ class _Preview extends StatelessWidget {
             label: Text(busy ? 'Downloading…' : existing ? 'Update in library' : 'Download to library'),
           ),
         ),
-        if (busy) ...[
-          const SizedBox(height: 12),
-          ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(minHeight: 4, color: t.primary, backgroundColor: t.surfaceTop)),
-        ] else
-          Center(child: TextButton(onPressed: onClear, child: const Text('Clear'))),
+        Center(child: TextButton(onPressed: onClear, child: const Text('Clear'))),
       ]),
     );
   }
