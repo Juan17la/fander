@@ -69,6 +69,23 @@ class _ReaderPageState extends State<_Reader> {
   bool _barHidden = false; // read-aloud off: progress bar hides after a few idle seconds, a tap brings it back
   (int, int) _saved = (-1, -1);
 
+  // Reading time (desktop's `log_reading`): logged every 30 s while the page moved in the last
+  // 5 minutes (in the foreground) or read-aloud is playing.
+  Timer? _beatTimer;
+  var _beat = DateTime.now(), _activeAt = DateTime.now();
+
+  void _logReading() {
+    final now = DateTime.now();
+    final secs = now.difference(_beat).inSeconds.clamp(0, 30);
+    _beat = now;
+    final n = _nar;
+    final listening = n != null && n.speaking && !n.paused;
+    final foreground = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (secs > 0 && (listening || (foreground && now.difference(_activeAt) < const Duration(minutes: 5)))) {
+      logReading(id: widget.entry.id, seconds: secs);
+    }
+  }
+
   // Translation (desktop's `Translation`): the chapter on screen, translated a few blocks at a time.
   String? _lang; // language the book is written in, if recognized
   String? _to; // translating into; null shows the original
@@ -94,6 +111,7 @@ class _ReaderPageState extends State<_Reader> {
     super.initState();
     _open();
     _showBar();
+    _beatTimer = Timer.periodic(const Duration(seconds: 30), (_) => _logReading());
   }
 
   void _showBar() {
@@ -162,6 +180,7 @@ class _ReaderPageState extends State<_Reader> {
     final pos = (_chapter, _topBlock);
     if (pos == _saved) return;
     _saved = pos;
+    _activeAt = DateTime.now();
     setProgress(id: widget.entry.id, chapter: pos.$1, block: pos.$2, progress: _progress);
   }
 
@@ -554,6 +573,8 @@ class _ReaderPageState extends State<_Reader> {
     _saveTimer?.cancel();
     _barTimer?.cancel();
     _trPoll?.cancel();
+    _beatTimer?.cancel();
+    _logReading();
     releaseVoice(); // stops, and frees the ~400 MB voice model until the next book opens
     releaseTranslator(); // and the ~300 MB translation model
     media.controls = null;

@@ -148,24 +148,44 @@ pub fn look_up(url: String) -> Result<Lookup> {
     Ok(Lookup { info: source::fetch_info(&url, ao3_cookie().as_deref())? })
 }
 
+fn preview_of(i: &source::StoryInfo) -> StoryPreview {
+    StoryPreview {
+        url: i.url.clone(),
+        site: i.site.clone(),
+        title: i.title.clone(),
+        author: i.author.clone(),
+        summary: i.summary.clone(),
+        fandoms: i.fandoms.clone(),
+        tags: i.tags.clone(),
+        rating: i.rating.clone(),
+        words: i.words as i64,
+        chapters: i.chapters.clone(),
+        status: i.status.clone(),
+        existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
+    }
+}
+
+// ---------- find stories (AO3 search) ----------
+
+pub struct SearchResults {
+    /// Add one with `add_from_url(url)`.
+    pub works: Vec<StoryPreview>,
+    pub total: i64,
+    pub has_more: bool,
+}
+
+/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
+/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
+pub fn search_ao3(words: String, fandom: String, tags: String, rating: String, complete_only: bool, sort: String, page: u32) -> Result<SearchResults> {
+    let q = source::Ao3Search { words, fandom, tags, rating, complete_only, sort, page };
+    let r = source::search_ao3(&q, ao3_cookie().as_deref())?;
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+}
+
 impl Lookup {
     #[frb(sync)]
     pub fn preview(&self) -> StoryPreview {
-        let i = &self.info;
-        StoryPreview {
-            url: i.url.clone(),
-            site: i.site.clone(),
-            title: i.title.clone(),
-            author: i.author.clone(),
-            summary: i.summary.clone(),
-            fandoms: i.fandoms.clone(),
-            tags: i.tags.clone(),
-            rating: i.rating.clone(),
-            words: i.words as i64,
-            chapters: i.chapters.clone(),
-            status: i.status.clone(),
-            existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
-        }
+        preview_of(&self.info)
     }
 
     /// Downloads and stores the story; returns the book id.
@@ -173,6 +193,30 @@ impl Lookup {
         let inc = library::Incoming::from_info(&self.info, ao3_cookie().as_deref())?;
         with_lib(|lib| lib.add(inc))
     }
+}
+
+// ---------- Wi-Fi sync with the computer ----------
+
+pub struct SyncReport {
+    pub received: u32,
+    pub sent: u32,
+    pub positions: u32,
+    pub removed: u32,
+}
+
+/// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
+/// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
+/// "phone" or "computer" makes both match that device's library.
+pub fn sync_with_computer(code: String, address: String, keep: String) -> Result<SyncReport> {
+    use fander_core::sync::Mode;
+    let lib = LIBRARY.get().context("library not opened")?;
+    let mode = match keep.as_str() {
+        "phone" => Mode::KeepThis,
+        "computer" => Mode::KeepOther,
+        _ => Mode::Merge,
+    };
+    let r = fander_core::sync::sync_with(lib, &code, Some(address.as_str()).filter(|a| !a.trim().is_empty()), mode)?;
+    Ok(SyncReport { received: r.received as u32, sent: r.sent as u32, positions: r.positions as u32, removed: r.removed as u32 })
 }
 
 // ---------- reading ----------
@@ -556,4 +600,58 @@ mod tests {
         assert_eq!(from_second[0].text, "Second one.");
         assert_eq!((from_second[0].span.start, from_second[0].span.end), (13, 24));
     }
+}
+
+// ---------- reading stats and Rewind ----------
+
+/// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
+pub struct Slide {
+    pub kicker: String,
+    pub big: String,
+    pub caption: String,
+    pub list: Vec<SlideRow>,
+    pub bars: Vec<SlideBar>,
+}
+
+pub struct SlideRow {
+    pub name: String,
+    pub value: String,
+}
+
+pub struct SlideBar {
+    pub label: String,
+    pub value: f32,
+}
+
+/// Called by the reader every half minute while the user is reading.
+pub fn log_reading(id: i64, seconds: i64) -> Result<()> {
+    with_lib(|lib| lib.log_reading(id, seconds))
+}
+
+pub fn reading_years() -> Result<Vec<i32>> {
+    with_lib(|lib| lib.reading_years())
+}
+
+/// The cards for `year`; `rewind` adds Rewind's opening and closing cards.
+pub fn reading_slides(year: i32, rewind: bool) -> Result<Vec<Slide>> {
+    let st = with_lib(|lib| lib.year_stats(year))?;
+    Ok(fander_core::stats::slides(&st, rewind)
+        .into_iter()
+        .map(|s| Slide {
+            kicker: s.kicker,
+            big: s.big,
+            caption: s.caption,
+            list: s.list.into_iter().map(|(name, value)| SlideRow { name, value }).collect(),
+            bars: s.bars.into_iter().map(|(label, value)| SlideBar { label, value }).collect(),
+        })
+        .collect())
+}
+
+/// Last year's Rewind, to show once in January.
+pub fn rewind_due() -> Result<Option<i32>> {
+    with_lib(|lib| lib.rewind_due())
+}
+
+pub fn mark_rewind_seen(year: i32) -> Result<()> {
+    with_lib(|lib| lib.mark_rewind_seen(year))
 }

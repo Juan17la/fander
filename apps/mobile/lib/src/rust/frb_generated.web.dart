@@ -90,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -138,7 +141,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Slide> dco_decode_list_slide(dynamic raw);
+
+  @protected
+  List<SlideBar> dco_decode_list_slide_bar(dynamic raw);
+
+  @protected
+  List<SlideRow> dco_decode_list_slide_row(dynamic raw);
+
+  @protected
   List<Span> dco_decode_list_span(dynamic raw);
+
+  @protected
+  List<StoryPreview> dco_decode_list_story_preview(dynamic raw);
 
   @protected
   List<StyledSpan> dco_decode_list_styled_span(dynamic raw);
@@ -153,10 +168,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  SearchResults dco_decode_search_results(dynamic raw);
+
+  @protected
+  Slide dco_decode_slide(dynamic raw);
+
+  @protected
+  SlideBar dco_decode_slide_bar(dynamic raw);
+
+  @protected
+  SlideRow dco_decode_slide_row(dynamic raw);
 
   @protected
   Span dco_decode_span(dynamic raw);
@@ -169,6 +199,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyledSpan dco_decode_styled_span(dynamic raw);
+
+  @protected
+  SyncReport dco_decode_sync_report(dynamic raw);
 
   @protected
   TranslateState dco_decode_translate_state(dynamic raw);
@@ -248,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -298,7 +334,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<Slide> sse_decode_list_slide(SseDeserializer deserializer);
+
+  @protected
+  List<SlideBar> sse_decode_list_slide_bar(SseDeserializer deserializer);
+
+  @protected
+  List<SlideRow> sse_decode_list_slide_row(SseDeserializer deserializer);
+
+  @protected
   List<Span> sse_decode_list_span(SseDeserializer deserializer);
+
+  @protected
+  List<StoryPreview> sse_decode_list_story_preview(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<StyledSpan> sse_decode_list_styled_span(SseDeserializer deserializer);
@@ -313,10 +363,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  SearchResults sse_decode_search_results(SseDeserializer deserializer);
+
+  @protected
+  Slide sse_decode_slide(SseDeserializer deserializer);
+
+  @protected
+  SlideBar sse_decode_slide_bar(SseDeserializer deserializer);
+
+  @protected
+  SlideRow sse_decode_slide_row(SseDeserializer deserializer);
 
   @protected
   Span sse_decode_span(SseDeserializer deserializer);
@@ -329,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StyledSpan sse_decode_styled_span(SseDeserializer deserializer);
+
+  @protected
+  SyncReport sse_decode_sync_report(SseDeserializer deserializer);
 
   @protected
   TranslateState sse_decode_translate_state(SseDeserializer deserializer);
@@ -418,6 +486,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -490,7 +561,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_slide(List<Slide> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_slide_bar(List<SlideBar> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_slide_row(List<SlideRow> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_span(List<Span> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_story_preview(
+    List<StoryPreview> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_styled_span(
@@ -508,6 +594,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -515,6 +604,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_results(SearchResults self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_slide(Slide self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_slide_bar(SlideBar self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_slide_row(SlideRow self, SseSerializer serializer);
 
   @protected
   void sse_encode_span(Span self, SseSerializer serializer);
@@ -527,6 +628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_styled_span(StyledSpan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_report(SyncReport self, SseSerializer serializer);
 
   @protected
   void sse_encode_translate_state(

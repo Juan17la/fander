@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `shown`, `texts`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `texts`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -47,6 +47,39 @@ Future<PlatformInt64> addFromUrl({required String url}) =>
 
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
+
+/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
+/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
+Future<SearchResults> searchAo3({
+  required String words,
+  required String fandom,
+  required String tags,
+  required String rating,
+  required bool completeOnly,
+  required String sort,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderSearchAo3(
+  words: words,
+  fandom: fandom,
+  tags: tags,
+  rating: rating,
+  completeOnly: completeOnly,
+  sort: sort,
+  page: page,
+);
+
+/// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
+/// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
+/// "phone" or "computer" makes both match that device's library.
+Future<SyncReport> syncWithComputer({
+  required String code,
+  required String address,
+  required String keep,
+}) => RustLib.instance.api.crateApiFanderSyncWithComputer(
+  code: code,
+  address: address,
+  keep: keep,
+);
 
 /// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
 Future<Book> openBook({required String path, required String title}) =>
@@ -149,6 +182,28 @@ Future<void> releaseVoice() =>
 
 /// Polled by the UI (like the desktop) to move the sentence highlight.
 SpeakState speakState() => RustLib.instance.api.crateApiFanderSpeakState();
+
+/// Called by the reader every half minute while the user is reading.
+Future<void> logReading({
+  required PlatformInt64 id,
+  required PlatformInt64 seconds,
+}) => RustLib.instance.api.crateApiFanderLogReading(id: id, seconds: seconds);
+
+Future<Int32List> readingYears() =>
+    RustLib.instance.api.crateApiFanderReadingYears();
+
+/// The cards for `year`; `rewind` adds Rewind's opening and closing cards.
+Future<List<Slide>> readingSlides({required int year, required bool rewind}) =>
+    RustLib.instance.api.crateApiFanderReadingSlides(
+      year: year,
+      rewind: rewind,
+    );
+
+/// Last year's Rewind, to show once in January.
+Future<int?> rewindDue() => RustLib.instance.api.crateApiFanderRewindDue();
+
+Future<void> markRewindSeen({required int year}) =>
+    RustLib.instance.api.crateApiFanderMarkRewindSeen(year: year);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Book>>
 abstract class Book implements RustOpaqueInterface {
@@ -373,6 +428,103 @@ class NarrationItem {
           text == other.text;
 }
 
+class SearchResults {
+  /// Add one with `add_from_url(url)`.
+  final List<StoryPreview> works;
+  final PlatformInt64 total;
+  final bool hasMore;
+
+  const SearchResults({
+    required this.works,
+    required this.total,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode => works.hashCode ^ total.hashCode ^ hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResults &&
+          runtimeType == other.runtimeType &&
+          works == other.works &&
+          total == other.total &&
+          hasMore == other.hasMore;
+}
+
+/// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
+class Slide {
+  final String kicker;
+  final String big;
+  final String caption;
+  final List<SlideRow> list;
+  final List<SlideBar> bars;
+
+  const Slide({
+    required this.kicker,
+    required this.big,
+    required this.caption,
+    required this.list,
+    required this.bars,
+  });
+
+  @override
+  int get hashCode =>
+      kicker.hashCode ^
+      big.hashCode ^
+      caption.hashCode ^
+      list.hashCode ^
+      bars.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Slide &&
+          runtimeType == other.runtimeType &&
+          kicker == other.kicker &&
+          big == other.big &&
+          caption == other.caption &&
+          list == other.list &&
+          bars == other.bars;
+}
+
+class SlideBar {
+  final String label;
+  final double value;
+
+  const SlideBar({required this.label, required this.value});
+
+  @override
+  int get hashCode => label.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SlideBar &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          value == other.value;
+}
+
+class SlideRow {
+  final String name;
+  final String value;
+
+  const SlideRow({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SlideRow &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
+}
+
 /// Half-open UTF-16 range.
 class Span {
   final int start;
@@ -514,6 +666,34 @@ class StyledSpan {
           span == other.span &&
           bold == other.bold &&
           italic == other.italic;
+}
+
+class SyncReport {
+  final int received;
+  final int sent;
+  final int positions;
+  final int removed;
+
+  const SyncReport({
+    required this.received,
+    required this.sent,
+    required this.positions,
+    required this.removed,
+  });
+
+  @override
+  int get hashCode =>
+      received.hashCode ^ sent.hashCode ^ positions.hashCode ^ removed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncReport &&
+          runtimeType == other.runtimeType &&
+          received == other.received &&
+          sent == other.sent &&
+          positions == other.positions &&
+          removed == other.removed;
 }
 
 class TranslateState {

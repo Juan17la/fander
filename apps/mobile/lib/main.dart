@@ -6,9 +6,11 @@ import 'media.dart';
 import 'share.dart';
 import 'pages/activity.dart';
 import 'pages/add_story.dart';
+import 'pages/find.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
+import 'pages/stats.dart';
 import 'src/rust/api/fander.dart';
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
@@ -67,7 +69,10 @@ class ShellState extends State<Shell> {
     super.initState();
     incomingLink.addListener(_openSharedLink);
     // A link shared before the shell existed (app launched by the share, or during onboarding).
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openSharedLink());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openSharedLink();
+      showRewindIfDue(context); // every January, last year's Rewind, once
+    });
   }
 
   @override
@@ -103,7 +108,8 @@ class ShellState extends State<Shell> {
         bottom: false,
         child: IndexedStack(index: _tab, children: [
           LibraryPage(onAddStory: () => goTo(1)),
-          AddStoryPage(key: _addStory, onGoToActivity: () => goTo(2)),
+          AddStoryPage(key: _addStory, onGoToActivity: () => goTo(3)),
+          const FindPage(),
           ActivityPage(onAddStory: () => goTo(1)),
           const SettingsPage(),
         ]),
@@ -114,6 +120,7 @@ class ShellState extends State<Shell> {
         destinations: [
           dest(Ic.books, Ic.booksFill, 'Library'),
           dest(Ic.download, Ic.downloadFill, 'Add story'),
+          dest(Ic.search, Ic.search, 'Find'),
           dest(Ic.pulse, Ic.pulse, 'Activity', count: running),
           dest(Ic.gear, Ic.gearFill, 'Settings'),
         ],
