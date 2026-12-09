@@ -68,6 +68,16 @@ Future<SearchResults> searchAo3({
   page: page,
 );
 
+/// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
+/// `address` is optional (found over Wi-Fi when empty).
+Future<SyncReport> syncWithComputer({
+  required String code,
+  required String address,
+}) => RustLib.instance.api.crateApiFanderSyncWithComputer(
+  code: code,
+  address: address,
+);
+
 /// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
 Future<Book> openBook({required String path, required String title}) =>
     RustLib.instance.api.crateApiFanderOpenBook(path: path, title: title);
@@ -559,6 +569,34 @@ class StyledSpan {
           span == other.span &&
           bold == other.bold &&
           italic == other.italic;
+}
+
+class SyncReport {
+  final int received;
+  final int sent;
+  final int positions;
+  final int removed;
+
+  const SyncReport({
+    required this.received,
+    required this.sent,
+    required this.positions,
+    required this.removed,
+  });
+
+  @override
+  int get hashCode =>
+      received.hashCode ^ sent.hashCode ^ positions.hashCode ^ removed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncReport &&
+          runtimeType == other.runtimeType &&
+          received == other.received &&
+          sent == other.sent &&
+          positions == other.positions &&
+          removed == other.removed;
 }
 
 class TranslateState {

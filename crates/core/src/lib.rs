@@ -6,5 +6,6 @@ pub mod library;
 mod marian;
 pub mod paths;
 pub mod source;
+pub mod sync;
 pub mod translate;
 pub mod tts;

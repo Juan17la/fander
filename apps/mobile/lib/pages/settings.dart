@@ -259,6 +259,7 @@ class _SettingsPageState extends State<SettingsPage> {
             field(_cookie, '_otwarchive_session value', _saveCookie, secret: true),
           ]),
         ]),
+        const _Section('Sync with computer', Ic.refresh, [_SyncBlock()]),
         _Section('Storage', Ic.folder, [
           _Block(children: [
             _RowText('Library folder', '${dataDir()}  ·  ${app.books.length} ${app.books.length == 1 ? 'story' : 'stories'}'),
@@ -365,6 +366,95 @@ class _Swatches extends StatelessWidget {
             ),
           ),
         ),
+    ]);
+  }
+}
+
+/// Wi-Fi sync: enter the code the computer shows (its Settings > Sync with your phone).
+class _SyncBlock extends StatefulWidget {
+  const _SyncBlock();
+
+  @override
+  State<_SyncBlock> createState() => _SyncBlockState();
+}
+
+class _SyncBlockState extends State<_SyncBlock> {
+  final _code = TextEditingController(), _address = TextEditingController();
+  bool _busy = false, _askAddress = false;
+  String? _result, _error;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _address.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sync() async {
+    if (_busy || _code.text.trim().isEmpty) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _busy = true;
+      _result = _error = null;
+    });
+    try {
+      final r = await syncWithComputer(code: _code.text, address: _address.text);
+      final parts = [
+        if (r.received > 0) '${r.received} received',
+        if (r.sent > 0) '${r.sent} sent',
+        if (r.positions > 0) '${r.positions} reading ${r.positions == 1 ? 'position' : 'positions'} updated',
+        if (r.removed > 0) '${r.removed} removed',
+      ];
+      _result = parts.isEmpty ? 'Already in sync.' : 'Synced: ${parts.join(', ')}.';
+      if (mounted) await AppScope.of(context).refreshBooks();
+    } catch (e) {
+      _error = errorText(e);
+      // Discovery failed (router blocks broadcasts): offer the address the computer shows.
+      if (_error!.contains("Couldn't find")) _askAddress = true;
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return _Block(children: [
+      const _RowText('Wi-Fi sync',
+          'Copy stories and reading positions between this phone and your computer over Wi-Fi. Nothing goes to the cloud. '
+              'On the computer, open Settings > Sync with your phone and press Start to see the code.'),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _code,
+        enabled: !_busy,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(hintText: 'Code from your computer', isDense: true),
+        onSubmitted: (_) => _sync(),
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+      ),
+      if (_askAddress) ...[
+        const SizedBox(height: 8),
+        TextField(
+          controller: _address,
+          enabled: !_busy,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(hintText: "Computer's address, e.g. 192.168.1.20", isDense: true),
+          onSubmitted: (_) => _sync(),
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+        ),
+      ],
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: _busy ? null : _sync,
+          icon: _busy
+              ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.muted))
+              : AppIcon(Ic.refresh, size: 18, color: t.onPrimary),
+          label: Text(_busy ? 'Syncing…' : 'Sync now'),
+        ),
+      ),
+      if (_result case final r?) ...[const SizedBox(height: 10), Text(r, style: TextStyle(fontSize: 14, color: t.text))],
+      if (_error case final e?) ...[const SizedBox(height: 10), Text(e, style: TextStyle(fontSize: 14, color: t.onDangerContainer))],
     ]);
   }
 }

@@ -78,6 +78,8 @@ pub struct Fander {
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
     pub(crate) confirm: Option<Confirm>,
+    /// Wi-Fi sync server while Settings > Sync is on, and how many syncs it has seen.
+    pub(crate) sync: Option<(fander_core::sync::Server, u32)>,
     /// Whether the OS is in dark mode (for the System theme).
     pub(crate) system_dark: bool,
     /// OS media controls (None if the system offers none).
@@ -135,6 +137,7 @@ impl Fander {
             jobs: vec![],
             selected: None,
             confirm: None,
+            sync: None,
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -368,6 +371,7 @@ impl Fander {
         }
         self.tick_reader(cx);
         self.tick_media(cx);
+        self.tick_sync(cx);
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
