@@ -36,6 +36,8 @@ pub enum Page {
     Find,
     Activity,
     Settings,
+    /// "Your reading": stats per year, and Rewind.
+    Stats,
     /// About one story: summary, tags, stats.
     Details(i64),
 }
@@ -78,6 +80,9 @@ pub struct Fander {
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
     pub(crate) confirm: Option<Confirm>,
+    pub(crate) stats: pages::stats::StatsState,
+    /// Rewind playing over everything (the yearly recap).
+    pub(crate) rewind: Option<pages::stats::Rewind>,
     /// Wi-Fi sync server while Settings > Sync is on, and how many syncs it has seen.
     pub(crate) sync: Option<(fander_core::sync::Server, u32)>,
     /// Whether the OS is in dark mode (for the System theme).
@@ -138,6 +143,8 @@ impl Fander {
             selected: None,
             confirm: None,
             sync: None,
+            stats: Default::default(),
+            rewind: None,
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -145,6 +152,14 @@ impl Fander {
             _appearance: appearance,
         };
         app.refresh();
+        // Every January, last year's Rewind opens once (after onboarding).
+        let due = app.lib.lock().unwrap().rewind_due();
+        if app.prefs.onboarded
+            && let Ok(Some(year)) = due
+        {
+            let _ = app.lib.lock().unwrap().mark_rewind_seen(year);
+            app.open_rewind(year, cx);
+        }
         // Dev-only: open a page directly (screenshots / UI work). e.g. FANDER_DEV_PAGE=reader
         #[cfg(debug_assertions)]
         if let Ok(page) = std::env::var("FANDER_DEV_PAGE") {
@@ -153,6 +168,11 @@ impl Fander {
                 "download" => app.page = Page::Download,
                 "find" => app.page = Page::Find,
                 "settings" => app.page = Page::Settings,
+                "stats" => app.open_stats(None, cx),
+                "rewind" => {
+                    let y = app.lib.lock().unwrap().this_year().unwrap_or_default();
+                    app.open_rewind(y, cx);
+                }
                 "onboarding" => app.page = Page::Onboarding,
                 "opening" => app.opening = Some("Harry Potter and the Methods of Rationality".into()),
                 "lookup" => {
@@ -381,7 +401,7 @@ impl Fander {
         let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
         let nav = |id, ic, ic_sel, label, page: Page, this: &Self, cx: &mut Context<Self>| {
-            nav_item(id, ic, ic_sel, label, this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))), &t).on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+            nav_item(id, ic, ic_sel, label, this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))), &t).on_click(cx.listener(move |this, _, _, cx| if page == Page::Stats { this.open_stats(None, cx) } else { this.go(page, cx) }))
         };
 
         div()
@@ -414,6 +434,7 @@ impl Fander {
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
                         d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
                     }))
+                    .child(nav("nav-stats", icon::SPARKLE, icon::SPARKLE, "Your reading", Page::Stats, self, cx))
                     .child(nav("nav-set", icon::SETTINGS, icon::SETTINGS_FILL, "Settings", Page::Settings, self, cx)),
             )
             .child(div().flex_1())
@@ -555,6 +576,7 @@ impl Render for Fander {
                 Page::Find => self.render_find(cx).into_any_element(),
                 Page::Activity => self.render_activity(cx).into_any_element(),
                 Page::Settings => self.render_settings(cx).into_any_element(),
+                Page::Stats => self.render_stats(cx).into_any_element(),
                 Page::Details(id) => self.render_details(id, cx).into_any_element(),
                 _ => self.render_library(cx).into_any_element(),
             };
@@ -563,6 +585,7 @@ impl Render for Fander {
                 Page::Find => "page-find".into(),
                 Page::Activity => "page-act".into(),
                 Page::Settings => "page-set".into(),
+                Page::Stats => ("page-stats", self.stats.year as usize).into(),
                 Page::Details(id) => ("page-info", id as usize).into(),
                 _ => "page-lib".into(),
             };
@@ -581,6 +604,13 @@ impl Render for Fander {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
+                "escape" if this.rewind.is_some() => {
+                    this.rewind = None;
+                    cx.notify();
+                }
+                "right" | "space" | "enter" if this.rewind.is_some() => this.rewind_step(1, cx),
+                "left" if this.rewind.is_some() => this.rewind_step(-1, cx),
+                _ if this.rewind.is_some() => {}
                 "escape" if this.confirm.is_some() => this.answer(false, cx),
                 "enter" if this.confirm.is_some() => this.answer(true, cx),
                 _ if this.confirm.is_some() => {}
@@ -599,6 +629,7 @@ impl Render for Fander {
             .flex_col()
             .children(csd.map(|_| self.render_titlebar(window, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .children(self.render_rewind(cx))
             .children(self.render_confirm(cx))
             .children(self.render_toast())
             .when(csd.is_some_and(|tiling| !tiling.is_tiled()), |d| d.children(resize_edges()))

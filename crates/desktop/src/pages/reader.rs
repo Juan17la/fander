@@ -51,7 +51,14 @@ pub struct Reader {
     bar_until: Instant,
     bar_hidden: bool,
     pub panel: Panel,
+    /// Reading time: last time logged, and last time the reader moved (scrolled or turned a page).
+    beat: Instant,
+    active_at: Instant,
 }
+
+/// Reading time is logged in beats; with no scrolling or read-aloud for `IDLE`, it stops counting.
+const BEAT: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// How long the progress bar stays after the mouse stops (read-aloud off only).
 const BAR_IDLE: Duration = Duration::from_secs(3);
@@ -143,6 +150,8 @@ impl Fander {
                         bar_until: Instant::now() + BAR_IDLE,
                         bar_hidden: false,
                         panel: Panel::None,
+                        beat: Instant::now(),
+                        active_at: Instant::now(),
                     };
                     r.go_to(entry.chapter as usize, entry.block as usize);
                     this.reader = Some(r);
@@ -163,6 +172,7 @@ impl Fander {
         self.speaker.stop();
         self.translator.unload();
         self.save_progress();
+        self.log_reading(true);
         self.reader = None;
         self.refresh();
         cx.notify();
@@ -173,6 +183,7 @@ impl Fander {
         let pos = (r.chapter, r.top_block());
         if pos != r.saved {
             r.saved = pos;
+            r.active_at = Instant::now();
             let _ = self.lib.lock().unwrap().set_progress(r.id, pos.0, pos.1, r.progress());
         }
     }
@@ -498,8 +509,23 @@ impl Fander {
         }
     }
 
+    /// Logs the time since the last beat if the user is reading (`now`: also a partial beat, on close).
+    fn log_reading(&mut self, now: bool) {
+        let Some(r) = self.reader.as_mut() else { return };
+        let elapsed = r.beat.elapsed();
+        if elapsed < BEAT && !now {
+            return;
+        }
+        r.beat = Instant::now();
+        let listening = r.narration.as_ref().is_some_and(|n| n.speaking && !n.paused);
+        if listening || r.active_at.elapsed() < IDLE {
+            let _ = self.lib.lock().unwrap().log_reading(r.id, elapsed.as_secs().min(BEAT.as_secs()) as i64);
+        }
+    }
+
     pub(crate) fn tick_reader(&mut self, cx: &mut Context<Self>) {
         self.tick_translation(cx);
+        self.log_reading(false);
         let auto_continue = self.prefs.auto_continue;
         let Some(r) = self.reader.as_mut() else { return };
         if !r.bar_hidden && Instant::now() >= r.bar_until {

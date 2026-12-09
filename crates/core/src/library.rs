@@ -113,7 +113,7 @@ impl Incoming {
 }
 
 pub struct Library {
-    db: Connection,
+    pub(crate) db: Connection,
     books_dir: PathBuf,
 }
 
@@ -166,6 +166,7 @@ impl Library {
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
+        db.execute_batch(crate::stats::SCHEMA)?;
         std::fs::create_dir_all(&books_dir)?;
         Ok(Self { db, books_dir })
     }
