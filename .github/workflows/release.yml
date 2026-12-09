@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build Windows, macOS and the Linux AppImage
+# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build Windows, macOS, the Linux AppImage and the Android APK
 # and publish a GitHub release whose notes are that version's section of CHANGELOG.md.
 # The website's download buttons pick these files by name (website/js/pick.js).
 on:
@@ -11,6 +11,9 @@ permissions:
   contents: write
 
 jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
   # Tests already ran on the push to develop/main; this only builds.
   desktop:
     strategy:
@@ -69,7 +72,7 @@ jobs:
           name: fander-linux-appimage
           path: '*.AppImage'
   publish:
-    needs: [desktop, appimage]
+    needs: [desktop, android, appimage]
     runs-on: macos-latest # for lipo: one macOS binary for Apple Silicon and Intel
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +111,7 @@ jobs:
           ln -s /Applications dmg/Applications
           # Fixed size: hdiutil's own estimate runs out of space on CI runners. UDZO compresses the unused space away.
           hdiutil create -volname Fander -srcfolder dmg -size 400m -format UDZO "out/fander-$TAG-macos-universal.dmg"
+          cp dist/fander-android-arm64/app-release.apk "out/fander-$TAG-android-arm64.apk"
           # Release notes: this version's section of CHANGELOG.md (heading "## 0.2.0 ..."), else GitHub's generated list.
           awk -v v="## ${TAG#v} " 'index($0, v) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > notes.md
           if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
