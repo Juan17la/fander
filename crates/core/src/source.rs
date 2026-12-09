@@ -55,8 +55,19 @@ pub struct StoryInfo {
     download_url: String,
 }
 
+/// One shared agent: keeps connections (and TLS) alive between lookup, download and search.
 fn agent() -> Agent {
-    Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(300))).build().into()
+    static AGENT: std::sync::OnceLock<Agent> = std::sync::OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_connect(Some(Duration::from_secs(20)))
+                .timeout_global(Some(Duration::from_secs(300)))
+                .build()
+                .into()
+        })
+        .clone()
 }
 
 /// Looks a story up without downloading the book.
@@ -148,6 +159,111 @@ fn parse_ao3(page: &str) -> Option<StoryInfo> {
     })
 }
 
+/// AO3 work search filters. Empty fields are left out.
+#[derive(Debug, Clone, Default)]
+pub struct Ao3Search {
+    /// Free text: titles, summaries, authors, tags.
+    pub words: String,
+    pub fandom: String,
+    /// Comma-separated tags of any kind (characters, relationships, freeforms).
+    pub tags: String,
+    /// AO3 rating id: "10" General, "11" Teen, "12" Mature, "13" Explicit, "9" Not Rated; empty = any.
+    pub rating: String,
+    pub complete_only: bool,
+    /// AO3 sort column: "_score", "kudos_count", "revised_at", "word_count", "hits".
+    pub sort: String,
+    /// 1-based.
+    pub page: u32,
+}
+
+/// One page of AO3 search results.
+#[derive(Debug, Clone, Default)]
+pub struct SearchPage {
+    /// Lookups without a download link: add them with `fetch_info` on `url`.
+    pub works: Vec<StoryInfo>,
+    pub total: u64,
+    pub has_more: bool,
+}
+
+/// Searches AO3 (20 works per page). AO3 itself takes 10-40 s per page.
+pub fn search_ao3(q: &Ao3Search, ao3_cookie: Option<&str>) -> Result<SearchPage> {
+    let page = String::from_utf8_lossy(&get(&agent(), &ao3_search_url(q), ao3_cookie)?).into_owned();
+    Ok(parse_ao3_search(&page))
+}
+
+fn ao3_search_url(q: &Ao3Search) -> String {
+    let enc = |v: &str| v.trim().bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        b' ' => "+".into(),
+        _ => format!("%{b:02X}"),
+    }).collect::<String>();
+    let mut url = format!("https://archiveofourown.org/works/search?view_adult=true&page={}", q.page.max(1));
+    let sort = if q.sort.is_empty() { "_score" } else { &q.sort };
+    for (key, val) in [
+        ("query", q.words.as_str()),
+        ("fandom_names", &q.fandom),
+        ("other_tag_names", &q.tags),
+        ("rating_ids", &q.rating),
+        ("complete", if q.complete_only { "T" } else { "" }),
+        ("sort_column", sort),
+    ] {
+        if !val.trim().is_empty() {
+            url += &format!("&work_search%5B{key}%5D={}", enc(val));
+        }
+    }
+    url
+}
+
+fn parse_ao3_search(page: &str) -> SearchPage {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let works = doc
+        .select(&sel("li.work.blurb"))
+        .filter_map(|w| {
+            let one = |s: &str| w.select(&sel(s)).next().map(clean).unwrap_or_default();
+            let all = |s: &str| w.select(&sel(s)).map(clean).collect::<Vec<_>>();
+            let link = w.select(&sel("h4.heading a[href^='/works/']")).next()?;
+            let id = link.value().attr("href")?.trim_start_matches("/works/").split(|c: char| !c.is_ascii_digit()).next()?.to_string();
+            let chapters = one("dd.chapters");
+            let mut tags = all("li.relationships a.tag");
+            tags.extend(all("li.characters a.tag"));
+            tags.extend(all("li.freeforms a.tag"));
+            Some(StoryInfo {
+                url: format!("https://archiveofourown.org/works/{id}"),
+                site: "Archive of Our Own".into(),
+                title: clean(link),
+                author: all("h4.heading a[rel=author]").join(", "),
+                summary: w
+                    .select(&sel("blockquote.summary p"))
+                    .map(clean)
+                    .filter(|p| !p.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                fandoms: all("h5.fandoms a.tag"),
+                tags,
+                rating: w.select(&sel("span.rating")).next().and_then(|e| e.value().attr("title")).unwrap_or("").into(),
+                words: one("dd.words").replace([',', ' '], "").parse().unwrap_or(0),
+                status: match chapters.split_once('/') {
+                    Some((done, total)) if done.trim() == total.trim() => "Complete".into(),
+                    Some(_) => "In progress".into(),
+                    None => String::new(),
+                },
+                chapters,
+                download_url: String::new(),
+            })
+        })
+        .collect();
+    let total = doc
+        .select(&sel("h3.heading"))
+        .map(clean)
+        .find(|h| h.contains("Found"))
+        .and_then(|h| h.split_whitespace().next()?.replace(',', "").parse().ok())
+        .unwrap_or(0);
+    SearchPage { works, total, has_more: doc.select(&sel("a[rel=next]")).next().is_some() }
+}
+
 fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
     if json["err"].as_i64().unwrap_or(1) != 0 {
         bail!("FicHub: {}", json["msg"].as_str().or(json["info"].as_str()).unwrap_or("story not found"));
@@ -184,10 +300,12 @@ fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
     })
 }
 
-/// GET with browser-like headers; retries 429/503 a few times (AO3's bot filter is bursty).
+/// GET with browser-like headers. Retries dropped connections, rate limits and gateway errors
+/// (AO3 is slow and bursty: 502/504/525 and resets are common and usually pass on a retry).
 fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
+    const TRIES: u32 = 4;
     let mut wait = 3;
-    for attempt in 0.. {
+    for attempt in 1.. {
         let mut req = agent
             .get(url)
             .header("User-Agent", BROWSER_UA)
@@ -196,9 +314,17 @@ fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
             req = req.header("Cookie", c);
         }
-        let mut resp = req.call().with_context(|| format!("GET {url}"))?;
+        let mut resp = match req.call() {
+            Ok(r) => r,
+            Err(e) if attempt < TRIES && retryable(&e) => {
+                std::thread::sleep(Duration::from_secs(wait));
+                wait *= 2;
+                continue;
+            }
+            Err(e) => return Err(e).with_context(|| format!("GET {url}")),
+        };
         let status = resp.status().as_u16();
-        if (status == 429 || status == 503) && attempt < 3 {
+        if matches!(status, 429 | 500 | 502 | 503 | 504 | 520..=527) && attempt < TRIES {
             let retry_after = resp
                 .headers()
                 .get("retry-after")
@@ -209,12 +335,28 @@ fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
             wait *= 2;
             continue;
         }
+        if status == 429 {
+            bail!("The site is limiting requests from your connection (HTTP 429). Wait a few minutes and try again.");
+        }
         if !(200..300).contains(&status) {
             bail!("HTTP {status} from {url}");
         }
-        return Ok(resp.body_mut().with_config().limit(MAX_BOOK_BYTES).read_to_vec()?);
+        match resp.body_mut().with_config().limit(MAX_BOOK_BYTES).read_to_vec() {
+            Ok(bytes) => return Ok(bytes),
+            // Body cut off mid-download: start over.
+            Err(e) if attempt < TRIES && retryable(&e) => {
+                std::thread::sleep(Duration::from_secs(wait));
+                wait *= 2;
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {url}")),
+        }
     }
     unreachable!()
+}
+
+/// Network hiccups worth another try; not bad URLs or oversized bodies.
+fn retryable(e: &ureq::Error) -> bool {
+    matches!(e, ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound)
 }
 
 fn ensure_html(bytes: &[u8]) -> Result<()> {
@@ -300,5 +442,40 @@ mod tests {
         assert_eq!(i.download_url, "https://fichub.net/cache/epub/x.epub");
         assert_eq!(i.format(), "epub");
         assert!(parse_fichub(&serde_json::json!({"err":1,"msg":"nope"})).is_err());
+    }
+
+    #[test]
+    fn builds_and_parses_ao3_search() {
+        let q = Ao3Search { words: "kakashi sensei".into(), tags: "Fluff, Slow Burn".into(), complete_only: true, page: 2, ..Default::default() };
+        let url = ao3_search_url(&q);
+        assert!(url.contains("page=2"));
+        assert!(url.contains("work_search%5Bquery%5D=kakashi+sensei"));
+        assert!(url.contains("work_search%5Bother_tag_names%5D=Fluff%2C+Slow+Burn"));
+        assert!(url.contains("work_search%5Bcomplete%5D=T"));
+        assert!(url.contains("work_search%5Bsort_column%5D=_score"));
+        assert!(!url.contains("fandom_names"));
+
+        let page = r#"<html><body><h3 class="heading">52,232 Found</h3><ol class="work index group">
+          <li id="work_8211566" class="work blurb group work-8211566" role="article">
+            <div class="header module"><h4 class="heading">
+              <a href="/works/8211566">Of Harrowed Hearts</a> by <a rel="author" href="/users/S">Sable_Scribe</a></h4>
+              <h5 class="fandoms heading"><a class="tag" href="/tags/Naruto/works">Naruto</a></h5>
+              <ul class="required-tags"><li><a><span class="rating-teen rating" title="Teen And Up Audiences"></span></a></li></ul></div>
+            <ul class="tags commas"><li class='warnings'><a class="tag">No Archive Warnings Apply</a></li>
+              <li class='relationships'><a class="tag">Uchiha Sasuke/Uzumaki Naruto</a></li>
+              <li class='characters'><a class="tag">Hatake Kakashi</a></li><li class='freeforms'><a class="tag">Fix-It</a></li></ul>
+            <blockquote class="userstuff summary"><p>One.</p><p>&nbsp;</p><p>Two.</p></blockquote>
+            <dl class="stats"><dd class="words">247,273</dd><dd class="chapters"><a href="/c">37</a>/?</dd></dl>
+          </li></ol><a rel="next" href="/works/search?page=2">Next</a></body></html>"#;
+        let r = parse_ao3_search(page);
+        assert_eq!((r.total, r.has_more, r.works.len()), (52232, true, 1));
+        let w = &r.works[0];
+        assert_eq!(w.url, "https://archiveofourown.org/works/8211566");
+        assert_eq!((w.title.as_str(), w.author.as_str()), ("Of Harrowed Hearts", "Sable_Scribe"));
+        assert_eq!(w.fandoms, ["Naruto"]);
+        assert_eq!(w.tags, ["Uchiha Sasuke/Uzumaki Naruto", "Hatake Kakashi", "Fix-It"]);
+        assert_eq!((w.rating.as_str(), w.words, w.chapters.as_str(), w.status.as_str()), ("Teen And Up Audiences", 247273, "37/?", "In progress"));
+        assert_eq!(w.summary, "One.\n\nTwo.");
+        assert!(!parse_ao3_search("<html></html>").has_more);
     }
 }

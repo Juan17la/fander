@@ -18,6 +18,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use input::TextInput;
 use pages::download::DownloadState;
+use pages::find::FindState;
 use pages::onboarding::OnboardingState;
 use pages::reader::Reader;
 use pages::settings::SettingsState;
@@ -31,6 +32,8 @@ pub enum Page {
     Onboarding,
     Library,
     Download,
+    /// Search AO3.
+    Find,
     Activity,
     Settings,
     /// About one story: summary, tags, stats.
@@ -56,6 +59,7 @@ pub struct Fander {
     pub(crate) translator: Translator,
     pub(crate) search: Entity<TextInput>,
     pub(crate) download: DownloadState,
+    pub(crate) find: FindState,
     pub(crate) settings: SettingsState,
     pub(crate) onboarding: OnboardingState,
     focus: FocusHandle,
@@ -110,6 +114,7 @@ impl Fander {
         let mut app = Self {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
             download: DownloadState::new(cx),
+            find: FindState::new(cx),
             settings: SettingsState::new(&prefs, &lib, cx),
             onboarding: OnboardingState::new(cx),
             lib: Arc::new(Mutex::new(lib)),
@@ -143,6 +148,7 @@ impl Fander {
             match page.as_str() {
                 "library" => app.page = Page::Library,
                 "download" => app.page = Page::Download,
+                "find" => app.page = Page::Find,
                 "settings" => app.page = Page::Settings,
                 "onboarding" => app.page = Page::Onboarding,
                 "opening" => app.opening = Some("Harry Potter and the Methods of Rationality".into()),
@@ -400,6 +406,7 @@ impl Fander {
                     .gap_1()
                     .child(nav("nav-lib", icon::LIBRARY, icon::LIBRARY_FILL, "Library", Page::Library, self, cx))
                     .child(nav("nav-dl", icon::DOWNLOAD, icon::DOWNLOAD_FILL, "Add story", Page::Download, self, cx))
+                    .child(nav("nav-find", icon::SEARCH, icon::SEARCH, "Find stories", Page::Find, self, cx))
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
                         d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
                     }))
@@ -541,6 +548,7 @@ impl Render for Fander {
         } else {
             let page = match self.page {
                 Page::Download => self.render_download(cx).into_any_element(),
+                Page::Find => self.render_find(cx).into_any_element(),
                 Page::Activity => self.render_activity(cx).into_any_element(),
                 Page::Settings => self.render_settings(cx).into_any_element(),
                 Page::Details(id) => self.render_details(id, cx).into_any_element(),
@@ -548,6 +556,7 @@ impl Render for Fander {
             };
             let key: ElementId = match self.page {
                 Page::Download => "page-dl".into(),
+                Page::Find => "page-find".into(),
                 Page::Activity => "page-act".into(),
                 Page::Settings => "page-set".into(),
                 Page::Details(id) => ("page-info", id as usize).into(),

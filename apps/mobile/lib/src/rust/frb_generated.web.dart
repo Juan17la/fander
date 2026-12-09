@@ -141,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Span> dco_decode_list_span(dynamic raw);
 
   @protected
+  List<StoryPreview> dco_decode_list_story_preview(dynamic raw);
+
+  @protected
   List<StyledSpan> dco_decode_list_styled_span(dynamic raw);
 
   @protected
@@ -157,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  SearchResults dco_decode_search_results(dynamic raw);
 
   @protected
   Span dco_decode_span(dynamic raw);
@@ -301,6 +307,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Span> sse_decode_list_span(SseDeserializer deserializer);
 
   @protected
+  List<StoryPreview> sse_decode_list_story_preview(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StyledSpan> sse_decode_list_styled_span(SseDeserializer deserializer);
 
   @protected
@@ -317,6 +328,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  SearchResults sse_decode_search_results(SseDeserializer deserializer);
 
   @protected
   Span sse_decode_span(SseDeserializer deserializer);
@@ -493,6 +507,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_span(List<Span> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_story_preview(
+    List<StoryPreview> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_styled_span(
     List<StyledSpan> self,
     SseSerializer serializer,
@@ -515,6 +535,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_results(SearchResults self, SseSerializer serializer);
 
   @protected
   void sse_encode_span(Span self, SseSerializer serializer);
