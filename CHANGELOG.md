@@ -16,7 +16,7 @@ Each release's notes on GitHub are its section below.
 - Deleting a story no longer opens it, and the confirmation now matches the rest of the app (also for removing voices and translations).
 
 ### Downloads
-This release has Windows, macOS and Linux (AppImage) builds. There is no Android APK in this release.
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
 
 ## 0.1.2 (2026-12-07)
 

@@ -1,6 +1,6 @@
 name: android
 
-# Analyze and test only when the mobile app or the Rust it uses changes. The APK is built on manual runs only.
+# Analyze and test only when the mobile app or the Rust it uses changes. The APK is built on manual runs and for releases.
 on:
   push:
     branches: [main, develop]
@@ -8,6 +8,7 @@ on:
   pull_request:
     paths: ['apps/mobile/**', 'crates/core/**', 'crates/ffi/**']
   workflow_dispatch:
+  workflow_call: # release.yml builds the release APK with this same workflow
 
 concurrency:
   group: android-${{ github.ref }}
@@ -39,22 +40,24 @@ jobs:
       # Secrets: ANDROID_KEYSTORE_BASE64 (base64 of the .jks), ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
       # Without them the APK is signed with the debug key: fine for testing, refused for releases.
       - name: Release signing key
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE: ${{ github.ref_type == 'tag' }}
         run: |
           if [ -z "$KEYSTORE" ]; then
+            if [ "$RELEASE" = "true" ]; then echo "::error::Release APKs need the ANDROID_* signing secrets"; exit 1; fi
             echo "::warning::No signing secrets; this APK is signed with the debug key"; exit 0
           fi
           echo "$KEYSTORE" | base64 -d > android/release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
       - run: flutter build apk --release --target-platform android-arm64
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:
           name: fander-android-arm64
           path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
