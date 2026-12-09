@@ -7,3 +7,4 @@ pub mod library;
 pub mod onboarding;
 pub mod reader;
 pub mod settings;
+pub mod stats;

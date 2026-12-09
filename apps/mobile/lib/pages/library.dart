@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
 import 'reader.dart';
+import 'stats.dart';
 
 /// Search over title, author, site, tags and fandoms (as desktop `matches`).
 /// Asks once, then deletes [books]. True when they were deleted.
@@ -189,7 +190,12 @@ class _LibraryPageState extends State<LibraryPage> {
           Row(children: [
             AppIcon(Ic.mark, size: 22, color: t.primary),
             const SizedBox(width: 8),
-            Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600)),
+            Expanded(child: Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600))),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StatsPage())),
+              icon: AppIcon(Ic.sparkle, size: 18, color: t.primary),
+              label: const Text('Your reading'),
+            ),
           ]),
           const SizedBox(height: 12),
           if (_selected != null) _selectionBar(shown) else Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

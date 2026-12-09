@@ -9,6 +9,7 @@
 //! - stories only one device has follow the `Mode`: merge, or keep one device's library.
 
 use crate::library::{Incoming, Library, Meta, sync_key};
+use crate::stats::ReadingLog;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -52,6 +53,9 @@ pub struct SyncBook {
 pub struct Manifest {
     pub books: Vec<SyncBook>,
     pub removed: Vec<(String, i64)>,
+    /// Reading time for stats and Rewind; merged both ways on every sync.
+    #[serde(default)]
+    pub log: ReadingLog,
 }
 
 /// What to do with stories only one device has. Stories on both always keep the newest file
@@ -114,7 +118,7 @@ fn snapshot(lib: &Library) -> Result<(Manifest, HashMap<String, Local>)> {
         });
         index.insert(key, Local { id: e.id, opened, path: e.path });
     }
-    Ok((Manifest { books, removed: lib.removed()? }, index))
+    Ok((Manifest { books, removed: lib.removed()?, log: lib.reading_log()? }, index))
 }
 
 /// What a sync must do, decided from both manifests (seen from the local side).
@@ -370,6 +374,10 @@ fn handle(lib: &Mutex<Library>, code: &str, stream: TcpStream) -> Result<Handled
                 apply_removals(&lib, &serde_json::from_slice::<Vec<(String, i64)>>(&body)?)?;
                 vec![]
             }
+            ("POST", "/log") => {
+                lib.merge_reading_log(&serde_json::from_slice(&body)?)?;
+                vec![]
+            }
             ("POST", "/done") => vec![],
             _ => bail!("not found"),
         })
@@ -478,6 +486,9 @@ pub fn sync_with(lib: &Mutex<Library>, code: &str, address: Option<&str>, mode: 
         call("POST", "/removed", Some(serde_json::to_vec(&p.delete_remote)?))?;
         report.removed += p.delete_remote.len();
     }
+    // shortcut: the whole log goes both ways each sync; send only new rows if it ever gets large.
+    lib.lock().unwrap().merge_reading_log(&remote.log)?;
+    call("POST", "/log", Some(serde_json::to_vec(&local.log)?))?;
     call("POST", "/done", None)?;
     Ok(report)
 }
@@ -495,10 +506,12 @@ mod tests {
         let local = Manifest {
             books: vec![b("same", 5, 5), b("newer-here", 9, 9), b("only-here", 1, 1), b("deleted-there", 1, 3)],
             removed: vec![("deleted-here".into(), 10), ("readded-there".into(), 2)],
+            ..Default::default()
         };
         let remote = Manifest {
             books: vec![b("same", 5, 5), b("newer-here", 3, 3), b("only-there", 1, 1), b("deleted-here", 4, 4), b("readded-there", 1, 7)],
             removed: vec![("deleted-there".into(), 6)],
+            ..Default::default()
         };
         let p = plan(&local, &remote, Mode::Merge, 100);
         assert_eq!(p.pull, ["only-there", "readded-there"]);
@@ -533,6 +546,7 @@ mod tests {
         let add = |lib: &Library, url: &str, t: &str| lib.add(Incoming::from_parts(t.as_bytes().to_vec(), "txt", Some(url.into()), Meta { title: t.into(), ..Default::default() })).unwrap();
         let a = add(&desk, "https://x/a", "A");
         desk.set_progress(a, 4, 2, 0.5).unwrap();
+        desk.log_reading(a, 30).unwrap();
         add(&phone, "https://x/b", "B");
 
         let server = serve_on(Arc::new(Mutex::new(desk)), 0).unwrap();
@@ -545,6 +559,9 @@ mod tests {
         let got = books.iter().find(|e| e.meta.title == "A").unwrap();
         assert_eq!((got.chapter, got.block, got.progress), (4, 2, 0.5));
         assert_eq!(std::fs::read(&got.path).unwrap(), b"A");
+        // Reading time came along, and went back to the computer unchanged.
+        let year = phone.lock().unwrap().reading_years().unwrap()[0];
+        assert_eq!(phone.lock().unwrap().year_stats(year).unwrap().seconds, 30);
 
         // Delete on the phone: the next sync deletes it on the computer too, and then nothing is left to do.
         phone.lock().unwrap().remove(got.id).unwrap();

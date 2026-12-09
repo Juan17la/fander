@@ -10,6 +10,7 @@ import 'pages/find.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
+import 'pages/stats.dart';
 import 'src/rust/api/fander.dart';
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
@@ -68,7 +69,10 @@ class ShellState extends State<Shell> {
     super.initState();
     incomingLink.addListener(_openSharedLink);
     // A link shared before the shell existed (app launched by the share, or during onboarding).
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openSharedLink());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openSharedLink();
+      showRewindIfDue(context); // every January, last year's Rewind, once
+    });
   }
 
   @override

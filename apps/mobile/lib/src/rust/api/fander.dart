@@ -183,6 +183,28 @@ Future<void> releaseVoice() =>
 /// Polled by the UI (like the desktop) to move the sentence highlight.
 SpeakState speakState() => RustLib.instance.api.crateApiFanderSpeakState();
 
+/// Called by the reader every half minute while the user is reading.
+Future<void> logReading({
+  required PlatformInt64 id,
+  required PlatformInt64 seconds,
+}) => RustLib.instance.api.crateApiFanderLogReading(id: id, seconds: seconds);
+
+Future<Int32List> readingYears() =>
+    RustLib.instance.api.crateApiFanderReadingYears();
+
+/// The cards for `year`; `rewind` adds Rewind's opening and closing cards.
+Future<List<Slide>> readingSlides({required int year, required bool rewind}) =>
+    RustLib.instance.api.crateApiFanderReadingSlides(
+      year: year,
+      rewind: rewind,
+    );
+
+/// Last year's Rewind, to show once in January.
+Future<int?> rewindDue() => RustLib.instance.api.crateApiFanderRewindDue();
+
+Future<void> markRewindSeen({required int year}) =>
+    RustLib.instance.api.crateApiFanderMarkRewindSeen(year: year);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Book>>
 abstract class Book implements RustOpaqueInterface {
   /// Blocks per chapter (for "% read" across the whole book).
@@ -429,6 +451,78 @@ class SearchResults {
           works == other.works &&
           total == other.total &&
           hasMore == other.hasMore;
+}
+
+/// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
+class Slide {
+  final String kicker;
+  final String big;
+  final String caption;
+  final List<SlideRow> list;
+  final List<SlideBar> bars;
+
+  const Slide({
+    required this.kicker,
+    required this.big,
+    required this.caption,
+    required this.list,
+    required this.bars,
+  });
+
+  @override
+  int get hashCode =>
+      kicker.hashCode ^
+      big.hashCode ^
+      caption.hashCode ^
+      list.hashCode ^
+      bars.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Slide &&
+          runtimeType == other.runtimeType &&
+          kicker == other.kicker &&
+          big == other.big &&
+          caption == other.caption &&
+          list == other.list &&
+          bars == other.bars;
+}
+
+class SlideBar {
+  final String label;
+  final double value;
+
+  const SlideBar({required this.label, required this.value});
+
+  @override
+  int get hashCode => label.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SlideBar &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          value == other.value;
+}
+
+class SlideRow {
+  final String name;
+  final String value;
+
+  const SlideRow({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SlideRow &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
 }
 
 /// Half-open UTF-16 range.

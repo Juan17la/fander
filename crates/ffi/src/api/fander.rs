@@ -601,3 +601,57 @@ mod tests {
         assert_eq!((from_second[0].span.start, from_second[0].span.end), (13, 24));
     }
 }
+
+// ---------- reading stats and Rewind ----------
+
+/// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
+pub struct Slide {
+    pub kicker: String,
+    pub big: String,
+    pub caption: String,
+    pub list: Vec<SlideRow>,
+    pub bars: Vec<SlideBar>,
+}
+
+pub struct SlideRow {
+    pub name: String,
+    pub value: String,
+}
+
+pub struct SlideBar {
+    pub label: String,
+    pub value: f32,
+}
+
+/// Called by the reader every half minute while the user is reading.
+pub fn log_reading(id: i64, seconds: i64) -> Result<()> {
+    with_lib(|lib| lib.log_reading(id, seconds))
+}
+
+pub fn reading_years() -> Result<Vec<i32>> {
+    with_lib(|lib| lib.reading_years())
+}
+
+/// The cards for `year`; `rewind` adds Rewind's opening and closing cards.
+pub fn reading_slides(year: i32, rewind: bool) -> Result<Vec<Slide>> {
+    let st = with_lib(|lib| lib.year_stats(year))?;
+    Ok(fander_core::stats::slides(&st, rewind)
+        .into_iter()
+        .map(|s| Slide {
+            kicker: s.kicker,
+            big: s.big,
+            caption: s.caption,
+            list: s.list.into_iter().map(|(name, value)| SlideRow { name, value }).collect(),
+            bars: s.bars.into_iter().map(|(label, value)| SlideBar { label, value }).collect(),
+        })
+        .collect())
+}
+
+/// Last year's Rewind, to show once in January.
+pub fn rewind_due() -> Result<Option<i32>> {
+    with_lib(|lib| lib.rewind_due())
+}
+
+pub fn mark_rewind_seen(year: i32) -> Result<()> {
+    with_lib(|lib| lib.mark_rewind_seen(year))
+}
