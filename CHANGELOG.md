@@ -6,7 +6,7 @@ Each release's notes on GitHub are its section below.
 
 ### New
 - **Find stories**: search Archive of Our Own from inside the app by words, fandom and tags, with rating, complete-only and sort filters. Add a result to your library with one tap; it downloads in the background like any other story. (FanFiction.net blocks in-app search, so for it you still paste a link.)
-- **Wi-Fi sync between computer and phone**: on the computer, Settings > Sync with your phone > Start shows a code; enter it on the phone in Settings > Sync with computer. Stories, reading positions and deletions go both ways over your own Wi-Fi: no cloud, no account, nothing downloaded again.
+- **Wi-Fi sync between computer and phone**: on the computer, Settings > Sync with your phone > Start shows a code; enter it on the phone in Settings > Sync with computer. Stories, reading positions and deletions go both ways over your own Wi-Fi: no cloud, no account, nothing downloaded again. Choose whether stories only one device has are copied to both, or whether one device's library replaces the other's.
 
 ### Better
 - **More reliable downloads**: dropped connections, timeouts and AO3's frequent gateway errors (502/504/525) are retried automatically, and one connection is reused between looking a story up and downloading it. When AO3 limits requests, the app says so plainly instead of showing "HTTP 429".

@@ -5,7 +5,8 @@
 //!
 //! Rules per book (same `library::sync_key` on both sides):
 //! - the newer file wins (`updated`), the newer reading position wins (`opened`);
-//! - a deletion wins over a copy that has not changed since (`removed` table).
+//! - a deletion wins over a copy that has not changed since (`removed` table);
+//! - stories only one device has follow the `Mode`: merge, or keep one device's library.
 
 use crate::library::{Incoming, Library, Meta, sync_key};
 use anyhow::{Context, Result, anyhow, bail};
@@ -51,6 +52,18 @@ pub struct SyncBook {
 pub struct Manifest {
     pub books: Vec<SyncBook>,
     pub removed: Vec<(String, i64)>,
+}
+
+/// What to do with stories only one device has. Stories on both always keep the newest file
+/// and the newest reading position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    /// Both devices end up with every story (deletions still travel).
+    Merge,
+    /// The other device's library becomes this one's: its extra stories are deleted.
+    KeepThis,
+    /// This device's library becomes the other one's: stories only here are deleted.
+    KeepOther,
 }
 
 /// What happened, for the UI.
@@ -115,7 +128,7 @@ struct Plan {
     delete_remote: Vec<(String, i64)>,
 }
 
-fn plan(local: &Manifest, remote: &Manifest) -> Plan {
+fn plan(local: &Manifest, remote: &Manifest, mode: Mode, now: i64) -> Plan {
     let by_key = |m: &Manifest| m.books.iter().map(|b| (b.key.clone(), b.clone())).collect::<HashMap<_, _>>();
     let (l, r) = (by_key(local), by_key(remote));
     let lt: HashMap<_, _> = local.removed.iter().cloned().collect();
@@ -135,16 +148,18 @@ fn plan(local: &Manifest, remote: &Manifest) -> Plan {
                     p.push_pos.push(k.clone());
                 }
             }
-            None => match lt.get(k) {
-                Some(&at) if at >= rb.updated => p.delete_remote.push((k.clone(), at)),
+            None => match (mode, lt.get(k)) {
+                (Mode::KeepThis, _) => p.delete_remote.push((k.clone(), now)),
+                (Mode::Merge, Some(&at)) if at >= rb.updated => p.delete_remote.push((k.clone(), at)),
                 _ => p.pull.push(k.clone()),
             },
         }
     }
     for (k, lb) in &l {
         if !r.contains_key(k) {
-            match rt.get(k) {
-                Some(&at) if at >= lb.updated => p.delete_local.push((k.clone(), at)),
+            match (mode, rt.get(k)) {
+                (Mode::KeepOther, _) => p.delete_local.push((k.clone(), now)),
+                (Mode::Merge, Some(&at)) if at >= lb.updated => p.delete_local.push((k.clone(), at)),
                 _ => p.push.push(k.clone()),
             }
         }
@@ -397,8 +412,8 @@ fn discover() -> Result<SocketAddr> {
 }
 
 /// Syncs `lib` both ways with the computer showing `code`. `address` ("192.168.1.5" or
-/// "192.168.1.5:47823") skips discovery.
-pub fn sync_with(lib: &Mutex<Library>, code: &str, address: Option<&str>) -> Result<Report> {
+/// "192.168.1.5:47823") skips discovery. `mode` is seen from this device (`KeepThis` = keep the phone's).
+pub fn sync_with(lib: &Mutex<Library>, code: &str, address: Option<&str>, mode: Mode) -> Result<Report> {
     let addr = match address.map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) if a.contains(':') => a.to_string(),
         Some(a) => format!("{a}:{PORT}"),
@@ -430,7 +445,8 @@ pub fn sync_with(lib: &Mutex<Library>, code: &str, address: Option<&str>) -> Res
 
     let remote: Manifest = serde_json::from_slice(&call("GET", "/manifest", None)?).context("unexpected reply from computer")?;
     let (local, index) = snapshot(&lib.lock().unwrap())?;
-    let p = plan(&local, &remote);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    let p = plan(&local, &remote, mode, now);
     let find = |m: &Manifest, k: &str| m.books.iter().find(|b| b.key == k).cloned();
     let mut report = Report::default();
 
@@ -484,7 +500,7 @@ mod tests {
             books: vec![b("same", 5, 5), b("newer-here", 3, 3), b("only-there", 1, 1), b("deleted-here", 4, 4), b("readded-there", 1, 7)],
             removed: vec![("deleted-there".into(), 6)],
         };
-        let p = plan(&local, &remote);
+        let p = plan(&local, &remote, Mode::Merge, 100);
         assert_eq!(p.pull, ["only-there", "readded-there"]);
         assert_eq!(p.push, ["newer-here", "only-here"]);
         assert_eq!(p.push_pos, ["newer-here"]);
@@ -492,7 +508,18 @@ mod tests {
         assert_eq!(p.delete_remote, [("deleted-here".to_string(), 10)]);
         assert_eq!(p.delete_local, [("deleted-there".to_string(), 6)]);
         // Synced devices have nothing left to do.
-        assert_eq!(plan(&local, &local), Plan::default());
+        assert_eq!(plan(&local, &local, Mode::Merge, 100), Plan::default());
+
+        // Keeping one side: the other side's extra stories go, tombstones are ignored, shared ones stay newest-wins.
+        let p = plan(&local, &remote, Mode::KeepThis, 100);
+        assert!(p.pull.is_empty() && p.delete_local.is_empty());
+        assert_eq!(p.push, ["deleted-there", "newer-here", "only-here"]);
+        assert_eq!(p.delete_remote, [("deleted-here".to_string(), 100), ("only-there".to_string(), 100), ("readded-there".to_string(), 100)]);
+        let p = plan(&local, &remote, Mode::KeepOther, 100);
+        assert_eq!(p.pull, ["deleted-here", "only-there", "readded-there"]);
+        assert_eq!(p.push, ["newer-here"]);
+        assert_eq!(p.delete_local, [("deleted-there".to_string(), 100), ("only-here".to_string(), 100)]);
+        assert!(p.delete_remote.is_empty());
         assert_eq!(unhex(&hex("https://x/é")).as_deref(), Some("https://x/é"));
     }
 
@@ -511,8 +538,8 @@ mod tests {
         let server = serve_on(Arc::new(Mutex::new(desk)), 0).unwrap();
         let phone = Mutex::new(phone);
         let addr = format!("127.0.0.1:{}", server.port);
-        assert!(sync_with(&phone, "000000x", Some(&addr)).unwrap_err().to_string().contains("Wrong code"));
-        let r = sync_with(&phone, &server.code, Some(&addr)).unwrap();
+        assert!(sync_with(&phone, "000000x", Some(&addr), Mode::Merge).unwrap_err().to_string().contains("Wrong code"));
+        let r = sync_with(&phone, &server.code, Some(&addr), Mode::Merge).unwrap();
         assert_eq!((r.received, r.sent), (1, 1));
         let books = phone.lock().unwrap().list().unwrap();
         let got = books.iter().find(|e| e.meta.title == "A").unwrap();
@@ -521,9 +548,9 @@ mod tests {
 
         // Delete on the phone: the next sync deletes it on the computer too, and then nothing is left to do.
         phone.lock().unwrap().remove(got.id).unwrap();
-        let r = sync_with(&phone, &server.code, Some(&addr)).unwrap();
+        let r = sync_with(&phone, &server.code, Some(&addr), Mode::Merge).unwrap();
         assert_eq!(r.removed, 1);
-        assert_eq!(sync_with(&phone, &server.code, Some(&addr)).unwrap(), Report::default());
+        assert_eq!(sync_with(&phone, &server.code, Some(&addr), Mode::Merge).unwrap(), Report::default());
         assert_eq!(server.syncs.load(Ordering::Relaxed), 3);
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);

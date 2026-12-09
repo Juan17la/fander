@@ -202,6 +202,7 @@ abstract class RustLibApi extends BaseApi {
   Future<SyncReport> crateApiFanderSyncWithComputer({
     required String code,
     required String address,
+    required String keep,
   });
 
   TranslateState crateApiFanderTranslateState();
@@ -1343,6 +1344,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<SyncReport> crateApiFanderSyncWithComputer({
     required String code,
     required String address,
+    required String keep,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1350,6 +1352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(code, serializer);
           sse_encode_String(address, serializer);
+          sse_encode_String(keep, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1362,7 +1365,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiFanderSyncWithComputerConstMeta,
-        argValues: [code, address],
+        argValues: [code, address, keep],
         apiImpl: this,
       ),
     );
@@ -1371,7 +1374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiFanderSyncWithComputerConstMeta =>
       const TaskConstMeta(
         debugName: "sync_with_computer",
-        argNames: ["code", "address"],
+        argNames: ["code", "address", "keep"],
       );
 
   @override

@@ -1500,12 +1500,16 @@ fn wire__crate__api__fander__sync_with_computer_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_code = <String>::sse_decode(&mut deserializer);
             let api_address = <String>::sse_decode(&mut deserializer);
+            let api_keep = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok =
-                            crate::api::fander::sync_with_computer(api_code, api_address)?;
+                        let output_ok = crate::api::fander::sync_with_computer(
+                            api_code,
+                            api_address,
+                            api_keep,
+                        )?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )

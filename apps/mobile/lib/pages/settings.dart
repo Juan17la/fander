@@ -382,6 +382,8 @@ class _SyncBlockState extends State<_SyncBlock> {
   final _code = TextEditingController(), _address = TextEditingController();
   bool _busy = false, _askAddress = false;
   String? _result, _error;
+  /// '' merges both libraries; 'phone' or 'computer' keeps that device's library.
+  String _keep = '';
 
   @override
   void dispose() {
@@ -393,12 +395,27 @@ class _SyncBlockState extends State<_SyncBlock> {
   Future<void> _sync() async {
     if (_busy || _code.text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_keep.isNotEmpty) {
+      final (kept, other) = _keep == 'phone' ? ('this phone', 'computer') : ('the computer', 'phone');
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Keep only $kept\'s stories?'),
+          content: Text('Stories that are only on the $other will be deleted from it. Stories on both keep the newest copy and reading position.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sync')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     setState(() {
       _busy = true;
       _result = _error = null;
     });
     try {
-      final r = await syncWithComputer(code: _code.text, address: _address.text);
+      final r = await syncWithComputer(code: _code.text, address: _address.text, keep: _keep);
       final parts = [
         if (r.received > 0) '${r.received} received',
         if (r.sent > 0) '${r.sent} sent',
@@ -442,6 +459,13 @@ class _SyncBlockState extends State<_SyncBlock> {
           onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
         ),
       ],
+      const SizedBox(height: 12),
+      Text('Stories only on one device', style: TextStyle(fontSize: 13, color: t.muted)),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (label, value) in const [('Copy to both', ''), ("Keep this phone's", 'phone'), ("Keep the computer's", 'computer')])
+          ChoiceChip(label: Text(label), selected: _keep == value, onSelected: _busy ? null : (_) => setState(() => _keep = value)),
+      ]),
       const SizedBox(height: 10),
       SizedBox(
         width: double.infinity,

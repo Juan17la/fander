@@ -69,13 +69,16 @@ Future<SearchResults> searchAo3({
 );
 
 /// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
-/// `address` is optional (found over Wi-Fi when empty).
+/// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
+/// "phone" or "computer" makes both match that device's library.
 Future<SyncReport> syncWithComputer({
   required String code,
   required String address,
+  required String keep,
 }) => RustLib.instance.api.crateApiFanderSyncWithComputer(
   code: code,
   address: address,
+  keep: keep,
 );
 
 /// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
