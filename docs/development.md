@@ -96,7 +96,7 @@ cargo test -p fander-core -p fander-desktop
 cargo test -p fander-core -- --ignored                                     # TTS + translation tests (download the models, ~1.4 GB)
 cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
 FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
-                                                       # (library, download, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
+                                                       # (library, download, find, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
 ```
 
 ## Branches

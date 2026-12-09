@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `shown`, `texts`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `texts`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -47,6 +47,26 @@ Future<PlatformInt64> addFromUrl({required String url}) =>
 
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
+
+/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
+/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
+Future<SearchResults> searchAo3({
+  required String words,
+  required String fandom,
+  required String tags,
+  required String rating,
+  required bool completeOnly,
+  required String sort,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderSearchAo3(
+  words: words,
+  fandom: fandom,
+  tags: tags,
+  rating: rating,
+  completeOnly: completeOnly,
+  sort: sort,
+  page: page,
+);
 
 /// `title` names a plain TXT/HTML book's single chapter (the library title, not the stored file name).
 Future<Book> openBook({required String path, required String title}) =>
@@ -371,6 +391,31 @@ class NarrationItem {
           block == other.block &&
           span == other.span &&
           text == other.text;
+}
+
+class SearchResults {
+  /// Add one with `add_from_url(url)`.
+  final List<StoryPreview> works;
+  final PlatformInt64 total;
+  final bool hasMore;
+
+  const SearchResults({
+    required this.works,
+    required this.total,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode => works.hashCode ^ total.hashCode ^ hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResults &&
+          runtimeType == other.runtimeType &&
+          works == other.works &&
+          total == other.total &&
+          hasMore == other.hasMore;
 }
 
 /// Half-open UTF-16 range.

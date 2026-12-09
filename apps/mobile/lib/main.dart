@@ -6,6 +6,7 @@ import 'media.dart';
 import 'share.dart';
 import 'pages/activity.dart';
 import 'pages/add_story.dart';
+import 'pages/find.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
@@ -103,7 +104,8 @@ class ShellState extends State<Shell> {
         bottom: false,
         child: IndexedStack(index: _tab, children: [
           LibraryPage(onAddStory: () => goTo(1)),
-          AddStoryPage(key: _addStory, onGoToActivity: () => goTo(2)),
+          AddStoryPage(key: _addStory, onGoToActivity: () => goTo(3)),
+          const FindPage(),
           ActivityPage(onAddStory: () => goTo(1)),
           const SettingsPage(),
         ]),
@@ -114,6 +116,7 @@ class ShellState extends State<Shell> {
         destinations: [
           dest(Ic.books, Ic.booksFill, 'Library'),
           dest(Ic.download, Ic.downloadFill, 'Add story'),
+          dest(Ic.search, Ic.search, 'Find'),
           dest(Ic.pulse, Ic.pulse, 'Activity', count: running),
           dest(Ic.gear, Ic.gearFill, 'Settings'),
         ],

@@ -148,24 +148,44 @@ pub fn look_up(url: String) -> Result<Lookup> {
     Ok(Lookup { info: source::fetch_info(&url, ao3_cookie().as_deref())? })
 }
 
+fn preview_of(i: &source::StoryInfo) -> StoryPreview {
+    StoryPreview {
+        url: i.url.clone(),
+        site: i.site.clone(),
+        title: i.title.clone(),
+        author: i.author.clone(),
+        summary: i.summary.clone(),
+        fandoms: i.fandoms.clone(),
+        tags: i.tags.clone(),
+        rating: i.rating.clone(),
+        words: i.words as i64,
+        chapters: i.chapters.clone(),
+        status: i.status.clone(),
+        existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
+    }
+}
+
+// ---------- find stories (AO3 search) ----------
+
+pub struct SearchResults {
+    /// Add one with `add_from_url(url)`.
+    pub works: Vec<StoryPreview>,
+    pub total: i64,
+    pub has_more: bool,
+}
+
+/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
+/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
+pub fn search_ao3(words: String, fandom: String, tags: String, rating: String, complete_only: bool, sort: String, page: u32) -> Result<SearchResults> {
+    let q = source::Ao3Search { words, fandom, tags, rating, complete_only, sort, page };
+    let r = source::search_ao3(&q, ao3_cookie().as_deref())?;
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+}
+
 impl Lookup {
     #[frb(sync)]
     pub fn preview(&self) -> StoryPreview {
-        let i = &self.info;
-        StoryPreview {
-            url: i.url.clone(),
-            site: i.site.clone(),
-            title: i.title.clone(),
-            author: i.author.clone(),
-            summary: i.summary.clone(),
-            fandoms: i.fandoms.clone(),
-            tags: i.tags.clone(),
-            rating: i.rating.clone(),
-            words: i.words as i64,
-            chapters: i.chapters.clone(),
-            status: i.status.clone(),
-            existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
-        }
+        preview_of(&self.info)
     }
 
     /// Downloads and stores the story; returns the book id.
