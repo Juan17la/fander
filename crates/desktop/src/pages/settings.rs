@@ -3,7 +3,7 @@
 use crate::Fander;
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
-use crate::theme::{AppTheme, Prefs, SWATCHES, parse_hex};
+use crate::theme::{AppTheme, Prefs, SWATCHES, Theme, parse_hex};
 use crate::widgets::*;
 use fander_core::library::Library;
 use fander_core::{paths, tts};
@@ -272,6 +272,7 @@ impl Fander {
                 )
                 .into_any_element()],
             ))
+            .child(section("Sync with your phone", icon::REFRESH, vec![self.sync_row(&t, cx)]))
             .child(section(
                 "Storage",
                 icon::FOLDER,
@@ -305,5 +306,68 @@ impl Fander {
             .size_full()
             .overflow_y_scroll()
             .child(div().flex().justify_center().px_10().pt_10().pb_16().child(content))
+    }
+}
+
+impl Fander {
+    fn sync_row(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some((server, _)) = &self.sync else {
+            return setting_row(
+                "Wi-Fi sync",
+                Some("Copy stories and reading positions between this computer and your phone over your Wi-Fi. Nothing goes to the cloud, and nothing is downloaded again."),
+                tonal_button("sync-start", Some(icon::REFRESH), "Start", t).on_click(cx.listener(|this, _, _, cx| this.start_sync(cx))),
+                t,
+            )
+            .into_any_element();
+        };
+        let code = format!("{} {}", &server.code[..3], &server.code[3..]);
+        div()
+            .px_6()
+            .py_5()
+            .flex()
+            .items_center()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_1()
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("On your phone, open Settings > Sync with computer and enter this code"))
+                    .child(div().text_size(px(13.)).text_color(t.muted).child(format!(
+                        "Keep this open while it syncs. If the phone can't find this computer, type its address: {}",
+                        server.address
+                    ))),
+            )
+            .child(div().font_family("PT Serif").text_size(px(34.)).font_weight(FontWeight::BOLD).text_color(t.primary).child(code))
+            .child(outlined_button("sync-stop", None, "Stop", t).on_click(cx.listener(|this, _, _, cx| {
+                this.sync = None;
+                cx.notify();
+            })))
+            .into_any_element()
+    }
+
+    fn start_sync(&mut self, cx: &mut Context<Self>) {
+        match fander_core::sync::serve(self.lib.clone()) {
+            Ok(server) => self.sync = Some((server, 0)),
+            Err(e) => self.notify_user(format!("Couldn't start sync: {e:#}"), true, cx),
+        }
+        cx.notify();
+    }
+
+    /// Reloads the library after the phone synced; notices the server stopping itself.
+    pub(crate) fn tick_sync(&mut self, cx: &mut Context<Self>) {
+        use std::sync::atomic::Ordering;
+        let Some((server, seen)) = &mut self.sync else { return };
+        if server.stopped.load(Ordering::Relaxed) {
+            self.sync = None;
+            return self.notify_user("Sync stopped after too many wrong codes. Start it again to get a new code.", true, cx);
+        }
+        let n = server.syncs.load(Ordering::Relaxed);
+        if n != *seen {
+            *seen = n;
+            self.refresh();
+            self.notify_user("Synced with your phone.", false, cx);
+        }
     }
 }

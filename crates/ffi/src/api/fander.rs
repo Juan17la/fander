@@ -195,6 +195,30 @@ impl Lookup {
     }
 }
 
+// ---------- Wi-Fi sync with the computer ----------
+
+pub struct SyncReport {
+    pub received: u32,
+    pub sent: u32,
+    pub positions: u32,
+    pub removed: u32,
+}
+
+/// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
+/// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
+/// "phone" or "computer" makes both match that device's library.
+pub fn sync_with_computer(code: String, address: String, keep: String) -> Result<SyncReport> {
+    use fander_core::sync::Mode;
+    let lib = LIBRARY.get().context("library not opened")?;
+    let mode = match keep.as_str() {
+        "phone" => Mode::KeepThis,
+        "computer" => Mode::KeepOther,
+        _ => Mode::Merge,
+    };
+    let r = fander_core::sync::sync_with(lib, &code, Some(address.as_str()).filter(|a| !a.trim().is_empty()), mode)?;
+    Ok(SyncReport { received: r.received as u32, sent: r.sent as u32, positions: r.positions as u32, removed: r.removed as u32 })
+}
+
 // ---------- reading ----------
 
 #[frb(opaque)]

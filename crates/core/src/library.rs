@@ -89,6 +89,15 @@ impl Incoming {
         Ok(inc)
     }
 
+    /// A book received from another device by sync: its file and the metadata that came with it.
+    pub fn from_parts(bytes: Vec<u8>, ext: &str, source_url: Option<String>, meta: Meta) -> Self {
+        Self { bytes, ext: ext.into(), source_url, meta }
+    }
+
+    fn sync_key(&self) -> String {
+        sync_key(self.source_url.as_deref(), &self.bytes)
+    }
+
     fn new(bytes: Vec<u8>, ext: &str, source_url: Option<String>, doc: &book::Document) -> Self {
         let meta = Meta {
             title: if doc.title.is_empty() { "Untitled".into() } else { doc.title.clone() },
@@ -139,7 +148,9 @@ impl Library {
                 block INTEGER NOT NULL DEFAULT 0,
                 added INTEGER NOT NULL DEFAULT (unixepoch()),
                 opened INTEGER);
-             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             -- Deleted books, so sync deletes them on the other device instead of copying them back.
+             CREATE TABLE IF NOT EXISTS removed(key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
         )?;
         // Columns added after the first release; ALTER fails harmlessly when they exist.
         for col in [
@@ -150,6 +161,8 @@ impl Library {
             "rating TEXT NOT NULL DEFAULT ''",
             "status TEXT NOT NULL DEFAULT ''",
             "progress REAL NOT NULL DEFAULT 0",
+            // When the book file last changed (download/update/sync), for sync to pick the newer copy.
+            "updated INTEGER NOT NULL DEFAULT 0",
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
@@ -191,12 +204,14 @@ impl Library {
         let m = &inc.meta;
         self.db.execute(
             "UPDATE books SET title=?1, author=?2, file=?3, chapters=?4, words=?5, site=?6, fandoms=?7,
-             tags=?8, summary=?9, rating=?10, status=?11 WHERE id=?12",
+             tags=?8, summary=?9, rating=?10, status=?11, updated=unixepoch() WHERE id=?12",
             params![
                 m.title, m.author, file, m.chapters, m.words, m.site, join(&m.fandoms), join(&m.tags),
                 m.summary, m.rating, m.status, id
             ],
         )?;
+        // Added again after being deleted: sync must not delete it on the other device.
+        self.db.execute("DELETE FROM removed WHERE key=?1", [inc.sync_key()])?;
         Ok(id)
     }
 
@@ -246,8 +261,13 @@ impl Library {
     }
 
     pub fn remove(&self, id: i64) -> Result<()> {
-        let file: Option<String> =
-            self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        let row: Option<(String, Option<String>)> =
+            self.db.query_row("SELECT file, source_url FROM books WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let file = row.as_ref().map(|r| r.0.clone());
+        if let Some((f, url)) = &row {
+            let key = sync_key(url.as_deref(), &std::fs::read(self.books_dir.join(f)).unwrap_or_default());
+            self.db.execute("INSERT OR REPLACE INTO removed(key, at) VALUES (?1, unixepoch())", [key])?;
+        }
         self.db.execute("DELETE FROM books WHERE id=?1", [id])?;
         if let Some(f) = file {
             let _ = std::fs::remove_file(self.books_dir.join(f));
@@ -266,6 +286,50 @@ impl Library {
 
     pub fn books_dir(&self) -> &Path {
         &self.books_dir
+    }
+
+    /// Sync bookkeeping per book: (id, last opened, file last changed), 0 when never.
+    pub fn sync_times(&self) -> Result<Vec<(i64, i64, i64)>> {
+        let mut stmt = self.db.prepare("SELECT id, COALESCE(opened, 0), updated FROM books")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Deleted books: (sync key, when).
+    pub fn removed(&self) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self.db.prepare("SELECT key, at FROM removed")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Sets what sync copied from the other device, keeping its timestamps so the next sync
+    /// sees both sides as equal (instead of this copy looking newer).
+    pub fn set_synced(&self, id: i64, updated: Option<i64>, position: Option<(i64, i64, f64, i64)>) -> Result<()> {
+        if let Some(u) = updated {
+            self.db.execute("UPDATE books SET updated=?1 WHERE id=?2", params![u, id])?;
+        }
+        if let Some((chapter, block, progress, opened)) = position {
+            self.db.execute(
+                "UPDATE books SET chapter=?1, block=?2, progress=?3, opened=?4 WHERE id=?5",
+                params![chapter, block, progress, opened, id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Records a deletion that came from the other device, with that device's time.
+    pub fn set_removed_at(&self, key: &str, at: i64) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO removed(key, at) VALUES (?1, ?2)", params![key, at])?;
+        Ok(())
+    }
+}
+
+/// Names the same book on every device: its story URL, or for imported files a hash of the file.
+pub fn sync_key(source_url: Option<&str>, bytes: &[u8]) -> String {
+    match source_url {
+        Some(url) => url.trim().to_string(),
+        // FNV-1a: stable across devices and Rust versions (std's hasher is not).
+        None => format!("file:{:016x}", bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))),
     }
 }
 
