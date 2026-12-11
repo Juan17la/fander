@@ -96,6 +96,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  SearchQuery dco_decode_box_autoadd_search_query(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -141,6 +144,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<SiteInfo> dco_decode_list_site_info(dynamic raw);
+
+  @protected
   List<Slide> dco_decode_list_slide(dynamic raw);
 
   @protected
@@ -177,7 +183,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  SearchQuery dco_decode_search_query(dynamic raw);
+
+  @protected
   SearchResults dco_decode_search_results(dynamic raw);
+
+  @protected
+  SiteInfo dco_decode_site_info(dynamic raw);
 
   @protected
   Slide dco_decode_slide(dynamic raw);
@@ -287,6 +299,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  SearchQuery sse_decode_box_autoadd_search_query(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -334,6 +349,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<SiteInfo> sse_decode_list_site_info(SseDeserializer deserializer);
+
+  @protected
   List<Slide> sse_decode_list_slide(SseDeserializer deserializer);
 
   @protected
@@ -372,7 +390,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  SearchQuery sse_decode_search_query(SseDeserializer deserializer);
+
+  @protected
   SearchResults sse_decode_search_results(SseDeserializer deserializer);
+
+  @protected
+  SiteInfo sse_decode_site_info(SseDeserializer deserializer);
 
   @protected
   Slide sse_decode_slide(SseDeserializer deserializer);
@@ -495,6 +519,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_search_query(
+    SearchQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -561,6 +591,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_site_info(List<SiteInfo> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_slide(List<Slide> self, SseSerializer serializer);
 
   @protected
@@ -606,7 +639,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_search_query(SearchQuery self, SseSerializer serializer);
+
+  @protected
   void sse_encode_search_results(SearchResults self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_site_info(SiteInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_slide(Slide self, SseSerializer serializer);

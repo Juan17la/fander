@@ -169,6 +169,36 @@ pub fn chip(text: impl Into<SharedString>, t: &Theme) -> Div {
         .child(text.into())
 }
 
+/// Chip that turns a choice on or off; on, it fills with the secondary container and a check.
+pub fn toggle_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div> {
+    let hover = alpha(t.text, 0.06);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .h(px(36.))
+        .px_4()
+        .rounded_full()
+        .border_1()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .map(|d| {
+            if on {
+                d.bg(t.secondary_container).border_color(t.secondary_container).text_color(t.on_secondary_container).child(icon(
+                    crate::assets::icon::CHECK,
+                    16.,
+                    t.on_secondary_container,
+                ))
+            } else {
+                d.border_color(t.outline).text_color(t.text).hover(move |s| s.bg(hover))
+            }
+        })
+        .child(label.into())
+}
+
 /// Status label in a tonal container pair.
 pub fn badge(text: impl Into<SharedString>, container: Hsla, on: Hsla) -> Div {
     div()

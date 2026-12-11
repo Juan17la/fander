@@ -12,7 +12,7 @@ import '../widgets.dart';
 import 'activity.dart';
 import 'reader.dart';
 
-const _sites = ['Archive of Our Own', 'FanFiction.net', 'FictionPress', 'SpaceBattles', 'Sufficient Velocity', 'Royal Road'];
+const _sites = ['Archive of Our Own', 'SquidgeWorld', 'Wattpad', 'FanFiction.net', 'FictionPress', 'SpaceBattles', 'Sufficient Velocity', 'Royal Road'];
 
 sealed class _State {}
 

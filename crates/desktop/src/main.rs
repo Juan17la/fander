@@ -121,7 +121,7 @@ impl Fander {
         let mut app = Self {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
             download: DownloadState::new(cx),
-            find: FindState::new(cx),
+            find: FindState::new(&lib, cx),
             settings: SettingsState::new(&prefs, &lib, cx),
             onboarding: OnboardingState::new(cx),
             lib: Arc::new(Mutex::new(lib)),
