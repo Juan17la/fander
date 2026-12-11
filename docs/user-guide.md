@@ -1,9 +1,21 @@
 # Using Fander
 
+## Installing
+
+Get the file for your system from the [website](https://juan17la.github.io/fander/#download). Fander is not
+code-signed yet, so each system asks once whether you trust it:
+
+- **Windows**: open the .exe (there is no installer). If Windows says it protected your PC, choose **More info**, then **Run anyway**.
+- **macOS**: open the .dmg and drag Fander to Applications. If macOS stops it, go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+- **Linux**: make the AppImage executable (`chmod +x fander-*.AppImage`) and run it.
+- **Android**: open the .apk and, when asked, allow your browser or file manager to install apps. Needs Android 8.0 or newer.
+
+## Everything in the app
 
 - **First launch** walks you through your name, accent colors, reading style, your languages and the one-time voice download (~130 MB).
 - **Library**: generated covers with fandom, tags, status and % read; "Continue reading" at the top; search by title, author, tag or fandom. Hover a cover to see its details (full summary and tags), update it or delete it. **Select** picks several stories to update or delete at once.
-- **Add story**: paste an AO3 / FanFiction.net (or any FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Downloads run in the background, several at a time: keep adding links and follow them on the **Activity** page. Re-downloading a story already in the library updates it and keeps your place.
+- **Add story**: paste an AO3, SquidgeWorld, Wattpad or FanFiction.net (or any other FicHub-supported) link, press **Look up**, check the preview (summary, tags, words, chapters, status), then **Download to library**. Downloads run in the background, several at a time: keep adding links and follow them on the **Activity** page. Re-downloading a story already in the library updates it and keeps your place.
+- **Find stories**: search Archive of Our Own, SquidgeWorld and Wattpad at once by words, fandom, relationship, characters and tags, with rating, complete-only and sort filters. Pick the websites to search; **Add** puts a result in your library. FanFiction.net only allows searching in a browser: **Search in browser** opens it with your words filled in, then paste (or, on the phone, share) the story's link. Wattpad has a single search box, so it treats every field as words, only knows mature or not, and always sorts by best match.
 - **Reader**: font, size, line spacing, width, page color and **Scroll / Pages** layout (Aa button). Contents panel for chapters.
   Read-aloud bar: play/pause, previous/next sentence, voice picker (offline voices in your languages, preview each), speed.
   **Translate** (文A button): shows the chapter in one of your languages, translated offline. A dialog shows progress
@@ -14,6 +26,8 @@
   Into Spanish/Portuguese/French translates English stories; into English translates Spanish, Portuguese and French ones.
   Double-click a sentence to read from there. Keys: `Space` play/pause, `←`/`→` chapter (page in Pages layout), `PgUp`/`PgDn` page, `Esc` close.
   Media keys, headset buttons and the system's media controls (MPRIS on Linux, SMTC on Windows) play, pause, skip sentences and stop.
+- **Sync with your phone**: on the computer, Settings > Sync with your phone > **Start** shows a code; on the phone, enter it in Settings > Sync with computer. Both need to be on the same Wi-Fi. Stories, reading positions and deletions go both ways, or pick one device whose library replaces the other's.
+- **Your reading**: time spent per story, top fandoms, ships, tags and authors, when you read, your longest streak and finished stories. Every January, **Rewind** replays the year.
 - **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, languages and translations, voices, AO3 session (for logged-in-only works), data folder.
 
 Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.

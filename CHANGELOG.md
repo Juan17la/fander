@@ -2,6 +2,21 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.4.0 (2026-12-10)
+
+### New
+- **Search several sites at once**: Find stories now looks on Archive of Our Own, SquidgeWorld and Wattpad together, and shows each site's results as soon as it answers. Choose which websites to search; the choice is remembered. FanFiction.net only allows searching in a browser, so Fander opens its search there with your words filled in.
+- **Search by relationship and by character**: look for a ship or a person, next to words, fandom, tags, rating, complete only and order.
+- **Stories from Wattpad and SquidgeWorld**: paste their links in Add story, or add them straight from search.
+
+### Better
+- **AO3 is much faster**: searches that took up to a minute now usually take about a second, and adding a story needs one request instead of three. Fander now tells AO3 its real name; posing as a browser had put it in AO3's slow queue for suspected bots.
+- Repeating a search, or saving a story you just looked up, is instant.
+- The [website](https://juan17la.github.io/fander/) is new: voice samples you can play, steps for opening Fander the first time on each system, and download buttons that always point at the latest version.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.3.0 (2026-12-09)
 
 ### New

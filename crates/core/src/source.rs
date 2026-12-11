@@ -2,16 +2,46 @@
 //! session cookie, if they set one), so no backend is involved.
 
 use anyhow::{Context, Result, anyhow, bail};
-use std::time::Duration;
+use std::io::Read;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use ureq::Agent;
 
-const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+/// The app's real name, never a browser's: measured on AO3, the same search took 0.5 s with this and
+/// 7-50 s (or HTTP 429) posing as Firefox, which lands in its queue for suspected bots.
+const USER_AGENT: &str = concat!("fander/", env!("CARGO_PKG_VERSION"), " (reader app)");
 const MAX_BOOK_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A site running the Archive's software (OTW Archive): same pages, own address and rating ids.
+#[derive(Debug, PartialEq)]
+pub struct Otw {
+    name: &'static str,
+    home: &'static str,
+    /// Where story files are served from (AO3 redirects there; asking directly saves a request).
+    downloads: &'static str,
+    /// Search ids of `RATINGS`.
+    ratings: [&'static str; 4],
+}
+
+const AO3: Otw = Otw {
+    name: "Archive of Our Own",
+    home: "https://archiveofourown.org",
+    downloads: "https://download.archiveofourown.org",
+    ratings: ["10", "11", "12", "13"],
+};
+const SQUIDGE: Otw = Otw {
+    name: "SquidgeWorld",
+    home: "https://squidgeworld.org",
+    downloads: "https://squidgeworld.org",
+    ratings: ["1063754178", "1063754177", "1063754176", "1063754175"],
+};
 
 #[derive(Debug, PartialEq)]
 pub enum Site {
-    /// AO3 work id.
-    Ao3(u64),
+    /// Work id on AO3 or a site running its software.
+    Otw(&'static Otw, u64),
+    /// Wattpad story id.
+    Wattpad(u64),
     /// Anything else goes through FicHub (FanFiction.net, SpaceBattles, Royal Road...).
     FicHub,
 }
@@ -21,14 +51,16 @@ pub fn detect(url: &str) -> Result<Site> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         bail!("Not a URL: {url}");
     }
-    if url.contains("archiveofourown.org") || url.contains("ao3.org") {
-        let id = url
-            .split("/works/")
-            .nth(1)
-            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
-            .and_then(|digits| digits.parse().ok())
-            .ok_or_else(|| anyhow!("AO3 link has no /works/<id>: {url}"))?;
-        return Ok(Site::Ao3(id));
+    let id_after = |marker: &str| -> Option<u64> { url.split_once(marker)?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok() };
+    for (host, site) in [("archiveofourown.org", &AO3), ("ao3.org", &AO3), ("squidgeworld.org", &SQUIDGE)] {
+        if url.contains(host) {
+            let id = id_after("/works/").ok_or_else(|| anyhow!("{} link has no /works/<id>: {url}", site.name))?;
+            return Ok(Site::Otw(site, id));
+        }
+    }
+    if url.contains("wattpad.com") {
+        let id = id_after("/story/").ok_or_else(|| anyhow!("That is a link to one Wattpad chapter. Use the story's own page (wattpad.com/story/…)."))?;
+        return Ok(Site::Wattpad(id));
     }
     Ok(Site::FicHub)
 }
@@ -51,7 +83,7 @@ pub struct StoryInfo {
     pub chapters: String,
     /// "Complete" or "In progress" (empty if unknown).
     pub status: String,
-    /// Absolute download URL: EPUB, or AO3's HTML when that is all it offers.
+    /// FicHub's EPUB. Empty for the other sites: their stories are saved as HTML.
     download_url: String,
 }
 
@@ -70,24 +102,23 @@ fn agent() -> Agent {
         .clone()
 }
 
-/// Looks a story up without downloading the book.
+/// Looks a story up without saving it. AO3-style sites answer with the whole story, details
+/// included, so `download` right after costs no second request.
 pub fn fetch_info(url: &str, ao3_cookie: Option<&str>) -> Result<StoryInfo> {
-    let agent = agent();
     let url = url.trim();
     match detect(url)? {
-        Site::Ao3(id) => {
-            let page_url = format!("https://archiveofourown.org/works/{id}?view_adult=true");
-            let page = String::from_utf8_lossy(&get(&agent, &page_url, ao3_cookie)?).into_owned();
-            let mut info = parse_ao3(&page)
-                .ok_or_else(|| anyhow!("No EPUB link on AO3 work {id}. It may be restricted to logged-in users: add your AO3 session in Settings."))?;
-            info.url = format!("https://archiveofourown.org/works/{id}");
+        Site::Otw(site, id) => {
+            let mut info = parse_otw_story(&otw_story(site, id, ao3_cookie)?);
+            info.site = site.name.into();
+            info.url = format!("{}/works/{id}", site.home);
             Ok(info)
         }
+        Site::Wattpad(id) => Ok(wattpad_info(&wattpad_story(id)?)),
         Site::FicHub => {
-            let mut resp = agent
+            let mut resp = agent()
                 .get("https://fichub.net/api/v0/epub")
                 .query("q", url)
-                .header("User-Agent", "fander/0.1 (local reader app)")
+                .header("User-Agent", USER_AGENT)
                 .call()
                 .context("FicHub unreachable")?;
             let json: serde_json::Value = serde_json::from_str(&resp.body_mut().read_to_string()?)
@@ -100,121 +131,270 @@ pub fn fetch_info(url: &str, ao3_cookie: Option<&str>) -> Result<StoryInfo> {
 }
 
 impl StoryInfo {
-    /// File type `download` returns: "epub", or "html" for AO3's HTML-only downloads.
+    /// File type `download` returns: "epub" from FicHub, "html" from the other sites.
     pub fn format(&self) -> &'static str {
-        if self.download_url.split('?').next().is_some_and(|p| p.ends_with(".html")) { "html" } else { "epub" }
+        if self.download_url.is_empty() { "html" } else { "epub" }
     }
 }
 
 /// Downloads the book a `fetch_info` result points to, in `info.format()`.
 pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
-    let cookie = if info.site == "Archive of Our Own" { ao3_cookie } else { None };
-    let bytes = get(&agent(), &info.download_url, cookie)?;
-    match info.format() {
-        "html" => ensure_html(&bytes)?,
-        _ => ensure_zip(&bytes)?,
+    match detect(&info.url)? {
+        Site::Otw(site, id) => Ok(otw_story(site, id, ao3_cookie)?.into_bytes()),
+        Site::Wattpad(id) => {
+            let story = wattpad_story(id)?;
+            let zip = get(&agent(), &format!("https://www.wattpad.com/apiv2/?m=storytext&group_id={id}&output=zip"), None)?;
+            ensure_zip(&zip)?;
+            Ok(wattpad_html(&story, &zip)?.into_bytes())
+        }
+        Site::FicHub => {
+            let bytes = get(&agent(), &info.download_url, None)?;
+            ensure_zip(&bytes)?;
+            Ok(bytes)
+        }
     }
-    Ok(bytes)
 }
 
-fn parse_ao3(page: &str) -> Option<StoryInfo> {
-    use scraper::{Html, Selector};
+/// A story's HTML download: its details (`#preface`) and every chapter (`#chapters`).
+fn otw_story(site: &Otw, id: u64, ao3_cookie: Option<&str>) -> Result<String> {
+    page(&format!("{}/downloads/{id}/fander.html", site.downloads), ao3_cookie, "id=\"chapters\"")
+        .with_context(|| format!("Couldn't get work {id} from {}. If it is restricted to logged-in users, add your AO3 session in Settings", site.name))
+}
+
+fn parse_otw_story(page: &str) -> StoryInfo {
+    use scraper::{ElementRef, Html, Selector};
     let doc = Html::parse_document(page);
     let sel = |s: &str| Selector::parse(s).unwrap();
-    let text = |s: &str| {
-        doc.select(&sel(s)).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut info = StoryInfo {
+        title: doc.select(&sel("#preface h1")).next().map(clean).unwrap_or_default(),
+        author: doc.select(&sel("#preface .byline a[rel=author]")).map(clean).collect::<Vec<_>>().join(", "),
+        ..Default::default()
     };
-    let all = |s: &str| doc.select(&sel(s)).map(|e| e.text().collect::<String>().trim().to_string()).collect::<Vec<_>>();
-    // EPUB when offered; AO3 sometimes turns it off and leaves only HTML.
-    let downloads: Vec<&str> =
-        doc.select(&sel("a[href]")).filter_map(|a| a.value().attr("href")).filter(|h| h.starts_with("/downloads/")).collect();
-    let href = downloads.iter().find(|h| h.contains(".epub")).or_else(|| downloads.iter().find(|h| h.contains(".html")))?;
-    let chapters = text("dd.stats dd.chapters").or_else(|| text("dd.chapters")).unwrap_or_default();
-    let status = match chapters.split_once('/') {
+    // "Summary" and "Notes" are the same markup: only the paragraph before the quote names them.
+    if let Some(quote) = doc.select(&sel("#preface .meta > p + blockquote")).next()
+        && quote.prev_siblings().filter_map(ElementRef::wrap).next().is_some_and(|p| clean(p) == "Summary")
+    {
+        info.summary = crate::book::parse_html(&quote.inner_html()).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n");
+    }
+    for dt in doc.select(&sel("#preface dl.tags dt")) {
+        let Some(dd) = dt.next_siblings().filter_map(ElementRef::wrap).next() else { continue };
+        let values = || dd.select(&sel("a")).map(clean).collect::<Vec<_>>();
+        // Labels are singular or plural, depending on the count.
+        match clean(dt).trim_end_matches(':').trim_end_matches('s') {
+            "Rating" => info.rating = values().join(", "),
+            "Fandom" => info.fandoms = values(),
+            "Relationship" | "Character" | "Additional Tag" => info.tags.extend(values()),
+            "Stat" => {
+                let stats = clean(dd);
+                let after = |label: &str| stats.split_once(label).and_then(|(_, v)| v.split_whitespace().next()).unwrap_or("").to_string();
+                info.words = after("Words:").replace(',', "").parse().unwrap_or(0);
+                info.chapters = after("Chapters:");
+                info.status = status_of(&info.chapters).into();
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
+/// From a chapter count such as "12/?" or "5/5".
+fn status_of(chapters: &str) -> &'static str {
+    match chapters.split_once('/') {
         Some((done, total)) if done.trim() == total.trim() => "Complete",
         Some(_) => "In progress",
         None => "",
-    };
-    let mut tags = all("dd.relationship.tags a.tag");
-    tags.extend(all("dd.freeform.tags a.tag"));
-    let summary = doc
-        .select(&sel("div.summary blockquote.userstuff p, div.summary blockquote.userstuff"))
-        .map(|e| e.text().collect::<String>().trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>();
-    Some(StoryInfo {
-        url: String::new(),
-        site: "Archive of Our Own".into(),
-        title: text("h2.title").unwrap_or_default(),
-        author: all("h3.byline a[rel=author]").join(", "),
-        // Paragraphs if present, else the whole blockquote.
-        summary: if summary.len() > 1 { summary[1..].join("\n\n") } else { summary.join("") },
-        fandoms: all("dd.fandom.tags a.tag"),
-        tags,
-        rating: text("dd.rating.tags a.tag").unwrap_or_default(),
-        words: text("dd.stats dd.words").or_else(|| text("dd.words")).unwrap_or_default().replace([',', ' '], "").parse().unwrap_or(0),
-        chapters,
-        status: status.into(),
-        download_url: format!("https://archiveofourown.org{}", href.replace("&amp;", "&")),
-    })
+    }
 }
 
-/// AO3 work search filters. Empty fields are left out.
+/// Wattpad's description of a story, with its list of chapters.
+fn wattpad_story(id: u64) -> Result<serde_json::Value> {
+    let url = format!("https://www.wattpad.com/api/v3/stories/{id}?fields={WATTPAD_FIELDS},parts(id,title,draft)");
+    Ok(serde_json::from_str(&page(&url, None, "\"parts\"")?)?)
+}
+
+const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled";
+
+fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
+    StoryInfo {
+        url: format!("https://www.wattpad.com/story/{}", text(&s["id"])),
+        site: "Wattpad".into(),
+        title: text(&s["title"]),
+        author: text(&s["user"]["name"]),
+        // Writers space these with stray blank lines: one paragraph per line of text.
+        summary: text(&s["description"]).lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        fandoms: vec![],
+        tags: s["tags"].as_array().into_iter().flatten().map(text).collect(),
+        rating: if s["mature"] == true { "Mature".into() } else { String::new() },
+        // Wattpad only gives the length in characters; the real count is taken from the download.
+        words: s["length"].as_u64().unwrap_or(0) / 6,
+        chapters: s["numParts"].as_u64().or(s["parts"].as_array().map(|p| p.len() as u64)).unwrap_or(0).to_string(),
+        status: if s["completed"] == true { "Complete" } else { "In progress" }.into(),
+        download_url: String::new(),
+    }
+}
+
+/// One page in the shape of AO3's HTML download, so the reader splits it into chapters.
+fn wattpad_html(story: &serde_json::Value, zip: &[u8]) -> Result<String> {
+    let esc = |v: &serde_json::Value| v.as_str().unwrap_or("").replace('&', "&amp;").replace('<', "&lt;");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).context("Wattpad sent a broken download")?;
+    let mut html = format!(
+        "<html><head><meta charset=\"utf-8\"></head><body><div id=\"preface\"><h1>{}</h1><a rel=\"author\">{}</a></div><div id=\"chapters\">",
+        esc(&story["title"]),
+        esc(&story["user"]["name"])
+    );
+    let parts = story["parts"].as_array().into_iter().flatten().filter(|p| p["draft"] != true);
+    for (i, part) in parts.enumerate() {
+        let title = esc(&part["title"]);
+        // The reader starts a chapter at headings that begin with "Chapter".
+        let title = if title.to_lowercase().starts_with("chapter") { title } else { format!("Chapter {}: {title}", i + 1) };
+        html += &format!("<h2>{title}</h2>");
+        zip.by_name(&part["id"].to_string())
+            .map_err(|_| anyhow!("Wattpad did not include \"{title}\" in the download. It may be a paid chapter."))?
+            .take(MAX_BOOK_BYTES)
+            .read_to_string(&mut html)?;
+    }
+    Ok(html + "</div></body></html>")
+}
+
+/// The ratings a search can ask for, mildest first.
+pub const RATINGS: [&str; 4] = ["General", "Teen", "Mature", "Explicit"];
+
+/// What to search for. Empty fields are left out.
 #[derive(Debug, Clone, Default)]
-pub struct Ao3Search {
+pub struct Search {
     /// Free text: titles, summaries, authors, tags.
     pub words: String,
     pub fandom: String,
-    /// Comma-separated tags of any kind (characters, relationships, freeforms).
+    /// Ships, comma-separated, e.g. "Hatake Kakashi/Umino Iruka".
+    pub relationship: String,
+    /// Comma-separated.
+    pub characters: String,
+    /// Comma-separated tags of any kind.
     pub tags: String,
-    /// AO3 rating id: "10" General, "11" Teen, "12" Mature, "13" Explicit, "9" Not Rated; empty = any.
+    /// One of `RATINGS`; empty = any.
     pub rating: String,
     pub complete_only: bool,
-    /// AO3 sort column: "_score", "kudos_count", "revised_at", "word_count", "hits".
+    /// AO3 sort column: "_score", "kudos_count", "revised_at", "word_count".
     pub sort: String,
-    /// 1-based.
-    pub page: u32,
 }
 
-/// One page of AO3 search results.
+impl Search {
+    pub fn is_empty(&self) -> bool {
+        self.text().is_empty()
+    }
+
+    /// Every field in one line, for sites with a single search box.
+    fn text(&self) -> String {
+        [&self.words, &self.fandom, &self.relationship, &self.characters, &self.tags]
+            .iter()
+            .flat_map(|f| f.split([',', '/', '&']))
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// Where a search can look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSite {
+    Ao3,
+    SquidgeWorld,
+    Wattpad,
+    FanFiction,
+}
+
+impl SearchSite {
+    pub const ALL: [Self; 4] = [Self::Ao3, Self::SquidgeWorld, Self::Wattpad, Self::FanFiction];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ao3 => AO3.name,
+            Self::SquidgeWorld => SQUIDGE.name,
+            Self::Wattpad => "Wattpad",
+            Self::FanFiction => "FanFiction.net",
+        }
+    }
+
+    /// What to expect from this site, in one sentence.
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::Ao3 => "The largest archive. It can be slow when busy: if so, open the search in your browser.",
+            Self::SquidgeWorld => "A smaller archive with the same filters as AO3.",
+            Self::Wattpad => "Wattpad searches all your words at once and only sorts by best match.",
+            Self::FanFiction => "FanFiction.net only allows searching in a browser. Open it there, then add the story's link to Fander.",
+        }
+    }
+
+    /// False when the site refuses apps: offer `url` in the browser instead of `search`.
+    pub fn in_app(self) -> bool {
+        self != Self::FanFiction
+    }
+
+    /// The same search on the site itself, for the browser.
+    pub fn url(self, q: &Search) -> String {
+        match self {
+            Self::Ao3 => otw_search_url(&AO3, q, 1),
+            Self::SquidgeWorld => otw_search_url(&SQUIDGE, q, 1),
+            Self::Wattpad => format!("https://www.wattpad.com/search/{}", encode(&q.text())),
+            Self::FanFiction => format!("https://www.fanfiction.net/search/?type=story&ready=1&keywords={}", encode(&q.text())),
+        }
+    }
+}
+
+/// One page of search results.
 #[derive(Debug, Clone, Default)]
 pub struct SearchPage {
-    /// Lookups without a download link: add them with `fetch_info` on `url`.
+    /// Add them with `fetch_info` on `url`.
     pub works: Vec<StoryInfo>,
     pub total: u64,
     pub has_more: bool,
 }
 
-/// Searches AO3 (20 works per page). AO3 itself takes 10-40 s per page.
-pub fn search_ao3(q: &Ao3Search, ao3_cookie: Option<&str>) -> Result<SearchPage> {
-    let page = String::from_utf8_lossy(&get(&agent(), &ao3_search_url(q), ao3_cookie)?).into_owned();
-    Ok(parse_ao3_search(&page))
+/// Searches one site, 20 to 25 works per page (`page` is 1-based). Usually about a second each; AO3 can take much longer when busy.
+pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&str>) -> Result<SearchPage> {
+    let otw = |otw: &Otw| Ok(parse_otw_search(otw, &page(&otw_search_url(otw, q, page_no), ao3_cookie, "works-search region")?));
+    match site {
+        SearchSite::Ao3 => otw(&AO3),
+        SearchSite::SquidgeWorld => otw(&SQUIDGE),
+        SearchSite::Wattpad => parse_wattpad_search(&page(&wattpad_search_url(q, page_no), None, "\"stories\"")?, &q.rating),
+        SearchSite::FanFiction => bail!("{}", site.note()),
+    }
 }
 
-fn ao3_search_url(q: &Ao3Search) -> String {
-    let enc = |v: &str| v.trim().bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-        b' ' => "+".into(),
-        _ => format!("%{b:02X}"),
-    }).collect::<String>();
-    let mut url = format!("https://archiveofourown.org/works/search?view_adult=true&page={}", q.page.max(1));
+fn encode(v: &str) -> String {
+    v.trim()
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn otw_search_url(site: &Otw, q: &Search, page: u32) -> String {
+    let mut url = format!("{}/works/search?view_adult=true&page={}", site.home, page.max(1));
+    let rating = RATINGS.iter().position(|r| *r == q.rating).map_or("", |i| site.ratings[i]);
     let sort = if q.sort.is_empty() { "_score" } else { &q.sort };
     for (key, val) in [
         ("query", q.words.as_str()),
         ("fandom_names", &q.fandom),
+        ("relationship_names", &q.relationship),
+        ("character_names", &q.characters),
         ("other_tag_names", &q.tags),
-        ("rating_ids", &q.rating),
+        ("rating_ids", rating),
         ("complete", if q.complete_only { "T" } else { "" }),
         ("sort_column", sort),
     ] {
         if !val.trim().is_empty() {
-            url += &format!("&work_search%5B{key}%5D={}", enc(val));
+            url += &format!("&work_search%5B{key}%5D={}", encode(val));
         }
     }
     url
 }
 
-fn parse_ao3_search(page: &str) -> SearchPage {
+fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
     use scraper::{ElementRef, Html, Selector};
     let doc = Html::parse_document(page);
     let sel = |s: &str| Selector::parse(s).unwrap();
@@ -231,8 +411,8 @@ fn parse_ao3_search(page: &str) -> SearchPage {
             tags.extend(all("li.characters a.tag"));
             tags.extend(all("li.freeforms a.tag"));
             Some(StoryInfo {
-                url: format!("https://archiveofourown.org/works/{id}"),
-                site: "Archive of Our Own".into(),
+                url: format!("{}/works/{id}", site.home),
+                site: site.name.into(),
                 title: clean(link),
                 author: all("h4.heading a[rel=author]").join(", "),
                 summary: w
@@ -245,11 +425,7 @@ fn parse_ao3_search(page: &str) -> SearchPage {
                 tags,
                 rating: w.select(&sel("span.rating")).next().and_then(|e| e.value().attr("title")).unwrap_or("").into(),
                 words: one("dd.words").replace([',', ' '], "").parse().unwrap_or(0),
-                status: match chapters.split_once('/') {
-                    Some((done, total)) if done.trim() == total.trim() => "Complete".into(),
-                    Some(_) => "In progress".into(),
-                    None => String::new(),
-                },
+                status: status_of(&chapters).into(),
                 chapters,
                 download_url: String::new(),
             })
@@ -262,6 +438,30 @@ fn parse_ao3_search(page: &str) -> SearchPage {
         .and_then(|h| h.split_whitespace().next()?.replace(',', "").parse().ok())
         .unwrap_or(0);
     SearchPage { works, total, has_more: doc.select(&sel("a[rel=next]")).next().is_some() }
+}
+
+fn wattpad_search_url(q: &Search, page: u32) -> String {
+    format!(
+        "https://www.wattpad.com/v4/search/stories?query={}&mature=1{}&limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
+        encode(&q.text()),
+        if q.complete_only { "&filter=complete" } else { "" },
+        (page.max(1) - 1) * 20
+    )
+}
+
+/// Wattpad only marks stories mature or not, so `rating` keeps one side or the other.
+fn parse_wattpad_search(json: &str, rating: &str) -> Result<SearchPage> {
+    let json: serde_json::Value = serde_json::from_str(json)?;
+    let mature = RATINGS.iter().position(|r| *r == rating).map(|i| i >= 2);
+    let works = json["stories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        // Paid stories can't be downloaded whole.
+        .filter(|s| s["isPaywalled"] != true && mature.is_none_or(|m| (s["mature"] == true) == m))
+        .map(wattpad_info)
+        .collect();
+    Ok(SearchPage { works, total: json["total"].as_u64().unwrap_or(0), has_more: json["nextUrl"].is_string() })
 }
 
 fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
@@ -300,7 +500,33 @@ fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
     })
 }
 
-/// GET with browser-like headers. Retries dropped connections, rate limits and gateway errors
+/// GET a page that must contain `marker` (anything else is an error or login page). Pages are
+/// kept for 10 minutes, so repeating a search or saving a story just looked up is instant.
+/// The cookie only ever goes to AO3.
+fn page(url: &str, ao3_cookie: Option<&str>, marker: &str) -> Result<String> {
+    static RECENT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
+    let cookie = ao3_cookie.filter(|_| url.starts_with(AO3.home) || url.starts_with(AO3.downloads));
+    let key = format!("{} {url}", cookie.unwrap_or(""));
+    {
+        let mut recent = RECENT.lock().unwrap();
+        recent.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(600));
+        if let Some((.., body)) = recent.iter().find(|(k, ..)| *k == key) {
+            return Ok(body.clone());
+        }
+    }
+    let body = String::from_utf8_lossy(&get(&agent(), url, cookie)?).into_owned();
+    if !body.contains(marker) {
+        bail!("The site answered with an unexpected page.");
+    }
+    let mut recent = RECENT.lock().unwrap();
+    if recent.len() >= 24 {
+        recent.remove(0);
+    }
+    recent.push((key, Instant::now(), body.clone()));
+    Ok(body)
+}
+
+/// GET. Retries dropped connections, rate limits and gateway errors
 /// (AO3 is slow and bursty: 502/504/525 and resets are common and usually pass on a retry).
 fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
     const TRIES: u32 = 4;
@@ -308,7 +534,7 @@ fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
     for attempt in 1.. {
         let mut req = agent
             .get(url)
-            .header("User-Agent", BROWSER_UA)
+            .header("User-Agent", USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/epub+zip,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.7");
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
@@ -336,7 +562,7 @@ fn get(agent: &Agent, url: &str, cookie: Option<&str>) -> Result<Vec<u8>> {
             continue;
         }
         if status == 429 {
-            bail!("The site is limiting requests from your connection (HTTP 429). Wait a few minutes and try again.");
+            bail!("The site is too busy to answer apps right now (HTTP 429). Wait a minute and try again.");
         }
         if !(200..300).contains(&status) {
             bail!("HTTP {status} from {url}");
@@ -359,15 +585,6 @@ fn retryable(e: &ureq::Error) -> bool {
     matches!(e, ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound)
 }
 
-fn ensure_html(bytes: &[u8]) -> Result<()> {
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
-    // AO3's download has the work in #chapters; anything else is an error or login page.
-    if !head.contains("<html") || !String::from_utf8_lossy(bytes).contains("id=\"chapters\"") {
-        bail!("Download is not an AO3 story page (site returned an error page?)");
-    }
-    Ok(())
-}
-
 fn ensure_zip(bytes: &[u8]) -> Result<()> {
     if !bytes.starts_with(b"PK") {
         bail!("Download is not an EPUB (site returned an error page?)");
@@ -381,50 +598,94 @@ mod tests {
 
     #[test]
     fn detects_sites() {
-        assert_eq!(detect("https://archiveofourown.org/works/123/chapters/456").unwrap(), Site::Ao3(123));
-        assert_eq!(detect(" https://archiveofourown.org/works/9?x=1 ").unwrap(), Site::Ao3(9));
+        assert_eq!(detect("https://archiveofourown.org/works/123/chapters/456").unwrap(), Site::Otw(&AO3, 123));
+        assert_eq!(detect(" https://archiveofourown.org/works/9?x=1 ").unwrap(), Site::Otw(&AO3, 9));
+        assert_eq!(detect("https://squidgeworld.org/works/90117").unwrap(), Site::Otw(&SQUIDGE, 90117));
+        assert_eq!(detect("https://www.wattpad.com/story/81573543-text-me").unwrap(), Site::Wattpad(81573543));
         assert_eq!(detect("https://www.fanfiction.net/s/5782108/1/").unwrap(), Site::FicHub);
         assert!(detect("archiveofourown.org/works/1").is_err());
         assert!(detect("https://archiveofourown.org/tags/x").is_err());
+        assert!(detect("https://www.wattpad.com/298298427-text-me-intro").is_err());
     }
 
     #[test]
-    fn parses_ao3_work_page() {
-        let page = r#"<html><body>
-            <li class="download"><a href="/downloads/123/My%20Fic.epub?updated_at=17">EPUB</a></li>
-            <dl class="work meta group">
-              <dd class="rating tags"><ul><li><a class="tag" href="/x">Teen And Up Audiences</a></li></ul></dd>
-              <dd class="fandom tags"><ul><li><a class="tag">Naruto</a></li></ul></dd>
-              <dd class="relationship tags"><ul><li><a class="tag">Hatake Kakashi/Umino Iruka</a></li></ul></dd>
-              <dd class="freeform tags"><ul><li><a class="tag">Fluff</a></li><li><a class="tag">Slow Burn</a></li></ul></dd>
-              <dd class="stats"><dl class="stats"><dt class="words">Words:</dt><dd class="words">12,345</dd>
-                <dt class="chapters">Chapters:</dt><dd class="chapters"><a href="/c">3</a>/?</dd></dl></dd>
-            </dl>
-            <div class="preface group"><h2 class="title heading">
-                My Fic
-            </h2><h3 class="byline heading"><a rel="author" href="/users/a">Author A</a></h3>
-            <div class="summary module"><h3 class="heading">Summary:</h3>
-              <blockquote class="userstuff"><p>First line.</p><p>Second line.</p></blockquote></div></div>
-            </body></html>"#;
-        let i = parse_ao3(page).unwrap();
-        assert_eq!(i.title, "My Fic");
-        assert_eq!(i.author, "Author A");
+    fn parses_otw_story_download() {
+        let page = r#"<html><body><div id="preface"><h2 class="toc-heading">Preface</h2>
+            <p class="message"><b>My Fic</b></p><div class="meta"><dl class="tags">
+              <dt>Rating:</dt><dd><a>Teen And Up Audiences</a></dd>
+              <dt>Archive Warning:</dt><dd><a>No Archive Warnings Apply</a></dd>
+              <dt>Fandoms:</dt><dd><a>Naruto</a>, <a>Boruto</a></dd>
+              <dt>Relationship:</dt><dd><a>Hatake Kakashi/Umino Iruka</a></dd>
+              <dt>Characters:</dt><dd><a>Hatake Kakashi</a></dd>
+              <dt>Additional Tags:</dt><dd><a>Fluff</a>, <a>Slow Burn</a></dd>
+              <dt>Stats:</dt><dd> Published: 2019-03-17
+                Words: 12,345
+                Chapters: 3/? </dd></dl>
+            <h1>My Fic</h1><div class="byline">by <a rel="author" href="/users/a">Author A</a></div>
+            <p>Summary</p><blockquote class="userstuff"><p>First line.</p><p>Second line.</p></blockquote>
+            <p>Notes</p><blockquote class="userstuff"><p>Thanks!</p></blockquote></div></div>
+            <div id="chapters"><h2>Chapter 1</h2><p>Hi.</p></div></body></html>"#;
+        let i = parse_otw_story(page);
+        assert_eq!((i.title.as_str(), i.author.as_str()), ("My Fic", "Author A"));
         assert_eq!(i.rating, "Teen And Up Audiences");
-        assert_eq!(i.fandoms, ["Naruto"]);
-        assert_eq!(i.tags, ["Hatake Kakashi/Umino Iruka", "Fluff", "Slow Burn"]);
-        assert_eq!(i.words, 12345);
-        assert_eq!(i.chapters, "3/?");
-        assert_eq!(i.status, "In progress");
+        assert_eq!(i.fandoms, ["Naruto", "Boruto"]);
+        assert_eq!(i.tags, ["Hatake Kakashi/Umino Iruka", "Hatake Kakashi", "Fluff", "Slow Burn"]);
+        assert_eq!((i.words, i.chapters.as_str(), i.status.as_str()), (12345, "3/?", "In progress"));
         assert_eq!(i.summary, "First line.\n\nSecond line.");
-        assert_eq!(i.download_url, "https://archiveofourown.org/downloads/123/My%20Fic.epub?updated_at=17");
-        assert_eq!(i.format(), "epub");
-        assert!(parse_ao3("<html>no link</html>").is_none());
-
-        // HTML-only downloads (AO3 with EPUB turned off).
-        let html_only = page.replace("My%20Fic.epub?updated_at=17\">EPUB", "My%20Fic.html?updated_at=17\">HTML");
-        let i = parse_ao3(&html_only).unwrap();
-        assert_eq!(i.download_url, "https://archiveofourown.org/downloads/123/My%20Fic.html?updated_at=17");
         assert_eq!(i.format(), "html");
+        // Without a summary, the author's notes are not one.
+        let no_summary = page.replace("<p>Summary</p><blockquote class=\"userstuff\"><p>First line.</p><p>Second line.</p></blockquote>", "");
+        assert_eq!(parse_otw_story(&no_summary).summary, "");
+    }
+
+    #[test]
+    fn reads_wattpad_stories() {
+        let story = |extra: &str| format!(r#"{{"id":"7","title":"Ninja & Co","user":{{"name":"ann"}},"description":"Hi.\n \n\nVote!","completed":true,"numParts":2,"length":600,"tags":["naruto"]{extra}}}"#);
+        let json = format!(r#"{{"total":3,"nextUrl":"x","stories":[{},{},{}]}}"#, story(r#","mature":false"#), story(r#","mature":true"#), story(r#","isPaywalled":true"#));
+        assert_eq!(parse_wattpad_search(&json, "").unwrap().works.len(), 2);
+        assert_eq!(parse_wattpad_search(&json, "Teen").unwrap().works[0].rating, "");
+        let r = parse_wattpad_search(&json, "Explicit").unwrap();
+        assert_eq!((r.total, r.has_more, r.works.len()), (3, true, 1));
+        let w = &r.works[0];
+        assert_eq!(w.summary, "Hi.\n\nVote!");
+        assert_eq!((w.url.as_str(), w.rating.as_str(), w.status.as_str()), ("https://www.wattpad.com/story/7", "Mature", "Complete"));
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (name, text) in [("11", "<p>One.</p>"), ("12", "<p>Two.</p>")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let full: serde_json::Value = serde_json::from_str(&story(r#","parts":[{"id":11,"title":"intro"},{"id":12,"title":"Chapter 2"},{"id":13,"title":"x","draft":true}]"#)).unwrap();
+        let doc = crate::book::parse_html_document(&wattpad_html(&full, &zip).unwrap(), "");
+        assert_eq!((doc.title.as_str(), doc.author.as_str()), ("Ninja & Co", "ann"));
+        assert_eq!(doc.chapters.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Chapter 1: intro", "Chapter 2"]);
+        assert_eq!(doc.chapters[1].blocks.last().unwrap().text, "Two.");
+        // A chapter missing from the download is an error, not a silently shorter book.
+        let paid = serde_json::json!({"title":"t","parts":[{"id":99,"title":"x"}]});
+        assert!(wattpad_html(&paid, &zip).is_err());
+    }
+
+    /// Every searchable site, live: `cargo test -p fander-core live_search -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_search() {
+        let q = Search { fandom: "Naruto".into(), characters: "Hatake Kakashi".into(), rating: "Teen".into(), ..Default::default() };
+        for site in SearchSite::ALL.into_iter().filter(|s| s.in_app()) {
+            let t = Instant::now();
+            let r = search(site, &q, 1, None);
+            println!("{}: {:?} in {:?}", site.name(), r.as_ref().map(|r| (r.total, r.works.len())), t.elapsed());
+            // AO3 may be too busy for apps; the others must answer.
+            let Ok(r) = r else { assert_eq!(site, SearchSite::Ao3); continue };
+            let w = &r.works[0];
+            let t = Instant::now();
+            let info = fetch_info(&w.url, None).unwrap();
+            let looked_up = t.elapsed();
+            let bytes = download(&info, None).unwrap();
+            let doc = crate::book::parse_html_document(&String::from_utf8_lossy(&bytes), "");
+            println!("  {} by {}: looked up in {looked_up:?}, saved in {:?}, {} chapters, {} words (site says {}, {})", info.title, info.author, t.elapsed(), doc.chapters.len(), doc.word_count(), info.chapters, info.words);
+            assert_eq!((&w.title, &w.url), (&info.title, &info.url));
+        }
     }
 
     #[test]
@@ -445,12 +706,23 @@ mod tests {
     }
 
     #[test]
-    fn builds_and_parses_ao3_search() {
-        let q = Ao3Search { words: "kakashi sensei".into(), tags: "Fluff, Slow Burn".into(), complete_only: true, page: 2, ..Default::default() };
-        let url = ao3_search_url(&q);
+    fn builds_and_parses_otw_search() {
+        let q = Search {
+            words: "kakashi sensei".into(),
+            relationship: "Hatake Kakashi/Umino Iruka".into(),
+            tags: "Fluff, Slow Burn".into(),
+            rating: "Teen".into(),
+            complete_only: true,
+            ..Default::default()
+        };
+        let url = otw_search_url(&AO3, &q, 2);
         assert!(url.contains("page=2"));
-        assert!(url.contains("work_search%5Bquery%5D=kakashi+sensei"));
-        assert!(url.contains("work_search%5Bother_tag_names%5D=Fluff%2C+Slow+Burn"));
+        assert!(url.contains("work_search%5Bquery%5D=kakashi%20sensei"));
+        assert!(url.contains("work_search%5Brelationship_names%5D=Hatake%20Kakashi%2FUmino%20Iruka"));
+        assert!(url.contains("work_search%5Brating_ids%5D=11"));
+        assert!(otw_search_url(&SQUIDGE, &q, 1).contains("work_search%5Brating_ids%5D=1063754177"));
+        assert!(SearchSite::FanFiction.url(&q).ends_with("keywords=kakashi%20sensei%20Hatake%20Kakashi%20Umino%20Iruka%20Fluff%20Slow%20Burn"));
+        assert!(url.contains("work_search%5Bother_tag_names%5D=Fluff%2C%20Slow%20Burn"));
         assert!(url.contains("work_search%5Bcomplete%5D=T"));
         assert!(url.contains("work_search%5Bsort_column%5D=_score"));
         assert!(!url.contains("fandom_names"));
@@ -467,7 +739,7 @@ mod tests {
             <blockquote class="userstuff summary"><p>One.</p><p>&nbsp;</p><p>Two.</p></blockquote>
             <dl class="stats"><dd class="words">247,273</dd><dd class="chapters"><a href="/c">37</a>/?</dd></dl>
           </li></ol><a rel="next" href="/works/search?page=2">Next</a></body></html>"#;
-        let r = parse_ao3_search(page);
+        let r = parse_otw_search(&AO3, page);
         assert_eq!((r.total, r.has_more, r.works.len()), (52232, true, 1));
         let w = &r.works[0];
         assert_eq!(w.url, "https://archiveofourown.org/works/8211566");
@@ -476,6 +748,6 @@ mod tests {
         assert_eq!(w.tags, ["Uchiha Sasuke/Uzumaki Naruto", "Hatake Kakashi", "Fix-It"]);
         assert_eq!((w.rating.as_str(), w.words, w.chapters.as_str(), w.status.as_str()), ("Teen And Up Audiences", 247273, "37/?", "In progress"));
         assert_eq!(w.summary, "One.\n\nTwo.");
-        assert!(!parse_ao3_search("<html></html>").has_more);
+        assert!(!parse_otw_search(&AO3, "<html></html>").has_more);
     }
 }

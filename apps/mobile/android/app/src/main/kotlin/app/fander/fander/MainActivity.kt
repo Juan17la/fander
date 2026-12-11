@@ -1,7 +1,9 @@
 package app.fander.fander
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,11 +28,18 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         share = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fander/share").apply {
             setMethodCallHandler { call, result ->
-                if (call.method == "initial") {
-                    result.success(pendingShare)
-                    pendingShare = null
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "initial" -> {
+                        result.success(pendingShare)
+                        pendingShare = null
+                    }
+                    "open" -> try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
+                        result.success(null)
+                    } catch (e: ActivityNotFoundException) {
+                        result.error("no_browser", "No browser to open this link.", null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
         }

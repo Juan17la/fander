@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `texts`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -48,25 +48,23 @@ Future<PlatformInt64> addFromUrl({required String url}) =>
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
 
-/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
-/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
-Future<SearchResults> searchAo3({
-  required String words,
-  required String fandom,
-  required String tags,
-  required String rating,
-  required bool completeOnly,
-  required String sort,
+List<SiteInfo> searchSites() =>
+    RustLib.instance.api.crateApiFanderSearchSites();
+
+/// One page (1-based) of results from the site with this name.
+Future<SearchResults> searchSite({
+  required String site,
+  required SearchQuery query,
   required int page,
-}) => RustLib.instance.api.crateApiFanderSearchAo3(
-  words: words,
-  fandom: fandom,
-  tags: tags,
-  rating: rating,
-  completeOnly: completeOnly,
-  sort: sort,
+}) => RustLib.instance.api.crateApiFanderSearchSite(
+  site: site,
+  query: query,
   page: page,
 );
+
+/// The same search on the site itself, for the browser.
+String searchUrl({required String site, required SearchQuery query}) =>
+    RustLib.instance.api.crateApiFanderSearchUrl(site: site, query: query);
 
 /// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
 /// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
@@ -428,6 +426,55 @@ class NarrationItem {
           text == other.text;
 }
 
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
+/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+class SearchQuery {
+  final String words;
+  final String fandom;
+  final String relationship;
+  final String characters;
+  final String tags;
+  final String rating;
+  final bool completeOnly;
+  final String sort;
+
+  const SearchQuery({
+    required this.words,
+    required this.fandom,
+    required this.relationship,
+    required this.characters,
+    required this.tags,
+    required this.rating,
+    required this.completeOnly,
+    required this.sort,
+  });
+
+  @override
+  int get hashCode =>
+      words.hashCode ^
+      fandom.hashCode ^
+      relationship.hashCode ^
+      characters.hashCode ^
+      tags.hashCode ^
+      rating.hashCode ^
+      completeOnly.hashCode ^
+      sort.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchQuery &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          fandom == other.fandom &&
+          relationship == other.relationship &&
+          characters == other.characters &&
+          tags == other.tags &&
+          rating == other.rating &&
+          completeOnly == other.completeOnly &&
+          sort == other.sort;
+}
+
 class SearchResults {
   /// Add one with `add_from_url(url)`.
   final List<StoryPreview> works;
@@ -451,6 +498,31 @@ class SearchResults {
           works == other.works &&
           total == other.total &&
           hasMore == other.hasMore;
+}
+
+/// A website that can be searched.
+class SiteInfo {
+  final String name;
+
+  /// What to expect from it, in one sentence.
+  final String note;
+
+  /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
+  final bool inApp;
+
+  const SiteInfo({required this.name, required this.note, required this.inApp});
+
+  @override
+  int get hashCode => name.hashCode ^ note.hashCode ^ inApp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SiteInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          note == other.note &&
+          inApp == other.inApp;
 }
 
 /// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
