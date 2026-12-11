@@ -25,3 +25,6 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2" # thread priority for speech generation

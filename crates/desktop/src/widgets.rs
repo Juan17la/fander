@@ -391,7 +391,8 @@ pub fn slider(id: &'static str, value: f32, range: Range<f32>, step: f32, width:
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| a(v, w, cx))
                 .on_mouse_move(move |e: &MouseMoveEvent, w, cx| {
-                    if e.pressed_button == Some(MouseButton::Left) {
+                    // Only on a new step: every callback saves prefs, and firing per pixel froze the app while dragging.
+                    if e.pressed_button == Some(MouseButton::Left) && (v - value).abs() > step / 2. {
                         b(v, w, cx)
                     }
                 })

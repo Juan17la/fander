@@ -6,7 +6,7 @@ use crate::input::{Submit, TextInput};
 use crate::theme::{AppTheme, Prefs, SWATCHES, Theme, parse_hex};
 use crate::widgets::*;
 use fander_core::library::Library;
-use fander_core::{paths, tts};
+use fander_core::tts;
 use gpui::*;
 use std::rc::Rc;
 
@@ -150,7 +150,7 @@ impl Fander {
         let speed_set: Rc<dyn Fn(f32, &mut Window, &mut App)> = Rc::new(move |v, _, cx| {
             weak2.update(cx, |this, cx| this.set_speed(v, cx)).ok();
         });
-        let data_dir = paths::data_dir();
+        let books_dir = self.lib.lock().unwrap().books_dir().to_path_buf();
 
         let content = div()
             .flex()
@@ -252,7 +252,10 @@ impl Fander {
                         .flex()
                         .flex_col()
                         .child(div().px_6().pt_4().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Voice"))
-                        .child(div().id("set-voices").h(px(360.)).overflow_y_scroll().child(self.voice_list(&t, cx)))
+                        .child(div().id("set-voices").h(px(360.)).overflow_y_scroll()
+                            // GPUI bubbles the wheel to the page too; our own scroll already ran, so stop it here.
+                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                            .child(self.voice_list(&t, cx)))
                         .into_any_element(),
                 ]).into_iter().flatten())
                 .collect(),
@@ -278,8 +281,8 @@ impl Fander {
                 icon::FOLDER,
                 vec![setting_row(
                     "Library folder",
-                    Some(&format!("{}  ·  {} stories", data_dir.display(), self.books.len())),
-                    tonal_button("open-dir", Some(icon::FOLDER), "Open", &t).on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&paths::data_dir()))),
+                    Some(&format!("{}  ·  {} stories", books_dir.display(), self.books.len())),
+                    tonal_button("open-dir", Some(icon::FOLDER), "Open", &t).on_click(cx.listener(move |this, _, _, cx| cx.open_with_system(this.lib.lock().unwrap().books_dir()))),
                     &t,
                 )
                 .into_any_element()],

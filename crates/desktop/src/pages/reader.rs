@@ -730,8 +730,8 @@ impl Fander {
         };
 
         let panel = r.panel;
-        // With read-aloud off the bar is only progress, so it gets out of the way when the mouse rests.
-        let bar = self.prefs.read_aloud || !r.bar_hidden;
+        // The bar gets out of the way when the mouse rests, unless it is reading aloud (its controls are then in use).
+        let bar = r.narration.is_some() || panel == Panel::Speed || !r.bar_hidden;
         div()
             .relative()
             .size_full()
