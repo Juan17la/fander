@@ -32,7 +32,7 @@ impl DownloadState {
     }
 }
 
-const SITES: [&str; 6] = ["Archive of Our Own", "FanFiction.net", "FictionPress", "SpaceBattles", "Sufficient Velocity", "Royal Road"];
+const SITES: [&str; 8] = ["Archive of Our Own", "SquidgeWorld", "Wattpad", "FanFiction.net", "FictionPress", "SpaceBattles", "Sufficient Velocity", "Royal Road"];
 
 impl Fander {
     fn lookup(&mut self, cx: &mut Context<Self>) {

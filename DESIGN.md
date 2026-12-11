@@ -380,3 +380,14 @@ Phosphor regular at 16 to 22px, colored by role; the fill variant marks selected
 - **Don't** use pure gray or pure black interface chrome; neutrals carry the primary hue, and pure black is only the Black reading page.
 - **Don't** put shadows on in-flow cards or the drawer; shadows mark floating layers.
 - **Don't** add uppercase tracked labels; labels are sentence case.
+
+## Website
+
+The public page (`website/`) is this system at poster scale, for persuading rather than operating. It keeps the tonal pairs, Figtree, the serif, pills and the spoken-sentence tint, and adds:
+
+- **Hour fields:** full-bleed flat fields with hard edges, one tonal pair each, in night order: blush 9:40, periwinkle 10:05, deep indigo 11:15, near-black 12:50, mint 7:20. Downloads sit on `primary`. Dark mode swaps in the dark pair of the same hue.
+- **Clock numerals:** Figtree 700, tabular, 0.74 line height, 100 to 400px, the only text above 88px. They carry the order of the page and never label a heading. Numerals starting with "1" take a larger negative margin so they line up with the text.
+- **Serif headings** at 32 to 60px: on this page every headline is the story's voice.
+- **Waveform:** 28 bars scaled from the clip's real loudness, so it rests when the voice does.
+- **Arrivals:** the 11:15 page turns from Paper to Night once as you reach it (light theme only). No other scroll effects.
+- Stories, authors and covers shown are invented samples and say so.

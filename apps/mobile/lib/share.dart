@@ -1,4 +1,5 @@
-// Story links shared to Fander from other apps (Android share sheet -> MainActivity -> here).
+// Story links shared to Fander from other apps (Android share sheet -> MainActivity -> here),
+// and links Fander opens in the browser.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,9 @@ Future<void> initShare() async {
   });
   _receive(await _channel.invokeMethod<String>('initial'));
 }
+
+/// Opens a link in the phone's browser; throws a PlatformException if there is none.
+Future<void> openInBrowser(String url) => _channel.invokeMethod('open', url);
 
 void _receive(String? text) {
   final url = firstUrl(text);

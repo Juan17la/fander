@@ -165,7 +165,29 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
     }
 }
 
-// ---------- find stories (AO3 search) ----------
+// ---------- find stories (search on several sites) ----------
+
+/// A website that can be searched.
+pub struct SiteInfo {
+    pub name: String,
+    /// What to expect from it, in one sentence.
+    pub note: String,
+    /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
+    pub in_app: bool,
+}
+
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
+/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+pub struct SearchQuery {
+    pub words: String,
+    pub fandom: String,
+    pub relationship: String,
+    pub characters: String,
+    pub tags: String,
+    pub rating: String,
+    pub complete_only: bool,
+    pub sort: String,
+}
 
 pub struct SearchResults {
     /// Add one with `add_from_url(url)`.
@@ -174,12 +196,30 @@ pub struct SearchResults {
     pub has_more: bool,
 }
 
-/// One page (20 works) of AO3 search. `rating`: "" any, "10" General, "11" Teen, "12" Mature,
-/// "13" Explicit. `sort`: "_score", "kudos_count", "revised_at", "word_count". `page` is 1-based.
-pub fn search_ao3(words: String, fandom: String, tags: String, rating: String, complete_only: bool, sort: String, page: u32) -> Result<SearchResults> {
-    let q = source::Ao3Search { words, fandom, tags, rating, complete_only, sort, page };
-    let r = source::search_ao3(&q, ao3_cookie().as_deref())?;
+#[frb(sync)]
+pub fn search_sites() -> Vec<SiteInfo> {
+    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into(), note: s.note().into(), in_app: s.in_app() }).collect()
+}
+
+fn site_named(name: &str) -> Result<source::SearchSite> {
+    source::SearchSite::ALL.into_iter().find(|s| s.name() == name).with_context(|| format!("unknown site {name}"))
+}
+
+fn to_search(q: SearchQuery) -> source::Search {
+    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort } = q;
+    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort }
+}
+
+/// One page (1-based) of results from the site with this name.
+pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<SearchResults> {
+    let r = source::search(site_named(&site)?, &to_search(query), page, ao3_cookie().as_deref())?;
     Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+}
+
+/// The same search on the site itself, for the browser.
+#[frb(sync)]
+pub fn search_url(site: String, query: SearchQuery) -> Result<String> {
+    Ok(site_named(&site)?.url(&to_search(query)))
 }
 
 impl Lookup {
