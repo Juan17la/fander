@@ -28,6 +28,7 @@ code-signed yet, so each system asks once whether you trust it:
   Media keys, headset buttons and the system's media controls (MPRIS on Linux, SMTC on Windows) play, pause, skip sentences and stop.
 - **Sync with your phone**: on the computer, Settings > Sync with your phone > **Start** shows a code; on the phone, enter it in Settings > Sync with computer. Both need to be on the same Wi-Fi. Stories, reading positions and deletions go both ways, or pick one device whose library replaces the other's.
 - **Your reading**: time spent per story, top fandoms, ships, tags and authors, when you read, your longest streak and finished stories. Every January, **Rewind** replays the year.
+- **Updates**: on start, Fander asks GitHub for the latest release. If yours is older, an **Update** button opens the download page; install the new file over the old one and your library stays.
 - **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, languages and translations, voices, AO3 session (for logged-in-only works), data folder.
 
 Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.

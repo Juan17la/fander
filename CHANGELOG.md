@@ -2,6 +2,18 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.5.0 (2026-12-11)
+
+### New
+- **Fander tells you when there is a new version**: on start it asks GitHub for the latest release and, when yours is older, shows an **Update** button that opens the download page. It never downloads or installs anything by itself.
+- **More keyboard shortcuts in text boxes** (desktop): jump, select or delete a whole word with Ctrl (Option on Mac) and the arrows, Backspace or Delete; select to the start or end with Shift+Home and Shift+End.
+
+### Better
+- **Back no longer closes the app from another tab** (phone): from Add story, Find, Activity or Settings it returns to your Library first.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.4.0 (2026-12-10)
 
 ### New
