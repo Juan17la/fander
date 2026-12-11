@@ -50,8 +50,8 @@ you left off.
 
 **Paste a link, get the story**
 
-Archive of Our Own works come straight from AO3. FanFiction.net and many other
-sites come through FicHub. Re-download a story to get new chapters and keep
+Archive of Our Own, SquidgeWorld and Wattpad stories come straight from the
+site. FanFiction.net and many others come through FicHub. Re-download a story to get new chapters and keep
 your place.
 
 </td>
@@ -109,11 +109,11 @@ file. Bring your own EPUB, HTML and TXT files too.
 <table>
 <tr>
 <td width="50%"><img src="website/assets/screenshots/l-narrating.webp" alt="Reading a chapter while it is read aloud" /></td>
-<td width="50%"><img src="website/assets/screenshots/l-lookup.webp" alt="Looking up a story before downloading it" /></td>
+<td width="50%"><img src="website/assets/screenshots/l-find.webp" alt="Searching several sites by fandom, relationship and tags" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Read along while the voice highlights each sentence</sub></td>
-<td align="center"><sub>Check a story's summary, tags and size before you download</sub></td>
+<td align="center"><sub>Search several sites at once by fandom, relationship, character or tag</sub></td>
 </tr>
 <tr>
 <td><img src="website/assets/screenshots/d-voices.webp" alt="Choosing a voice" /></td>
