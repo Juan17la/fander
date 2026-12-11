@@ -10,3 +10,4 @@ pub mod stats;
 pub mod sync;
 pub mod translate;
 pub mod tts;
+pub mod update;

@@ -69,6 +69,8 @@ pub struct Fander {
     /// (message, is_error, shown at, id that replays the arrival)
     toast: Option<(SharedString, bool, Instant, usize)>,
     toasts_shown: usize,
+    /// A newer release on GitHub: (version, page).
+    update: Option<(String, String)>,
     /// Voice-model install progress (0..=100) while downloading.
     pub(crate) installing: Arc<Mutex<Option<u8>>>,
     /// Translation model being downloaded: (language, progress 0..=100).
@@ -136,6 +138,7 @@ impl Fander {
             refocus: false,
             toast: None,
             toasts_shown: 0,
+            update: None,
             installing: Arc::default(),
             tr_installing: Arc::default(),
             opening: None,
@@ -152,6 +155,17 @@ impl Fander {
             _appearance: appearance,
         };
         app.refresh();
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
+            if let Ok(Some(found)) = found {
+                this.update(cx, |this, cx| {
+                    this.update = Some(found);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
         // Every January, last year's Rewind opens once (after onboarding).
         let due = app.lib.lock().unwrap().rewind_due();
         if app.prefs.onboarded
@@ -528,6 +542,33 @@ impl Fander {
         )
     }
 
+    /// Top-right pill when GitHub has a newer release; a click opens its page and hides it.
+    /// Not over an open book: it would cover the reader's buttons.
+    fn render_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (version, url) = self.update.clone().filter(|_| self.reader.is_none())?;
+        let t = self.theme;
+        Some(
+            div().absolute().top(px(48.)).right(px(16.)).child(
+                div()
+                    .id("update")
+                    .cursor_pointer()
+                    .px_4()
+                    .py_2()
+                    .rounded_full()
+                    .bg(t.primary)
+                    .text_color(t.on_primary)
+                    .text_size(px(13.))
+                    .shadow_lg()
+                    .child(format!("Fander {version} is out. Update"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.open_url(&url);
+                        this.update = None;
+                        cx.notify();
+                    })),
+            ),
+        )
+    }
+
     fn render_toast(&self) -> Option<impl IntoElement> {
         let (msg, err, _, n) = self.toast.clone()?;
         let t = self.theme;
@@ -629,6 +670,7 @@ impl Render for Fander {
             .flex_col()
             .children(csd.map(|_| self.render_titlebar(window, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .children(self.render_update(cx))
             .children(self.render_rewind(cx))
             .children(self.render_confirm(cx))
             .children(self.render_toast())

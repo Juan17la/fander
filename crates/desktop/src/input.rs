@@ -6,11 +6,12 @@ use gpui::*;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Enter]);
+actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, SelectHome, SelectEnd, WordLeft, WordRight, SelectWordLeft, SelectWordRight, DeleteWordLeft, DeleteWordRight, Paste, Cut, Copy, Enter]);
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("TextInput");
     let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    let w = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
@@ -21,6 +22,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
         KeyBinding::new("enter", Enter, ctx),
+        KeyBinding::new("shift-home", SelectHome, ctx),
+        KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new("up", Home, ctx),
+        KeyBinding::new("down", End, ctx),
+        KeyBinding::new(&format!("{w}-left"), WordLeft, ctx),
+        KeyBinding::new(&format!("{w}-right"), WordRight, ctx),
+        KeyBinding::new(&format!("{w}-shift-left"), SelectWordLeft, ctx),
+        KeyBinding::new(&format!("{w}-shift-right"), SelectWordRight, ctx),
+        KeyBinding::new(&format!("{w}-backspace"), DeleteWordLeft, ctx),
+        KeyBinding::new(&format!("{w}-delete"), DeleteWordRight, ctx),
         KeyBinding::new(&format!("{m}-a"), SelectAll, ctx),
         KeyBinding::new(&format!("{m}-v"), Paste, ctx),
         KeyBinding::new(&format!("{m}-c"), Copy, ctx),
@@ -128,6 +139,44 @@ impl TextInput {
 
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.content.len(), cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.prev_word(self.cursor_offset()), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.next_word(self.cursor_offset()), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.prev_word(self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.next_word(self.cursor_offset()), cx);
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(self.prev_word(self.cursor_offset()), cx)
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(self.next_word(self.cursor_offset()), cx)
+        }
+        self.replace_text_in_range(None, "", window, cx)
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
@@ -255,6 +304,17 @@ impl TextInput {
 
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
+    }
+
+    fn prev_word(&self, offset: usize) -> usize {
+        self.content.split_word_bound_indices().rev().find(|(i, w)| *i < offset && !w.trim().is_empty()).map_or(0, |(i, _)| i)
+    }
+
+    fn next_word(&self, offset: usize) -> usize {
+        self.content
+            .split_word_bound_indices()
+            .find(|(i, w)| i + w.len() > offset && !w.trim().is_empty())
+            .map_or(self.content.len(), |(i, w)| i + w.len())
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -516,6 +576,14 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
