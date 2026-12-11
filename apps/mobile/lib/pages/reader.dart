@@ -1,11 +1,13 @@
 // Reader: one chapter at a time, read aloud with the spoken sentence highlighted.
 // Mirrors crates/desktop/src/pages/reader.rs (narration, auto-continue, restart on voice/speed change,
-// progress saving). Double-tap a sentence to read from it, as double-click does on desktop.
-// Pages layout: swipe, or tap the left/right edge, to turn one screen at a time (desktop page_turn).
+// progress saving). Double-tap a sentence to read from it, as double-click does on desktop; long-press
+// selects it and offers "Read aloud from here" / "Read this".
+// Pages layout: swipe (flick or 48dp drag), or tap the left/right edge, to turn one screen at a time (desktop page_turn).
 
 import 'dart:async';
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -36,8 +38,9 @@ class _Reader extends StatefulWidget {
 
 /// A read-aloud run over one chapter.
 class _Narration {
-  _Narration(this.job, this.chapter, this.items);
+  _Narration(this.job, this.chapter, this.items, this.only);
   final int job, chapter;
+  final bool only; // "Read this": one sentence, then stop instead of continuing
   final List<NarrationItem> items;
   int? current = 0; // highlight the start right away, before the first audio is ready
   bool paused = false;
@@ -57,6 +60,8 @@ class _ReaderPageState extends State<_Reader> {
   var _positions = ItemPositionsListener.create();
   var _scrollBy = ScrollOffsetController();
   double _viewport = 600; // list height, for the Pages step
+  double _dragDx = 0; // Pages: horizontal drag so far, so a slow swipe turns the page too
+  (int, Span)? _selected; // long-pressed sentence, highlighted while its menu is open
 
   /// Bottom of the list hidden by the floating player bar (measured on a 360dp phone).
   double get _playerSpace => _tts ? 145.0 : 0; // read-aloud off: the bar hides itself
@@ -222,8 +227,9 @@ class _ReaderPageState extends State<_Reader> {
 
   /// Reads aloud from `from` (UTF-16) of `block`; while the chapter is being translated, from
   /// the moment it's done (desktop `narrate_from`).
-  Future<void> _narrateFrom(int block, int from) async {
-    if (_to != null && (_trChapter != _chapter || !_trFinished)) {
+  /// With `only`, reads just that sentence (long-press "Read this").
+  Future<void> _narrateFrom(int block, int from, {Span? only}) async {
+    if (only == null && _to != null && (_trChapter != _chapter || !_trFinished)) {
       setState(() => _narrateAfter = (block, from)); // `_trTick` starts it
       return;
     }
@@ -237,11 +243,12 @@ class _ReaderPageState extends State<_Reader> {
     }
     _restart?.cancel();
     _restart = null;
-    final items = _book!.narration(chapter: _chapter, block: block, from: from, translated: _to != null);
+    var items = _book!.narration(chapter: _chapter, block: block, from: from, translated: _to != null);
+    if (only != null) items = items.where((i) => i.block == block && i.span.start < only.end).toList();
     if (items.isEmpty || !mounted) return;
     final job = await speak(items: [for (final i in items) i.text], voice: _voice, speed: _app.prefs.speed);
     setState(() {
-      _nar = _Narration(job, _chapter, items);
+      _nar = _Narration(job, _chapter, items, only != null);
       _resume = (_chapter, items.first);
     });
     _publish();
@@ -264,7 +271,7 @@ class _ReaderPageState extends State<_Reader> {
       _poll?.cancel();
       setState(() => _nar = null);
       final next = n.chapter + 1;
-      if (_app.prefs.autoContinue && next < _titles.length) {
+      if (!n.only && _app.prefs.autoContinue && next < _titles.length) {
         _load(next, 0).then((_) => _narrateFrom(0, 0));
       } else {
         media.hide();
@@ -598,6 +605,26 @@ class _ReaderPageState extends State<_Reader> {
     return null;
   }
 
+  /// Long-press on a sentence: select it and offer to read from it or just it.
+  Future<void> _sentenceMenu(int block, Span s, Offset at) async {
+    HapticFeedback.selectionClick();
+    setState(() => _selected = (block, s));
+    final screen = MediaQuery.sizeOf(context);
+    final choice = await showMenu<bool>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, screen.width - at.dx, screen.height - at.dy),
+      items: [
+        if (_tts) const PopupMenuItem(value: false, child: Text('Read aloud from here')),
+        const PopupMenuItem(value: true, child: Text('Read this')),
+      ],
+    );
+    if (!mounted) return;
+    setState(() => _selected = null);
+    if (choice == null) return;
+    _stop();
+    _narrateFrom(block, s.start, only: choice ? s : null);
+  }
+
   void _openSheet(Widget Function(BuildContext) builder) =>
       showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true, builder: builder);
 
@@ -608,6 +635,7 @@ class _ReaderPageState extends State<_Reader> {
     final pageSurface = Color.lerp(t.pageBg, t.pageText, 0.08)!;
     final title = _titles.isEmpty ? widget.entry.title : _titles[_chapter];
     final mark = _mark;
+    final sel = _selected;
 
     // 42dp wide (48 tall) so five actions still leave the chapter title readable on a phone.
     Widget iconBtn(String icon, String tip, VoidCallback? onTap) => IconButton(
@@ -638,14 +666,15 @@ class _ReaderPageState extends State<_Reader> {
                     child: _BlockText(
                       block: _blocks[i],
                       prefs: p,
-                      mark: mark != null && mark.$1 == i ? mark.$2 : null,
-                      markColor: t.secondary.withValues(alpha: 0.32),
+                      mark: sel != null && sel.$1 == i ? sel.$2 : (mark != null && mark.$1 == i ? mark.$2 : null),
+                      markColor: (sel != null && sel.$1 == i ? t.primary : t.secondary).withValues(alpha: 0.32),
                       text: t.pageText,
                       muted: t.pageMuted,
                       onDoubleTap: (offset) {
                         _stop();
                         _narrateFrom(i, offset);
                       },
+                      onLongPress: (s, at) => _sentenceMenu(i, s, at),
                     ),
                   ),
                 ),
@@ -687,9 +716,12 @@ class _ReaderPageState extends State<_Reader> {
                   child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pageTurn(dir)),
                 );
             return GestureDetector(
+              onHorizontalDragStart: (_) => _dragDx = 0,
+              onHorizontalDragUpdate: (d) => _dragDx += d.delta.dx,
               onHorizontalDragEnd: (d) {
                 final v = d.primaryVelocity ?? 0;
-                if (v.abs() > 200) _pageTurn(v < 0 ? 1 : -1); // swipe left = next page
+                // A flick, or a slow drag past 48dp; swipe left = next page.
+                if (v.abs() > 200 || _dragDx.abs() > 48) _pageTurn((v.abs() > 200 ? v : _dragDx) < 0 ? 1 : -1);
               },
               child: Stack(children: [
                 Positioned.fill(child: body),
@@ -885,12 +917,13 @@ class _OpeningSkeleton extends StatelessWidget {
 
 /// One block of text: bold/italic runs plus the spoken-sentence highlight. Double-tap reads from the tapped sentence.
 class _BlockText extends StatefulWidget {
-  const _BlockText({required this.block, required this.prefs, required this.mark, required this.markColor, required this.text, required this.muted, required this.onDoubleTap});
+  const _BlockText({required this.block, required this.prefs, required this.mark, required this.markColor, required this.text, required this.muted, required this.onDoubleTap, required this.onLongPress});
   final BlockView block;
   final Prefs prefs;
   final Span? mark;
   final Color markColor, text, muted;
   final void Function(int utf16Offset) onDoubleTap;
+  final void Function(Span sentence, Offset global) onLongPress;
 
   @override
   State<_BlockText> createState() => _BlockTextState();
@@ -899,6 +932,15 @@ class _BlockText extends StatefulWidget {
 class _BlockTextState extends State<_BlockText> {
   final _key = GlobalKey(); // to map a tap position to a text offset
   Offset? _down;
+
+  /// The sentence under `pos` (or the last one before it).
+  Span? _sentenceAt(Offset? pos) {
+    final para = _key.currentContext?.findRenderObject() as RenderParagraph?;
+    if (para == null || pos == null) return null;
+    final at = para.getPositionForOffset(pos).offset;
+    final ss = widget.block.sentences;
+    return ss.lastWhere((s) => s.start <= at, orElse: () => ss.isEmpty ? const Span(start: 0, end: 0) : ss.first);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -923,12 +965,12 @@ class _BlockTextState extends State<_BlockText> {
       child: GestureDetector(
         onDoubleTapDown: (d) => _down = d.localPosition,
         onDoubleTap: () {
-          final para = _key.currentContext?.findRenderObject() as RenderParagraph?;
-          if (para == null || _down == null) return;
-          final at = para.getPositionForOffset(_down!).offset;
-          // Start from the tapped sentence (or the last one before the tap).
-          final s = b.sentences.lastWhere((s) => s.start <= at, orElse: () => b.sentences.isEmpty ? Span(start: 0, end: 0) : b.sentences.first);
-          widget.onDoubleTap(s.start);
+          final s = _sentenceAt(_down);
+          if (s != null) widget.onDoubleTap(s.start);
+        },
+        onLongPressStart: (d) {
+          final s = _sentenceAt(d.localPosition);
+          if (s != null && s.end > s.start) widget.onLongPress(s, d.globalPosition);
         },
         child: Text.rich(TextSpan(style: style, children: runs(b, mark, markColor)), key: _key),
       ),
