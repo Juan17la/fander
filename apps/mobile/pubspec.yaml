@@ -44,6 +44,7 @@ dependencies:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   file_picker: ^13.5.0
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:

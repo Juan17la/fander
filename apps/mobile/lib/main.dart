@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_state.dart';
@@ -72,7 +76,37 @@ class ShellState extends State<Shell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _openSharedLink();
       showRewindIfDue(context); // every January, last year's Rewind, once
+      _checkForUpdate();
     });
+  }
+
+  /// Offers the newest GitHub release when it is newer than this build; silent when offline.
+  Future<void> _checkForUpdate() async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      final req = await client.getUrl(Uri.parse('https://api.github.com/repos/Juan17la/fander/releases/latest'));
+      req.headers.set('User-Agent', 'fander-update-check');
+      final json = jsonDecode(await (await req.close()).transform(utf8.decoder).join()) as Map<String, dynamic>;
+      client.close();
+      List<int> nums(String v) => v.split(RegExp(r'[.\-+]')).map(int.tryParse).takeWhile((n) => n != null).cast<int>().toList();
+      final latest = (json['tag_name'] as String).replaceFirst('v', '');
+      final current = (await PackageInfo.fromPlatform()).version;
+      final (a, b) = (nums(latest), nums(current));
+      var newer = false;
+      for (var i = 0; i < a.length || i < b.length; i++) {
+        final (x, y) = (i < a.length ? a[i] : 0, i < b.length ? b[i] : 0);
+        if (x != y) {
+          newer = x > y;
+          break;
+        }
+      }
+      if (!newer || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Fander $latest is out'),
+        duration: const Duration(seconds: 12),
+        action: SnackBarAction(label: 'Update', onPressed: () => openInBrowser(json['html_url'] as String)),
+      ));
+    } catch (_) {}
   }
 
   @override
@@ -103,7 +137,13 @@ class ShellState extends State<Shell> {
           selectedIcon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: AppIcon(selected, color: t.onSecondaryContainer)),
           label: label,
         );
-    return Scaffold(
+    // Back from another tab returns to Library instead of leaving the app.
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _tab != 0) goTo(0);
+      },
+      child: Scaffold(
       body: SafeArea(
         bottom: false,
         child: IndexedStack(index: _tab, children: [
@@ -125,6 +165,6 @@ class ShellState extends State<Shell> {
           dest(Ic.gear, Ic.gearFill, 'Settings'),
         ],
       ),
-    );
+    ));
   }
 }
