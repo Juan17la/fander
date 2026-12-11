@@ -3,7 +3,7 @@
 ## Layout
 
 ```
-crates/core     fander-core: downloads (AO3, FicHub), library (SQLite), book parsing, TTS. No UI.
+crates/core     fander-core: search and downloads (AO3, SquidgeWorld, Wattpad, FicHub), library (SQLite), book parsing, TTS. No UI.
 crates/desktop  GPUI desktop app (Linux, Windows, macOS).
 crates/ffi      flutter_rust_bridge API over fander-core (src/api/fander.rs); Dart bindings are generated.
 apps/mobile     Flutter Android app (plan: MOBILE_PLAN.md).
@@ -94,6 +94,7 @@ Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus t
 ```bash
 cargo test -p fander-core -p fander-desktop
 cargo test -p fander-core -- --ignored                                     # TTS + translation tests (download the models, ~1.4 GB)
+cargo test -p fander-core live_search -- --ignored --nocapture              # search and download on every site, live, with timings
 cargo run --release -p fander-core --example smoke -- <story-url-or-file>  # download + parse + TTS timing
 FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open a page directly
                                                        # (library, download, find, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
@@ -118,8 +119,12 @@ Machine-specific build settings go in `.cargo/config.toml`, which is not tracked
 
 ## Website
 
-The landing page lives in [`website/`](../website): one `index.html` with Tailwind (browser build, no
-build step) and a small script that fills the download buttons from the latest GitHub release.
-Open `website/index.html` in a browser or serve the folder (`python3 -m http.server -d website`).
-`node website/js/pick.test.mjs` checks which release file each platform gets.
+The landing page lives in [`website/`](../website): `index.html`, `style.css` and a small script, with no
+build step and no outside requests. `website/release.mjs` writes the latest GitHub release into `index.html`
+(download links, sizes, version, date and the first sentence of each "New" item in the changelog).
+`.github/workflows/pages.yml` runs it on every push to `main` that touches the site and after every release,
+so nothing needs editing by hand; it fails rather than publish a button without a file.
+Serve the folder with `python3 -m http.server -d website`. `node website/js/pick.test.mjs` checks which file
+each platform gets and what the script writes. The voice clips in `assets/voices` and the Spanish text in
+`js/main.js` were made with Fander; their sentence times are in `js/main.js`. The stories shown are invented samples.
 If the site moves off `https://juan17la.github.io/fander/`, update the URL in `index.html`, `robots.txt` and `sitemap.xml`.
