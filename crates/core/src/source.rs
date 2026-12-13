@@ -694,7 +694,7 @@ pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&st
 /// The address of the tag's own page of works when the search is a single tag and nothing else
 /// (its default order, newest update first, is the same as "Updated").
 fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
-    let tags: Vec<&str> = [&q.fandom, &q.relationship, &q.characters, &q.tags].into_iter().flat_map(|f| f.split(',')).map(str::trim).filter(|t| !t.is_empty()).collect();
+    let tags: Vec<&str> = [ao3_fandoms(q), &q.relationship, &q.characters, &q.tags].into_iter().flat_map(|f| f.split(',')).map(str::trim).filter(|t| !t.is_empty()).collect();
     let plain = q.words.trim().is_empty() && q.rating.is_empty() && !q.complete_only && matches!(q.sort.as_str(), "" | "_score" | "revised_at");
     let [tag] = tags[..] else { return None };
     // AO3's own escaping of tag names in addresses.
@@ -712,13 +712,21 @@ fn encode(v: &str) -> String {
         .collect()
 }
 
+/// The fandoms AO3 is given: none once a relationship or character is picked, since those tags
+/// already belong to their fandom and a fandom filter on top drops works filed under its related
+/// tags: Naruto + Hatake Kakashi/Umino Iruka found 5,476 where the ship has 7,752 (and AO3's own
+/// Naruto page counts 7,747).
+fn ao3_fandoms(q: &Search) -> &str {
+    if q.relationship.trim().is_empty() && q.characters.trim().is_empty() { &q.fandom } else { "" }
+}
+
 fn otw_search_url(site: &Otw, q: &Search, page: u32) -> String {
     let mut url = format!("{}/works/search?view_adult=true&page={}", site.home, page.max(1));
     let rating = RATINGS.iter().position(|r| *r == q.rating).map_or("", |i| site.ratings[i]);
     let sort = if q.sort.is_empty() { "_score" } else { &q.sort };
     for (key, val) in [
         ("query", q.words.as_str()),
-        ("fandom_names", &q.fandom),
+        ("fandom_names", ao3_fandoms(q)),
         ("relationship_names", &q.relationship),
         ("character_names", &q.characters),
         ("other_tag_names", &q.tags),
@@ -1186,8 +1194,12 @@ mod tests {
         let one = Search { relationship: "Draco Malfoy/Harry Potter".into(), ..Default::default() };
         assert_eq!(ao3_tag_page(&one, 2).unwrap(), "https://archiveofourown.org/tags/Draco%20Malfoy%2As%2AHarry%20Potter/works?view_adult=true&page=2");
         assert!(ao3_tag_page(&Search { fandom: "Naruto".into(), sort: "revised_at".into(), ..Default::default() }, 1).is_some());
+        // A ship already says its fandom: Naruto + Kakashi/Iruka is the ship's own page.
+        assert_eq!(ao3_tag_page(&Search { fandom: "Naruto".into(), ..one.clone() }, 1), ao3_tag_page(&one, 1));
+        assert!(!otw_search_url(&AO3, &Search { fandom: "Naruto".into(), characters: "Tenten".into(), ..Default::default() }, 1).contains("fandom_names"));
+        assert!(otw_search_url(&AO3, &Search { fandom: "Naruto".into(), tags: "Fluff".into(), ..Default::default() }, 1).contains("fandom_names%5D=Naruto"));
         // Anything more than one tag goes through search.
-        assert!(ao3_tag_page(&Search { fandom: "Naruto".into(), ..one.clone() }, 1).is_none());
+        assert!(ao3_tag_page(&Search { tags: "Fluff".into(), ..one.clone() }, 1).is_none());
         assert!(ao3_tag_page(&Search { complete_only: true, ..one.clone() }, 1).is_none());
         assert!(ao3_tag_page(&Search { sort: "kudos_count".into(), ..one.clone() }, 1).is_none());
         assert!(ao3_tag_page(&Search { words: "magic".into(), ..one }, 1).is_none());

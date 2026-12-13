@@ -464,10 +464,14 @@ class FindPageState extends State<FindPage> {
           else ...[
             Text('Popular in ${fandoms.split(', ').first.split(' - ').first}', style: TextStyle(fontSize: 13, color: t.muted)),
             const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final (name, n) in [found.relationships, found.characters, found.freeforms][_boxes.indexOf(b) - 1].where((e) => !b.picked.contains(e.$1)).take(8))
-                ActionChip(label: Text('$name · ${compact(n)}'), onPressed: () => _pick(b, name)),
-            ]),
+            // One row to swipe: long ship names would stack eight lines deep on a phone.
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final (name, n) in [found.relationships, found.characters, found.freeforms][_boxes.indexOf(b) - 1].where((e) => !b.picked.contains(e.$1)).take(8))
+                  Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(label: Text('$name · ${compact(n)}'), onPressed: () => _pick(b, name))),
+              ]),
+            ),
           ],
         ],
       ]);
