@@ -59,8 +59,15 @@ pub struct FindState {
     /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
     lists: bool,
     hits: Vec<source::ListSummary>,
-    hit_page: u32,
-    hit_more: bool,
+    /// The AO3 page Load more goes on from (None: no more); `searched` once a search answered.
+    hit_next: Option<u32>,
+    searched: bool,
+    /// Lists filters: sort, fandom, challenge type, open/closed, one/several fandoms.
+    l_sort: &'static str,
+    l_fandom: Entity<TextInput>,
+    l_challenge: &'static str,
+    l_closed: &'static str,
+    l_multi: &'static str,
     hit_loading: bool,
     hit_error: Option<String>,
     pub(crate) scroll: ScrollHandle,
@@ -195,8 +202,13 @@ impl FindState {
             list: None,
             lists: false,
             hits: vec![],
-            hit_page: 0,
-            hit_more: false,
+            hit_next: None,
+            searched: false,
+            l_sort: "works_count",
+            l_fandom: field("Fandom, e.g. Naruto", None, cx),
+            l_challenge: "",
+            l_closed: "",
+            l_multi: "",
             hit_loading: false,
             hit_error: None,
             scroll: ScrollHandle::new(),
@@ -503,37 +515,47 @@ impl Fander {
     pub(crate) fn dev_lists(&mut self, cx: &mut Context<Self>) {
         self.find.lists = true;
         self.find_lists(false, cx);
+
     }
 
-    /// Lists mode: AO3 collections whose title matches the words; `more` loads the next page.
+    /// Lists mode: AO3 collections matching the words and filters; `more` loads the next ones. A
+    /// load gathers about 20 (asking AO3 a few pages, a second apart, when empty collections thin
+    /// a page out), so it can take a few seconds.
     fn find_lists(&mut self, more: bool, cx: &mut Context<Self>) {
-        let words = self.find.words.read(cx).text().trim().to_string();
-        if words.is_empty() {
-            return self.notify_user("Type part of a collection name, or paste a list link.", false, cx);
-        }
         let f = &mut self.find;
+        let q = source::CollectionSearch {
+            words: f.words.read(cx).text().trim().to_string(),
+            fandom: f.l_fandom.read(cx).text().trim().to_string(),
+            sort: f.l_sort.into(),
+            challenge: f.l_challenge.into(),
+            closed: f.l_closed.into(),
+            multifandom: f.l_multi.into(),
+        };
+        if q.words.is_empty() && q.fandom.is_empty() {
+            return self.notify_user("Type part of a collection name or a fandom, or paste a list link.", false, cx);
+        }
         if f.hit_loading {
             return;
         }
         if !more {
             f.hits.clear();
-            f.hit_page = 0;
+            f.hit_next = Some(1);
         }
+        let Some(page) = f.hit_next else { return };
         f.hit_loading = true;
         f.hit_error = None;
-        let page = f.hit_page + 1;
         let cookie = self.ao3_cookie();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let res = cx.background_executor().spawn(async move { source::search_collections(&words, page, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { source::search_collections(&q, page, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 let f = &mut this.find;
                 f.hit_loading = false;
                 match res {
-                    Ok((lists, has_more)) => {
-                        f.hit_page = page;
+                    Ok((lists, next)) => {
                         f.hits.extend(lists);
-                        f.hit_more = has_more;
+                        f.hit_next = next;
+                        f.searched = true;
                     }
                     Err(e) => f.hit_error = Some(format!("{e:#}")),
                 }
@@ -741,7 +763,31 @@ impl Fander {
                     ),
             )
             .when(lists_mode, |d| {
-                d.child(div().text_size(px(13.)).text_color(t.muted).child(
+                let lpick = |set: fn(&mut FindState, &'static str), v: &'static str| {
+                    let weak = weak.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        weak.update(cx, |this, cx| {
+                            set(&mut this.find, v);
+                            if this.find.searched {
+                                this.find_lists(false, cx);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                };
+                let chips = |id: &'static str, items: &[(&'static str, &'static str)], on: &'static str, set: fn(&mut FindState, &'static str)| {
+                    // One line, no wrap: a wrapping row inside a labelled column is measured as if every
+                    // chip wrapped, leaving a tall empty gap above the results. These rows fit the page.
+                    div().flex().gap_2().children(items.iter().enumerate().map(|(i, &(label, value))| toggle_chip((id, i), label, on == value, &t).on_click(lpick(set, value))))
+                };
+                let labeled = |label: &'static str, control: AnyElement| div().flex().flex_col().gap_2().child(group_label(label, &t)).child(control);
+                d.child(labeled("Sort by", chips("lst-sort", &source::COLLECTION_SORTS, f.l_sort, |f, v| f.l_sort = v).into_any_element()))
+                    .child(labeled("Fandom", div().w(px(320.)).child(f.l_fandom.clone()).into_any_element()))
+                    .child(labeled("Type", chips("lst-type", &source::CHALLENGES, f.l_challenge, |f, v| f.l_challenge = v).into_any_element()))
+                    .child(labeled("Taking new works", chips("lst-open", &[("Any", ""), ("Open", "false"), ("Closed", "true")], f.l_closed, |f, v| f.l_closed = v).into_any_element()))
+                    .child(labeled("Fandoms", chips("lst-multi", &[("Any", ""), ("One fandom", "false"), ("Several", "true")], f.l_multi, |f, v| f.l_multi = v).into_any_element()))
+                    .child(div().text_size(px(13.)).text_color(t.muted).child(
                     "Finds AO3 collections. Paste a link to open an AO3 series or bookmarks, or a Wattpad reading list; a writer's page shows their series and reading lists.",
                 ))
             })
@@ -1045,10 +1091,10 @@ impl Fander {
             .children(cards)
             .when_some(f.hit_error.clone(), |d, e| d.child(div().text_size(px(14.)).text_color(t.on_danger_container).child(e)))
             .when(f.hit_loading, |d| d.child(skeleton("find-hit-sk", relative(1.).into(), 80., 20., &t)))
-            .when(!f.hit_loading && f.hit_page > 0 && f.hits.is_empty() && f.hit_error.is_none(), |d| {
+            .when(!f.hit_loading && f.searched && f.hits.is_empty() && f.hit_error.is_none(), |d| {
                 d.child(div().text_size(px(14.)).text_color(t.muted).child("No AO3 collections with works match. Try fewer or other words."))
             })
-            .when(!f.hit_loading && f.hit_more, |d| {
+            .when(!f.hit_loading && f.searched && f.hit_next.is_some(), |d| {
                 d.child(div().flex().justify_center().child(outlined_button("find-hit-more", None, "Load more", &t).on_click(cx.listener(|this, _, _, cx| this.find_lists(true, cx)))))
             })
     }

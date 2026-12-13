@@ -114,12 +114,19 @@ ListLink? asList({required String text}) =>
 Future<ListResults> listWorks({required String url, required int page}) =>
     RustLib.instance.api.crateApiFanderListWorks(url: url, page: page);
 
-/// AO3 collections whose title matches `words`, 20 a page (ones with no works left out).
+List<(String, String)> collectionSorts() =>
+    RustLib.instance.api.crateApiFanderCollectionSorts();
+
+List<(String, String)> collectionChallenges() =>
+    RustLib.instance.api.crateApiFanderCollectionChallenges();
+
+/// AO3 collections with works matching `query`, from search page `page` (1 to start). Asks a few
+/// pages, a second apart, until it has about 20, so a load can take several seconds.
 Future<ListHits> searchCollections({
-  required String words,
+  required CollectionQuery query,
   required int page,
 }) => RustLib.instance.api.crateApiFanderSearchCollections(
-  words: words,
+  query: query,
   page: page,
 );
 
@@ -487,6 +494,54 @@ class BookEntry {
           progress == other.progress;
 }
 
+/// An AO3 collection search; empty fields mean any.
+class CollectionQuery {
+  final String words;
+  final String fandom;
+
+  /// A value of `collection_sorts`; empty sorts by most works.
+  final String sort;
+
+  /// A value of `collection_challenges`.
+  final String challenge;
+
+  /// "true" closed, "false" open.
+  final String closed;
+
+  /// "true" several fandoms, "false" one.
+  final String multifandom;
+
+  const CollectionQuery({
+    required this.words,
+    required this.fandom,
+    required this.sort,
+    required this.challenge,
+    required this.closed,
+    required this.multifandom,
+  });
+
+  @override
+  int get hashCode =>
+      words.hashCode ^
+      fandom.hashCode ^
+      sort.hashCode ^
+      challenge.hashCode ^
+      closed.hashCode ^
+      multifandom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CollectionQuery &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          fandom == other.fandom &&
+          sort == other.sort &&
+          challenge == other.challenge &&
+          closed == other.closed &&
+          multifandom == other.multifandom;
+}
+
 class DownloadProgress {
   final PlatformInt64 done;
 
@@ -627,12 +682,14 @@ class ListHit {
 
 class ListHits {
   final List<ListHit> lists;
-  final bool hasMore;
 
-  const ListHits({required this.lists, required this.hasMore});
+  /// The search page to go on from with Load more; None when there are no more.
+  final int? nextPage;
+
+  const ListHits({required this.lists, this.nextPage});
 
   @override
-  int get hashCode => lists.hashCode ^ hasMore.hashCode;
+  int get hashCode => lists.hashCode ^ nextPage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -640,7 +697,7 @@ class ListHits {
       other is ListHits &&
           runtimeType == other.runtimeType &&
           lists == other.lists &&
-          hasMore == other.hasMore;
+          nextPage == other.nextPage;
 }
 
 /// A list a link points to: its canonical link, site name and kind ("Collection", "Series",

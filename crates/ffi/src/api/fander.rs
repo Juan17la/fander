@@ -337,13 +337,47 @@ fn hit_of(l: source::ListSummary) -> ListHit {
 
 pub struct ListHits {
     pub lists: Vec<ListHit>,
-    pub has_more: bool,
+    /// The search page to go on from with Load more; None when there are no more.
+    pub next_page: Option<u32>,
 }
 
-/// AO3 collections whose title matches `words`, 20 a page (ones with no works left out).
-pub fn search_collections(words: String, page: u32) -> Result<ListHits> {
-    let (lists, has_more) = source::search_collections(&words, page, ao3_cookie().as_deref())?;
-    Ok(ListHits { lists: lists.into_iter().map(hit_of).collect(), has_more })
+/// An AO3 collection search; empty fields mean any.
+pub struct CollectionQuery {
+    pub words: String,
+    pub fandom: String,
+    /// A value of `collection_sorts`; empty sorts by most works.
+    pub sort: String,
+    /// A value of `collection_challenges`.
+    pub challenge: String,
+    /// "true" closed, "false" open.
+    pub closed: String,
+    /// "true" several fandoms, "false" one.
+    pub multifandom: String,
+}
+
+#[frb(sync)]
+pub fn collection_sorts() -> Vec<(String, String)> {
+    source::COLLECTION_SORTS.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+#[frb(sync)]
+pub fn collection_challenges() -> Vec<(String, String)> {
+    source::CHALLENGES.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+/// AO3 collections with works matching `query`, from search page `page` (1 to start). Asks a few
+/// pages, a second apart, until it has about 20, so a load can take several seconds.
+pub fn search_collections(query: CollectionQuery, page: u32) -> Result<ListHits> {
+    let q = source::CollectionSearch {
+        words: query.words,
+        fandom: query.fandom,
+        sort: query.sort,
+        challenge: query.challenge,
+        closed: query.closed,
+        multifandom: query.multifandom,
+    };
+    let (lists, next_page) = source::search_collections(&q, page, ao3_cookie().as_deref())?;
+    Ok(ListHits { lists: lists.into_iter().map(hit_of).collect(), next_page })
 }
 
 /// One author's own lists: their AO3 series, or Wattpad reading lists.

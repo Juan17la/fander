@@ -188,6 +188,7 @@ class FindPageState extends State<FindPage> {
     _hideWords.dispose();
     _scroll.dispose();
     _changed.dispose();
+    _lFandom.dispose();
     for (final b in _boxes) {
       b.wait?.cancel();
       b.text.dispose();
@@ -420,33 +421,91 @@ class FindPageState extends State<FindPage> {
   /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
   bool _lists = false;
   var _hits = <ListHit>[];
-  int _hitPage = 0;
-  bool _hitMore = false, _hitLoading = false;
+  bool _searchedLists = false, _hitLoading = false;
+  int? _hitNext; // the AO3 page Load more goes on from
   String? _hitError;
 
+  /// Lists filters: sort, fandom, challenge type, open or closed, one or several fandoms.
+  String _lSort = '', _lChallenge = '', _lClosed = '', _lMulti = '';
+  final _lFandom = TextEditingController();
+  static final _lSorts = collectionSorts();
+  static final _lChallenges = collectionChallenges();
+
+  int get _listFilters => [_lFandom.text.trim(), _lChallenge, _lClosed, _lMulti].where((v) => v.isNotEmpty).length;
+
+  /// A search gathers about 20 collections (asking AO3 a few pages, a second apart, when empty
+  /// ones thin a page out), so Load more can take a few seconds.
   Future<void> _findLists({bool more = false}) async {
     final words = _words.text.trim();
-    if (words.isEmpty) return _say('Type part of a collection name, or paste a list link.');
+    if (words.isEmpty && _lFandom.text.trim().isEmpty) return _say('Type part of a collection name or pick a fandom, or paste a list link.');
     FocusScope.of(context).unfocus();
     setState(() {
       if (!more) {
         _hits = [];
-        _hitPage = 0;
+        _hitNext = 1;
       }
       _hitLoading = true;
       _hitError = null;
     });
     if (!more) _showResults();
     try {
-      final found = await searchCollections(words: words, page: _hitPage + 1);
-      _hitPage++;
+      final q = CollectionQuery(words: words, fandom: _lFandom.text.trim(), sort: _lSort, challenge: _lChallenge, closed: _lClosed, multifandom: _lMulti);
+      final found = await searchCollections(query: q, page: _hitNext ?? 1);
       _hits = [..._hits, ...found.lists];
-      _hitMore = found.hasMore;
+      _hitNext = found.nextPage;
+      _searchedLists = true;
     } catch (e) {
       _hitError = errorText(e);
     }
     if (mounted) setState(() => _hitLoading = false);
   }
+
+  /// Lists filters, applied by Search.
+  void _openListFilters() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        backgroundColor: Palette.of(context).surface,
+        builder: (sheet) => StatefulBuilder(builder: (sheet, set) {
+          final t = Palette.of(sheet);
+          Widget row(String title, List<(String, String)> items, String on, ValueChanged<String> pick) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (label, value) in items) ChoiceChip(label: Text(label), selected: on == value, onSelected: (_) => set(() => setState(() => pick(value)))),
+                ]),
+              ]);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheet).bottom),
+            child: SafeArea(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Collection filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
+                Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text('Fandom', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
+                TextField(
+                  controller: _lFandom,
+                  decoration: const InputDecoration(hintText: 'e.g. Naruto'),
+                  onChanged: (_) => setState(() {}),
+                  onTapOutside: (_) => FocusScope.of(sheet).unfocus(),
+                ),
+                row('Type', _lChallenges, _lChallenge, (v) => _lChallenge = v),
+                row('Taking new works', const [('Any', ''), ('Open', 'false'), ('Closed', 'true')], _lClosed, (v) => _lClosed = v),
+                row('Fandoms', const [('Any', ''), ('One fandom', 'false'), ('Several', 'true')], _lMulti, (v) => _lMulti = v),
+                const SizedBox(height: 20),
+                SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheet);
+                      _findLists();
+                    },
+                    icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
+                    label: const Text('Search'),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        }),
+      );
 
   /// Filters apply straight away once there is a search to redo.
   void _set(VoidCallback change) {
@@ -708,7 +767,33 @@ class FindPageState extends State<FindPage> {
         const SizedBox(height: 12),
         _field(_words, _lists ? 'Collection name, or paste a list link' : 'Search, or paste a link', Ic.search,
             IconButton(onPressed: _link is LinkLoading ? null : _paste, tooltip: 'Paste', icon: AppIcon(Ic.clipboard, size: 20, color: t.muted))),
-        if (_lists)
+        if (_lists) ...[
+          const SizedBox(height: 12),
+          // Sort always in view (Most works first puts the big collections on top); the rest in a sheet.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final (label, value) in _lSorts)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: (_lSort.isEmpty ? 'works_count' : _lSort) == value,
+                    onSelected: (_) {
+                      setState(() => _lSort = value);
+                      if (_searchedLists) _findLists();
+                    },
+                  ),
+                ),
+              ActionChip(
+                avatar: AppIcon(Ic.funnel, size: 18, color: _listFilters == 0 ? t.text : t.onSecondaryContainer),
+                label: Text(_listFilters == 0 ? 'Filters' : 'Filters · $_listFilters'),
+                backgroundColor: _listFilters == 0 ? null : t.secondaryContainer,
+                labelStyle: _listFilters == 0 ? null : TextStyle(color: t.onSecondaryContainer, fontWeight: FontWeight.w600),
+                onPressed: _openListFilters,
+              ),
+            ]),
+          ),
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
@@ -717,6 +802,7 @@ class FindPageState extends State<FindPage> {
               style: TextStyle(fontSize: 13, color: t.muted),
             ),
           ),
+        ],
         if (!_lists) ...[
         const SizedBox(height: 12),
         // Websites, then Filters, on one line: the whole search at a glance.
@@ -776,12 +862,12 @@ class FindPageState extends State<FindPage> {
               )
             else if (_hitLoading)
               const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
-            else if (_hitPage > 0 && _hits.isEmpty)
+            else if (_searchedLists && _hits.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text('No AO3 collections with works match. Try fewer or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
               )
-            else if (_hitMore)
+            else if (_hitNext != null && _searchedLists)
               Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: () => _findLists(more: true), child: const Text('Load more'))),
           ] else if (_link case final link?)
             Padding(padding: const EdgeInsets.only(top: 20), child: LinkLookupView(state: link, onClear: _clearLink))

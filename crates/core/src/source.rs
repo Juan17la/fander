@@ -945,11 +945,59 @@ pub struct ListSummary {
     pub works: u64,
 }
 
-/// AO3 collections whose title matches `words`, 20 a page; ones with no works are left out.
-pub fn search_collections(words: &str, page_no: u32, ao3_cookie: Option<&str>) -> Result<(Vec<ListSummary>, bool)> {
-    let url = format!("{}/collections?collection_search%5Btitle%5D={}&page={}", AO3.home, encode(words), page_no.max(1));
-    let body = page(&url, ao3_cookie, "collection")?;
-    Ok(parse_list_blurbs(&body, "li.collection.blurb", "/collections/"))
+/// An AO3 collection search. Empty fields mean any.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionSearch {
+    /// Words in the title.
+    pub words: String,
+    /// A fandom (or any tag) the collection is about.
+    pub fandom: String,
+    /// One of `COLLECTION_SORTS`; empty sorts by most works.
+    pub sort: String,
+    /// "GiftExchange", "PromptMeme" or "no_challenge" (AO3's own values).
+    pub challenge: String,
+    /// "true" (closed) or "false" (open to new works).
+    pub closed: String,
+    /// "true" (several fandoms) or "false" (one).
+    pub multifandom: String,
+}
+
+/// How collections can be ordered: (label, AO3 sort column), all biggest or newest first.
+pub const COLLECTION_SORTS: [(&str, &str); 4] = [("Most works", "works_count"), ("Most bookmarks", "bookmarked_items_count"), ("Newest", "created_at"), ("Title", "title.keyword")];
+pub const CHALLENGES: [(&str, &str); 4] = [("Any", ""), ("Gift exchange", "GiftExchange"), ("Prompt meme", "PromptMeme"), ("No challenge", "no_challenge")];
+
+/// Enough to fill a screen: one load asks more pages (a pause between them) until it has this many.
+const COLLECTIONS_WANTED: usize = 20;
+/// ...but asks at most this many pages, so a load never takes long.
+const COLLECTION_PAGES: u32 = 4;
+
+/// AO3 collections with works matching `q`, starting at search page `from` (1-based). Collections
+/// with no works are left out; when they thin a page out, the next pages are asked too (one at a
+/// time, a second apart). Returns the collections and the page to go on from, if any.
+pub fn search_collections(q: &CollectionSearch, from: u32, ao3_cookie: Option<&str>) -> Result<(Vec<ListSummary>, Option<u32>)> {
+    let mut found = vec![];
+    let mut next = Some(from.max(1));
+    while let Some(n) = next.filter(|n| *n < from.max(1) + COLLECTION_PAGES && found.len() < COLLECTIONS_WANTED) {
+        if n > from.max(1) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let (lists, more) = parse_list_blurbs(&page(&collections_url(q, n), ao3_cookie, "collection")?, "li.collection.blurb", "/collections/");
+        found.extend(lists);
+        next = more.then_some(n + 1);
+    }
+    Ok((found, next))
+}
+
+fn collections_url(q: &CollectionSearch, page: u32) -> String {
+    let sort = if q.sort.is_empty() { "works_count" } else { &q.sort };
+    let direction = if sort == "title.keyword" { "asc" } else { "desc" };
+    let mut url = format!("{}/collections?page={page}&collection_search%5Bsort_column%5D={sort}&collection_search%5Bsort_direction%5D={direction}", AO3.home);
+    for (key, val) in [("title", &q.words), ("tag", &q.fandom), ("challenge_type", &q.challenge), ("closed", &q.closed), ("multifandom", &q.multifandom)] {
+        if !val.trim().is_empty() {
+            url += &format!("&collection_search%5B{key}%5D={}", encode(val));
+        }
+    }
+    url
 }
 
 /// An author's own lists: AO3 series, or Wattpad reading lists (the first 50).
@@ -1375,6 +1423,15 @@ mod tests {
     }
 
     #[test]
+    fn collection_search_urls() {
+        let q = CollectionSearch { words: "naruto fics".into(), challenge: "PromptMeme".into(), ..Default::default() };
+        let url = collections_url(&q, 2);
+        assert!(url.starts_with("https://archiveofourown.org/collections?page=2&collection_search%5Bsort_column%5D=works_count&collection_search%5Bsort_direction%5D=desc"), "{url}");
+        assert!(url.contains("&collection_search%5Btitle%5D=naruto%20fics") && url.contains("&collection_search%5Bchallenge_type%5D=PromptMeme") && !url.contains("closed"));
+        assert!(collections_url(&CollectionSearch { sort: "title.keyword".into(), ..Default::default() }, 1).contains("sort_direction%5D=asc"));
+    }
+
+    #[test]
     fn list_links() {
         assert_eq!(ListRef::parse("https://archiveofourown.org/collections/yuletide/works?page=2"), Some(ListRef::Collection("yuletide".into())));
         assert_eq!(ListRef::parse("archiveofourown.org/series/1996009"), Some(ListRef::Series(1996009)));
@@ -1413,8 +1470,13 @@ mod tests {
             println!("{list:?}: \"{}\" by {}: {} of {} in {:?}, more: {}", p.name, p.owner, p.page.works.len(), p.page.total, t.elapsed(), p.page.has_more);
             assert!(!p.page.works.is_empty() && !p.name.is_empty());
         }
-        let (found, more) = search_collections("naruto", 1, None).unwrap();
-        println!("collections: {} (more: {more}), first: {:?}", found.len(), found.first());
+        let q = CollectionSearch { words: "naruto".into(), ..Default::default() };
+        let t = Instant::now();
+        let (found, next) = search_collections(&q, 1, None).unwrap();
+        println!("collections: {} in {:?} (next page: {next:?}), first: {:?}", found.len(), t.elapsed(), found.first());
+        let q = CollectionSearch { fandom: "Naruto".into(), challenge: "GiftExchange".into(), ..Default::default() };
+        let (gifts, _) = search_collections(&q, 1, None).unwrap();
+        println!("Naruto gift exchanges: {}, first: {:?}", gifts.len(), gifts.first());
         let first = found.first().unwrap().list.clone();
         let p = list_works(&first, 1, None).unwrap();
         println!("{first:?}: \"{}\": {} of {}", p.name, p.page.works.len(), p.page.total);
@@ -1698,4 +1760,5 @@ mod tests {
         assert!(!parse_otw_search(&AO3, "<html></html>").has_more);
     }
 }
+
 
