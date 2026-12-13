@@ -166,6 +166,7 @@ Suggestions older than 30 days are refreshed in the background. The saved last `
 3. **Merge Add story + Find** on desktop (`download.rs` into `find.rs`, one nav entry) and mobile (`add_story.dart` into `find.dart`, one tab).
    **Built (2026-12-12):** `source::as_link` tells a link from a search. Desktop: `download.rs` keeps the lookup and preview, shown on Find; `Page::Download` and its nav entry are gone. Mobile: `add_story.dart` became `link_lookup.dart` (states, preview, skeleton), shared links open Find, and the tabs are Library, Find, Activity and Settings. Recent downloads and running jobs live on Activity only.
 4. **Fandom-first flow**: popular relationships and characters per fandom, per-site filter visibility.
+   **Built (2026-12-12):** `source::popular_tags` reads the "Include" lists of the fandom's AO3 tag page (top 10 relationships, characters and freeforms with counts; the same page a fandom-only search loads), merges crossovers, and keeps them on disk with the suggestions. Chips under the empty boxes on both apps. Also: AO3's fandom autocomplete leaves out "Naruto" even typed exactly, so the list ends with *Use "…" as typed* when nothing matches exactly. Per-site filter visibility waits for phase 5, since every filter so far works on both sites.
 5. **Savior-style exclusions**, language, word range, crossovers, "hidden by filters" count.
 6. **Easy AO3 log-in** (section 6b).
 

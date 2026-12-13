@@ -486,14 +486,100 @@ pub fn suggest_tags(kind: TagKind, term: &str, fandoms: &str) -> Result<Vec<Stri
         bail!("AO3 is busy (HTTP {}).", resp.status().as_u16());
     }
     let names = parse_suggestions(&resp.body_mut().read_to_string()?)?;
+    remember(url, names.clone());
+    Ok(names)
+}
+
+/// Keeps an answer from AO3 on disk (see `known`).
+fn remember(key: String, names: Vec<String>) {
     let mut known = known();
     if known.len() >= 2000 {
         known.remove(0);
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    known.push((url, names.clone(), now));
+    known.retain(|(k, ..)| *k != key);
+    known.push((key, names, now));
     let _ = std::fs::write(known_file(), serde_json::to_vec(&*known).unwrap_or_default());
-    Ok(names)
+}
+
+/// A fandom's most-used tags with how many of its works use each, most first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PopularTags {
+    pub relationships: Vec<(String, u64)>,
+    pub characters: Vec<(String, u64)>,
+    pub freeforms: Vec<(String, u64)>,
+}
+
+/// What AO3's own filters list as the top tags of the picked fandoms (comma-separated; 10 of each
+/// kind per fandom, merged for crossovers). Read from the fandom's tag page, which a search of the
+/// fandom alone loads too, and kept on disk like suggestions, so they show at once next time.
+pub fn popular_tags(fandoms: &str, ao3_cookie: Option<&str>) -> Result<PopularTags> {
+    let names: Vec<&str> = fandoms.split(',').map(str::trim).filter(|f| !f.is_empty()).collect();
+    let each: Vec<Result<PopularTags>> = std::thread::scope(|s| {
+        let asks: Vec<_> = names.iter().map(|f| s.spawn(move || fandom_popular(f, ao3_cookie))).collect();
+        asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(anyhow!("AO3 lookup failed")))).collect()
+    });
+    if let Some(Err(e)) = each.iter().find(|r| r.is_err()).filter(|_| each.iter().all(Result::is_err)) {
+        bail!("{e:#}");
+    }
+    let found: Vec<PopularTags> = each.into_iter().flatten().collect();
+    let merge = |pick: fn(&PopularTags) -> &Vec<(String, u64)>| {
+        let mut all: Vec<(String, u64)> = vec![];
+        for (name, n) in found.iter().flat_map(|p| pick(p).iter()) {
+            match all.iter_mut().find(|(a, _)| a == name) {
+                Some((_, total)) => *total += n,
+                None => all.push((name.clone(), *n)),
+            }
+        }
+        all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        all.truncate(10);
+        all
+    };
+    Ok(PopularTags { relationships: merge(|p| &p.relationships), characters: merge(|p| &p.characters), freeforms: merge(|p| &p.freeforms) })
+}
+
+fn fandom_popular(fandom: &str, ao3_cookie: Option<&str>) -> Result<PopularTags> {
+    let url = ao3_tag_page(&Search { fandom: fandom.into(), ..Default::default() }, 1).ok_or_else(|| anyhow!("no fandom"))?;
+    let key = format!("{url}#popular");
+    // Kept as "r|c|f <tab> name <tab> count" lines in the suggestion store.
+    if let Some((_, lines, _)) = known().iter().find(|(k, ..)| *k == key) {
+        let mut p = PopularTags::default();
+        for line in lines {
+            let mut parts = line.splitn(3, '\t');
+            let (Some(kind), Some(name), Some(n)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let list = match kind {
+                "r" => &mut p.relationships,
+                "c" => &mut p.characters,
+                _ => &mut p.freeforms,
+            };
+            list.push((name.to_string(), n.parse().unwrap_or(0)));
+        }
+        return Ok(p);
+    }
+    let p = parse_popular(&page(&url, ao3_cookie, " Works in ")?);
+    let lines = [("r", &p.relationships), ("c", &p.characters), ("f", &p.freeforms)]
+        .iter()
+        .flat_map(|(k, list)| list.iter().map(move |(name, n)| format!("{k}\t{name}\t{n}")))
+        .collect();
+    remember(key, lines);
+    Ok(p)
+}
+
+/// The "Include" lists of a works page's filter sidebar: "Hatake Kakashi/Umino Iruka (7750)".
+fn parse_popular(page: &str) -> PopularTags {
+    use scraper::{Html, Selector};
+    let doc = Html::parse_document(page);
+    let list = |id: &str| -> Vec<(String, u64)> {
+        let sel = Selector::parse(&format!("dd#include_{id}_tags label")).unwrap();
+        doc.select(&sel)
+            .filter_map(|l| {
+                let text = l.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+                let (name, n) = text.rsplit_once(" (")?;
+                Some((name.to_string(), n.trim_end_matches(')').parse().ok()?))
+            })
+            .collect()
+    };
+    PopularTags { relationships: list("relationship"), characters: list("character"), freeforms: list("freeform") }
 }
 
 /// Instant suggestions from earlier answers, while `suggest_tags` asks AO3: names of the same
@@ -1051,6 +1137,35 @@ mod tests {
         let a = search(SearchSite::Ao3, &q, 1, None).unwrap();
         println!("AO3 tag page: {} in {:?}, first: {} ({:?})", a.total, t.elapsed(), a.works[0].title, a.works[0].facts());
         assert!(a.total > 5000 && a.has_more && a.works[0].reads > 0);
+    }
+
+    #[test]
+    fn popular_tags_of_a_fandom() {
+        let page = r#"<form><dl>
+          <dd id="include_relationship_tags" class="expandable relationship tags"><ul>
+            <li><label for="a"><input type="checkbox" value="14298" /><span class="indicator" aria-hidden="true"></span><span>Hatake Kakashi/Umino Iruka (7750)</span></label></li>
+            <li><label for="b"><input type="checkbox" value="1" /><span class="indicator"></span><span>Umino Iruka &amp; Uzumaki Naruto (415)</span></label></li>
+          </ul></dd>
+          <dd id="include_character_tags"><ul><li><label><span></span><span>Umino Iruka (7900)</span></label></li></ul></dd>
+          <dd id="exclude_character_tags"><ul><li><label><span></span><span>Not This (1)</span></label></li></ul></dd>
+        </dl></form>"#;
+        let p = parse_popular(page);
+        assert_eq!(p.relationships, [("Hatake Kakashi/Umino Iruka".to_string(), 7750), ("Umino Iruka & Uzumaki Naruto".to_string(), 415)]);
+        assert_eq!(p.characters, [("Umino Iruka".to_string(), 7900)]);
+        assert!(p.freeforms.is_empty());
+    }
+
+    /// `cargo test -p fander-core live_popular -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_popular() {
+        let t = Instant::now();
+        let p = popular_tags("Naruto", None).unwrap();
+        println!("{:?} in {:?}", &p.relationships[..3], t.elapsed());
+        assert_eq!(p.relationships.len(), 10);
+        let t = Instant::now();
+        assert_eq!(popular_tags("Naruto", None).unwrap(), p);
+        assert!(t.elapsed() < Duration::from_millis(50), "second time from disk");
     }
 
     #[test]

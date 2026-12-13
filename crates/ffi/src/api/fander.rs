@@ -258,6 +258,21 @@ pub fn suggest_tags(kind: String, term: String, fandoms: String) -> Result<Vec<S
     source::suggest_tags(tag_kind(&kind)?, &term, &fandoms)
 }
 
+/// The picked fandoms' most-used tags on AO3, most first: (name, works using it).
+pub struct FandomTags {
+    pub relationships: Vec<(String, i64)>,
+    pub characters: Vec<(String, i64)>,
+    pub freeforms: Vec<(String, i64)>,
+}
+
+/// What AO3's own filters list as the top tags of `fandoms` (comma-separated). Can take seconds
+/// when AO3 is busy; kept on disk, so instant the next time.
+pub fn popular_tags(fandoms: String) -> Result<FandomTags> {
+    let p = source::popular_tags(&fandoms, ao3_cookie().as_deref())?;
+    let list = |l: Vec<(String, u64)>| l.into_iter().map(|(n, c)| (n, c as i64)).collect();
+    Ok(FandomTags { relationships: list(p.relationships), characters: list(p.characters), freeforms: list(p.freeforms) })
+}
+
 /// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
 #[frb(sync)]
 pub fn known_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {

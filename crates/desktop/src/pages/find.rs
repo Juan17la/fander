@@ -19,6 +19,8 @@ pub struct FindState {
     pub(crate) words: Entity<TextInput>,
     /// Fandom, relationship, character and tag pickers, in `TAG_FIELDS` order.
     tags: Vec<TagField>,
+    /// The picked fandoms (as searched) and their most-used tags; None inside while AO3 is asked.
+    popular: Option<(String, Option<source::PopularTags>)>,
     rating: &'static str,
     complete: bool,
     sort: &'static str,
@@ -106,6 +108,7 @@ impl FindState {
         Self {
             words: field("Search stories, or paste a link to one", Some(icon::SEARCH), cx),
             tags,
+            popular: None,
             rating: "",
             complete: false,
             sort: "_score",
@@ -197,6 +200,7 @@ impl Fander {
     pub(crate) fn dev_search(&mut self, open: bool, cx: &mut Context<Self>) {
         self.page = crate::Page::Find;
         self.find.tags[0].picked = vec!["Naruto".into()];
+        self.load_popular(cx);
         self.submit_find(cx);
         if open {
             cx.spawn(async move |this, cx| {
@@ -258,12 +262,46 @@ impl Fander {
         }
         f.input.update(cx, |i, cx| i.set_text("", cx));
         (f.suggestions, f.busy, f.failed) = (vec![], false, None);
+        if k == 0 {
+            self.load_popular(cx);
+        }
         self.redo_find(cx);
     }
 
     fn unpick_tag(&mut self, k: usize, name: &str, cx: &mut Context<Self>) {
         self.find.tags[k].picked.retain(|n| n != name);
+        if k == 0 {
+            self.load_popular(cx);
+        }
         self.redo_find(cx);
+    }
+
+    /// The picked fandoms' most-used relationships, characters and tags, offered under their boxes.
+    fn load_popular(&mut self, cx: &mut Context<Self>) {
+        let fandoms = self.find.tags[0].picked.join(", ");
+        if fandoms.is_empty() {
+            self.find.popular = None;
+            return;
+        }
+        if self.find.popular.as_ref().is_some_and(|(f, _)| *f == fandoms) {
+            return;
+        }
+        self.find.popular = Some((fandoms.clone(), None));
+        let cookie = self.ao3_cookie();
+        cx.spawn(async move |this, cx| {
+            let asked = fandoms.clone();
+            let res = cx.background_executor().spawn(async move { source::popular_tags(&asked, cookie.as_deref()) }).await;
+            this.update(cx, |this, cx| {
+                let f = &mut this.find;
+                if f.popular.as_ref().is_some_and(|(p, _)| *p == fandoms) {
+                    // Nothing to offer if AO3 didn't answer; the boxes still work.
+                    f.popular = res.ok().map(|p| (fandoms, Some(p)));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Filters apply straight away once there is a search to redo.
@@ -310,6 +348,7 @@ impl Fander {
     pub(crate) fn dev_tags(&mut self, cx: &mut Context<Self>) {
         self.page = crate::Page::Find;
         self.find.tags[0].picked = vec!["Naruto".into()];
+        self.load_popular(cx);
         self.find.tags[1].input.update(cx, |i, cx| i.set_text("kakashi", cx));
         self.ask_tags(1, cx);
     }
@@ -597,6 +636,20 @@ impl Fander {
                 .child(name.clone())
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_tag(k, name.clone(), cx)))
         });
+        // AO3's list can leave out a real tag even when typed exactly ("Naruto"), so offer the text itself last.
+        let exact = typed.trim().to_string();
+        let as_typed = (!exact.is_empty() && !f.busy && !f.suggestions.iter().any(|n| n.eq_ignore_ascii_case(&exact))).then(|| {
+            div()
+                .id(("find-tag-typed", k))
+                .px_4()
+                .py_2()
+                .text_size(px(14.))
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(format!("Use \"{exact}\" as typed"))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_tag(k, exact.clone(), cx)))
+        });
         let status = if f.busy {
             Some(div().flex().items_center().gap_2().child(spinner(("find-tag-spin", k), 14., t.muted, &t)).child("Asking AO3…").into_any_element())
         } else if let Some(err) = &f.failed {
@@ -613,12 +666,36 @@ impl Fander {
         } else {
             None
         };
+        // Under relationships, characters and tags: what the picked fandoms use most.
+        let popular = match (&self.find.popular, k) {
+            (Some((fandoms, found)), 1..=3) => Some((fandoms, found)),
+            _ => None,
+        };
+        let popular = popular.map(|(fandoms, found)| {
+            let head = div().text_size(px(13.)).text_color(t.muted);
+            let Some(found) = found else {
+                return div().flex().items_center().gap_2().child(spinner(("find-pop-spin", k), 14., t.muted, &t)).child(head.child("Asking AO3 what is popular…"));
+            };
+            let list = match k {
+                1 => &found.relationships,
+                2 => &found.characters,
+                _ => &found.freeforms,
+            };
+            let plain = fandoms.split(", ").next().unwrap_or("").split(" - ").next().unwrap_or("").to_string();
+            let chips = list.iter().filter(|(name, _)| !f.picked.contains(name)).take(8).enumerate().map(|(i, (name, n))| {
+                let name = name.clone();
+                toggle_chip(("find-pop", k * 100 + i), format!("{name} · {}", compact(*n as i64)), false, &t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_tag(k, name.clone(), cx)))
+            });
+            div().flex().flex_col().gap_2().child(head.child(format!("Popular in {plain}"))).child(div().flex().flex_wrap().gap_2().children(chips))
+        });
         div()
             .flex()
             .flex_col()
             .gap_2()
             .when(!f.picked.is_empty(), |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
             .child(f.input.clone())
+            .children(popular.filter(|_| typed.trim().is_empty()))
             .when(open, |d| {
                 d.child(
                     card(&t)
@@ -628,6 +705,7 @@ impl Fander {
                         .border_1()
                         .border_color(t.outline)
                         .children(rows)
+                        .children(as_typed)
                         .children(status.map(|s| div().px_4().py_2().text_size(px(13.)).text_color(t.muted).child(s))),
                 )
             })

@@ -87,6 +87,11 @@ Future<List<String>> suggestTags({
   fandoms: fandoms,
 );
 
+/// What AO3's own filters list as the top tags of `fandoms` (comma-separated). Can take seconds
+/// when AO3 is busy; kept on disk, so instant the next time.
+Future<FandomTags> popularTags({required String fandoms}) =>
+    RustLib.instance.api.crateApiFanderPopularTags(fandoms: fandoms);
+
 /// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
 List<String> knownTags({
   required String kind,
@@ -411,6 +416,32 @@ class DownloadProgress {
           runtimeType == other.runtimeType &&
           done == other.done &&
           total == other.total;
+}
+
+/// The picked fandoms' most-used tags on AO3, most first: (name, works using it).
+class FandomTags {
+  final List<(String, PlatformInt64)> relationships;
+  final List<(String, PlatformInt64)> characters;
+  final List<(String, PlatformInt64)> freeforms;
+
+  const FandomTags({
+    required this.relationships,
+    required this.characters,
+    required this.freeforms,
+  });
+
+  @override
+  int get hashCode =>
+      relationships.hashCode ^ characters.hashCode ^ freeforms.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FandomTags &&
+          runtimeType == other.runtimeType &&
+          relationships == other.relationships &&
+          characters == other.characters &&
+          freeforms == other.freeforms;
 }
 
 class Language {

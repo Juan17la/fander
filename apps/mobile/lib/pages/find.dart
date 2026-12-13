@@ -195,10 +195,32 @@ class FindPageState extends State<FindPage> {
         ..busy = false
         ..failed = null;
     });
+    if (b == _boxes[0]) _loadPopular();
     if (_query != null) _find(show: false);
   }
 
-  void _unpick(_TagBox b, String name) => _set(() => b.picked.remove(name));
+  void _unpick(_TagBox b, String name) {
+    _set(() => b.picked.remove(name));
+    if (b == _boxes[0]) _loadPopular();
+  }
+
+  /// The picked fandoms (as searched) and their most-used tags; null inside while AO3 is asked.
+  (String, FandomTags?)? _popular;
+
+  /// The picked fandoms' most-used relationships, characters and tags, offered under their boxes.
+  Future<void> _loadPopular() async {
+    final fandoms = _boxes[0].picked.join(', ');
+    if (fandoms.isEmpty) return setState(() => _popular = null);
+    if (_popular?.$1 == fandoms) return;
+    setState(() => _popular = (fandoms, null));
+    FandomTags? found;
+    try {
+      found = await popularTags(fandoms: fandoms);
+    } catch (_) {
+      // Nothing to offer if AO3 didn't answer; the boxes still work.
+    }
+    if (mounted && _popular?.$1 == fandoms) setState(() => _popular = found == null ? null : (fandoms, found));
+  }
 
   /// Turns what is typed in `b` into a chip: the suggestion it names (with `first`, the first
   /// one), or the text itself when AO3 can't be asked. Returns what to do instead, if it can't.
@@ -420,6 +442,9 @@ class FindPageState extends State<FindPage> {
             decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.outline)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final name in b.suggestions.take(8)) ListTile(dense: true, title: Text(name), onTap: () => _pick(b, name)),
+              // AO3's list can leave out a real tag even when typed exactly ("Naruto"), so offer the text itself last.
+              if (!b.busy && !b.suggestions.any((n) => n.toLowerCase() == typed.toLowerCase()))
+                ListTile(dense: true, title: Text('Use "$typed" as typed', style: TextStyle(color: t.muted)), onTap: () => _pick(b, typed)),
               if (status != null)
                 InkWell(
                   onTap: b.failed == null ? null : () => _ask(b),
@@ -427,6 +452,24 @@ class FindPageState extends State<FindPage> {
                 ),
             ]),
           ),
+        // Under relationships, characters and tags: what the picked fandoms use most.
+        if (_popular case (final fandoms, final found) when b != _boxes[0] && typed.isEmpty) ...[
+          const SizedBox(height: 8),
+          if (found == null)
+            Row(children: [
+              const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 8),
+              Text('Asking AO3 what is popular…', style: TextStyle(fontSize: 13, color: t.muted)),
+            ])
+          else ...[
+            Text('Popular in ${fandoms.split(', ').first.split(' - ').first}', style: TextStyle(fontSize: 13, color: t.muted)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final (name, n) in [found.relationships, found.characters, found.freeforms][_boxes.indexOf(b) - 1].where((e) => !b.picked.contains(e.$1)).take(8))
+                ActionChip(label: Text('$name · ${compact(n)}'), onPressed: () => _pick(b, name)),
+            ]),
+          ],
+        ],
       ]);
     }
     Widget choices(List<(String, String)> items, String selected, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
