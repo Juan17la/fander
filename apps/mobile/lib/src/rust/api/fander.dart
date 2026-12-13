@@ -94,6 +94,18 @@ Future<SearchResults> searchSite({
   page: page,
 );
 
+/// One page (1-based) of one author's works on the site with this name, newest first. `author` is
+/// one name as a result shows it (results with several list them comma-separated).
+Future<SearchResults> authorWorks({
+  required String site,
+  required String author,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderAuthorWorks(
+  site: site,
+  author: author,
+  page: page,
+);
+
 /// The same search on the site itself, for the browser.
 String searchUrl({required String site, required SearchQuery query}) =>
     RustLib.instance.api.crateApiFanderSearchUrl(site: site, query: query);

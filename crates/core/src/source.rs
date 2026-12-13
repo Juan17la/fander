@@ -812,6 +812,37 @@ pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&st
     Ok(found)
 }
 
+/// Where one author's works are listed, page `page`; None for "Anonymous" or no name. `author` is
+/// one name as a work shows it: AO3 writes a pseud as "Pseud (user)".
+fn author_works_url(site: SearchSite, author: &str, page: u32) -> Option<String> {
+    let author = author.trim();
+    if author.is_empty() || author == "Anonymous" {
+        return None;
+    }
+    let page = page.max(1);
+    Some(match site {
+        SearchSite::Ao3 => match author.strip_suffix(')').and_then(|a| a.rsplit_once(" (")) {
+            Some((pseud, user)) => format!("{}/users/{}/pseuds/{}/works?page={page}", AO3.home, encode(user), encode(pseud)),
+            None => format!("{}/users/{}/works?page={page}", AO3.home, encode(author)),
+        },
+        SearchSite::Wattpad => format!(
+            "https://www.wattpad.com/api/v3/users/{}/stories?offset={}&limit=20&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
+            encode(author),
+            (page - 1) * 20
+        ),
+    })
+}
+
+/// One page (1-based) of an author's works, newest first, 20 a page. AO3 shows logged-in users
+/// the works it hides from guests, as in searches.
+pub fn author_works(site: SearchSite, author: &str, page_no: u32, ao3_cookie: Option<&str>) -> Result<SearchPage> {
+    let url = author_works_url(site, author, page_no).ok_or_else(|| anyhow!("This work has no author page."))?;
+    match site {
+        SearchSite::Ao3 => Ok(parse_otw_search(&AO3, &page(&url, ao3_cookie, " Works by ")?)),
+        SearchSite::Wattpad => parse_wattpad_search(&page(&url, None, "\"stories\"")?),
+    }
+}
+
 /// The address of the tag's own page of works when the search is a single tag and nothing else
 /// (its default order, newest update first, is the same as "Updated").
 fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
@@ -907,14 +938,15 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
             })
         })
         .collect();
-    // "52,232 Found" on searches, "1 - 20 of 78,244 Works in …" on tag pages.
+    // "52,232 Found" on searches, "1 - 20 of 78,244 Works in …" on tag and author pages, just
+    // "8 Works by …" when they fit on one page.
     let count = |h: &str| -> Option<u64> { h.split_whitespace().next()?.replace(',', "").parse().ok() };
     let total = doc
         .select(&sel("h3.heading"))
         .map(clean)
         .find(|h| h.contains("Found"))
         .and_then(|h| count(&h))
-        .or_else(|| doc.select(&sel("h2.heading")).map(clean).find_map(|h| count(h.split_once(" of ")?.1)))
+        .or_else(|| doc.select(&sel("h2.heading")).map(clean).find(|h| h.contains(" Works ")).and_then(|h| count(h.split_once(" of ").map_or(h.as_str(), |x| x.1))))
         .unwrap_or(0);
     // Searches mark the link rel="next", tag pages only by its list item.
     SearchPage { works, total, has_more: doc.select(&sel("a[rel=next], li.next a")).next().is_some(), hidden: 0 }
@@ -1177,6 +1209,34 @@ mod tests {
             let doc = crate::book::parse_html_document(&String::from_utf8_lossy(&bytes), "");
             println!("  {} by {}: looked up in {looked_up:?}, saved in {:?}, {} chapters, {} words (site says {}, {})", info.title, info.author, t.elapsed(), doc.chapters.len(), doc.word_count(), info.chapters, info.words);
             assert_eq!((&w.title, &w.url), (&info.title, &info.url));
+        }
+    }
+
+    #[test]
+    fn author_pages() {
+        let url = |site, a| author_works_url(site, a, 2);
+        assert_eq!(url(SearchSite::Ao3, "Stand_of_Fish").unwrap(), "https://archiveofourown.org/users/Stand_of_Fish/works?page=2");
+        assert_eq!(url(SearchSite::Ao3, "Fishy Pen (Stand_of_Fish)").unwrap(), "https://archiveofourown.org/users/Stand_of_Fish/pseuds/Fishy%20Pen/works?page=2");
+        assert_eq!(url(SearchSite::Ao3, "Anonymous"), None);
+        assert_eq!(url(SearchSite::Ao3, " "), None);
+        assert!(url(SearchSite::Wattpad, "Mendokusai_xxx").unwrap().starts_with("https://www.wattpad.com/api/v3/users/Mendokusai_xxx/stories?offset=20&limit=20&"));
+        // One page of works: the heading has no "of".
+        let page = r#"<h2 class="heading">8 Works by <a href="/users/x">x</a></h2><ol class="work index group"></ol>"#;
+        assert_eq!(parse_otw_search(&AO3, page).total, 8);
+        let page = r#"<h2 class="heading">1 - 20 of 45 Works by <a href="/users/x">x</a></h2>"#;
+        assert_eq!(parse_otw_search(&AO3, page).total, 45);
+    }
+
+    /// An author's works on each site, live: `cargo test -p fander-core live_author -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_author() {
+        for (site, author) in [(SearchSite::Wattpad, "Mendokusai_xxx"), (SearchSite::Ao3, "Stand_of_Fish")] {
+            let t = Instant::now();
+            let r = author_works(site, author, 1, None).unwrap();
+            println!("{}: {} of {} in {:?}, more: {}", site.name(), r.works.len(), r.total, t.elapsed(), r.has_more);
+            assert!(!r.works.is_empty() && r.total >= r.works.len() as u64);
+            assert!(r.works.iter().all(|w| w.author.contains(author)));
         }
     }
 

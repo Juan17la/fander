@@ -310,9 +310,11 @@ class StoryCard extends StatelessWidget {
 /// A search result (FanFiction-app density, Fander's cover and serif): cover beside title, author,
 /// fandom and badges; tags in one swipe row; summary; then the numbers readers judge by.
 class ResultCard extends StatelessWidget {
-  const ResultCard({super.key, required this.result, this.onTap, this.footer});
+  const ResultCard({super.key, required this.result, this.onTap, this.onAuthor, this.footer});
   final StoryPreview result;
-  final VoidCallback? onTap;
+
+  /// `onAuthor` makes "by …" a link (to the author's page).
+  final VoidCallback? onTap, onAuthor;
   final Widget? footer;
 
   @override
@@ -350,9 +352,9 @@ class ResultCard extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                   const SizedBox(height: 2),
-                  Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                  _AuthorLine(author: f.author, onTap: onAuthor),
                   if (f.fandoms.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Text(f.fandoms.join(', '), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.text)),
                   ],
                   const SizedBox(height: 8),
@@ -388,6 +390,27 @@ class ResultCard extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// "by …", in the primary color with a little tap room when it leads somewhere.
+class _AuthorLine extends StatelessWidget {
+  const _AuthorLine({required this.author, this.onTap});
+  final String author;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final text = Text(author.isEmpty ? 'Unknown author' : 'by $author',
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: onTap == null ? null : FontWeight.w600, color: onTap == null ? t.muted : t.primary));
+    if (onTap == null) return text;
+    return Semantics(
+      button: true,
+      label: 'More by $author',
+      excludeSemantics: true,
+      child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: text)),
     );
   }
 }

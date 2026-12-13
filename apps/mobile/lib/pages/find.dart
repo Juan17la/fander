@@ -13,6 +13,7 @@ import '../share.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'author.dart';
 import 'details.dart';
 import 'link_lookup.dart';
 import 'settings.dart' show Ao3Account;
@@ -780,6 +781,7 @@ class FindPageState extends State<FindPage> {
           child: ResultCard(
             result: r.works[i],
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ResultDetailsPage(result: r.works[i]))),
+            onAuthor: hasAuthorPage(r.works[i].site, r.works[i].author) ? () => openAuthor(context, r.works[i].site, r.works[i].author) : null,
             footer: SizedBox(width: double.infinity, child: AddButton(result: r.works[i])),
           ),
         ),

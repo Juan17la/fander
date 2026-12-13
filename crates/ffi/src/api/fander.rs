@@ -282,6 +282,13 @@ pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<Search
     Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: r.hidden as i64 })
 }
 
+/// One page (1-based) of one author's works on the site with this name, newest first. `author` is
+/// one name as a result shows it (results with several list them comma-separated).
+pub fn author_works(site: String, author: String, page: u32) -> Result<SearchResults> {
+    let r = source::author_works(site_named(&site)?, &author, page, ao3_cookie().as_deref())?;
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: 0 })
+}
+
 /// The same search on the site itself, for the browser.
 #[frb(sync)]
 pub fn search_url(site: String, query: SearchQuery) -> Result<String> {

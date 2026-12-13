@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1514145426;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 122665948;
 
 // Section: executor
 
@@ -595,6 +595,44 @@ fn wire__crate__api__fander__as_link_impl(
                 let output_ok = Ok::<_, ()>(crate::api::fander::as_link(api_text))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__fander__author_works_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "author_works",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_site = <String>::sse_decode(&mut deserializer);
+            let api_author = <String>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::fander::author_works(api_site, api_author, api_page)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -3157,38 +3195,39 @@ fn pde_ffi_dispatcher_primary_impl(
         2 => wire__crate__api__fander__Book_chapter_impl(port, ptr, rust_vec_len, data_len),
         8 => wire__crate__api__fander__Lookup_download_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__fander__add_from_url_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__fander__get_setting_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__fander__import_file_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__fander__init_app_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__fander__install_translation_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__fander__install_voice_model_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__fander__list_books_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__fander__log_in_ao3_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__fander__log_out_ao3_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__fander__log_reading_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__fander__look_up_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__fander__mark_rewind_seen_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__fander__open_book_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__fander__open_library_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__fander__popular_tags_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__fander__reading_slides_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__fander__reading_years_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__fander__release_translator_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__fander__release_voice_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__fander__remove_translation_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__fander__rewind_due_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__fander__search_site_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__fander__stop_translating_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__fander__suggest_tags_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__fander__sync_with_computer_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__fander__author_works_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__fander__get_setting_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__fander__import_file_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__fander__init_app_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__fander__install_translation_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__fander__install_voice_model_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__fander__list_books_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__fander__log_in_ao3_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__fander__log_out_ao3_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__fander__log_reading_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__fander__look_up_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__fander__mark_rewind_seen_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__fander__open_book_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__fander__open_library_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__fander__popular_tags_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__fander__reading_slides_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__fander__reading_years_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__fander__release_translator_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__fander__release_voice_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__fander__remove_translation_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__fander__rewind_due_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__fander__search_site_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__fander__stop_translating_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__fander__suggest_tags_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__fander__sync_with_computer_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3210,27 +3249,27 @@ fn pde_ffi_dispatcher_sync_impl(
         9 => wire__crate__api__fander__Lookup_preview_impl(ptr, rust_vec_len, data_len),
         11 => wire__crate__api__fander__app_version_impl(ptr, rust_vec_len, data_len),
         12 => wire__crate__api__fander__as_link_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__fander__can_translate_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__fander__data_dir_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__fander__known_tags_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__fander__languages_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__fander__recommended_voices_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__fander__search_crossovers_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__fander__search_languages_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__fander__search_lengths_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__fander__search_sites_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__fander__search_sorts_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__fander__search_url_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__fander__translate_state_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__fander__translation_installed_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__fander__translation_model_mb_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__fander__translation_size_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__fander__voice_for_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__fander__voice_language_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__fander__can_translate_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__fander__data_dir_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__fander__known_tags_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__fander__languages_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__fander__recommended_voices_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__fander__search_crossovers_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__fander__search_languages_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__fander__search_lengths_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__fander__search_sites_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__fander__search_sorts_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__fander__search_url_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__fander__translate_state_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__fander__translation_installed_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__fander__translation_model_mb_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__fander__translation_size_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__fander__voice_for_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__fander__voice_language_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

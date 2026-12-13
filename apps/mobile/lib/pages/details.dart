@@ -9,6 +9,7 @@ import '../share.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'author.dart';
 import 'library.dart';
 import 'reader.dart';
 
@@ -161,7 +162,22 @@ class _FicDetails extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(f.title, style: TextStyle(fontFamily: 'PT Serif', fontSize: 22, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
                 const SizedBox(height: 4),
-                Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', style: TextStyle(fontSize: 14, color: t.muted)),
+                if (hasAuthorPage(f.site, f.author))
+                  Semantics(
+                    button: true,
+                    label: 'More by ${f.author}',
+                    excludeSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => openAuthor(context, f.site, f.author),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text('by ${f.author}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.primary)),
+                      ),
+                    ),
+                  )
+                else
+                  Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', style: TextStyle(fontSize: 14, color: t.muted)),
               ]),
             ),
           ]),
