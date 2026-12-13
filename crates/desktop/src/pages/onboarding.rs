@@ -42,7 +42,7 @@ impl Fander {
         }
         if self.onboarding.step + 1 >= STEPS {
             self.update_prefs(cx, |p| p.onboarded = true);
-            let page = if self.books.is_empty() { Page::Download } else { Page::Library };
+            let page = if self.books.is_empty() { Page::Find } else { Page::Library };
             return self.go(page, cx);
         }
         self.onboarding.step += 1;

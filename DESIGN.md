@@ -332,7 +332,7 @@ Pills for anything you press or type into: buttons, nav items, search input, seg
 - **Hover:** filled and tonal mix 10% / 8% toward their on-color; outlined and text get an 8% `primary` state layer. Icon buttons are 40px circles with an 8% `text` layer and 20px `muted` icons.
 
 ### Extended FAB
-52px tall, 16px radius, `primary-container`, 22px icon, Figtree 600 15px, medium shadow. One per screen: Add story on the Library.
+52px tall, 16px radius, `primary-container`, 22px icon, Figtree 600 15px, medium shadow. One per screen: Add story on the Library (it opens Find, where links are pasted).
 
 ### Chips and badges
 - **Chip:** 24px, 8px radius, `surface-hi` with `muted` 12px 500 text; tags.
@@ -354,12 +354,20 @@ The one wide card for a story, used by the library's List view and by Find resul
 A full page about one story, for library stories and Find results alike: a card holding the 200px cover (120px on Android), the badges, the PT Serif title at 30px (22px on Android), author, words, chapters, reading progress, fandoms and the actions; then Summary, Relationships and Tags sections, and the source link. A library story offers Resume, Check for new chapters and Delete. A Find result offers Add and Open in browser.
 
 ### Find results
-Every site's results go into one list, each card wearing its site badge. Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. The site chips above filter the list, and a site that can't be searched in the app, or that failed, gets a card with its note or a Try again.
+Find is also where stories are added by link: a link typed, pasted (the Paste button) or shared into the search box shows the story's preview card in place of the results, with Download to library and Clear.
+
+Every site's results go into one list, each card wearing its site badge and, after words and chapters, the site's own popularity facts ("3.5k kudos · 78k hits · Updated 2024-02-03", votes and reads on Wattpad). Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. Sorted by a number (Popular, Most read, Updated, Longest), each arrival is sorted among itself instead, and a `muted` 13px line under Sort by says Wattpad's results are sorted among those loaded. The site chips above filter the list, and a site that failed gets a card with Try again.
+
+- **More filters (Find):** a text button under the form (Android: the existing "More filters" expansion) opens Leave out (a tag picker), Language, Length and Crossovers (AO3 only) as wrapping toggle chips, then Hide authors and Hide stories with these words as outlined fields. A `muted` 13px line under the results counts the works the filters hid.
+
+- **AO3 log-in:** logged out, Settings › Sources shows user name, password (masked) and Log in, with the paste-a-cookie row below; logged in, "Logged in as …" and Log out. While logged out with AO3 chosen, Find shows a `muted` 13px "Logged out of AO3: it hides some works from guests." with the same boxes inline (desktop) or a Log in button opening the form in a bottom sheet on the `surface` color (Android), where errors show in a `danger-container` box because a snack bar would hide under the sheet.
 
 ### Inputs / Fields
 - **Pill (search):** 48px, `surface-hi` fill, 20px leading icon, Figtree 15px.
 - **Outlined:** 48px, 12px radius, 1px `outline`.
 - **Focus:** border becomes 2px `primary`; the leading icon turns `primary`. Selection is `primary` at 35%.
+- **Tag picker (Find):** picked tags sit above an outlined field as 32px chips, 8px radius, `secondary-container` with a 16px close icon (Android: `InputChip`). Two or more typed letters open a `surface` list below the field with a 1px `outline` border: up to 8 AO3 tag names (14px rows, hover 6% text tint), then one `muted` 13px status line ("Asking AO3…" with a spinner, no match, or AO3 busy). Enter picks the matching or first name. When no name matches the text exactly, a last `muted` row offers *Use "…" as typed* (AO3's list can leave out a real tag such as "Naruto"). Only picked tags are searched, since AO3 matches tag names exactly.
+- **Popular in a fandom (Find):** once a fandom is picked, the empty Relationship, Characters and Tags boxes show `muted` 13px "Popular in Naruto" and up to 8 of AO3's most-used tags for it as toggle chips labeled "name · 22k" (Android: `ActionChip`s in one row that scrolls sideways, since long ship names would stack eight lines deep); a tap picks one. While AO3 is asked, a 14px spinner and "Asking AO3 what is popular…".
 
 ### Navigation
 Drawer items are 48px pills with 22px icons and 14px labels. Selected: `secondary-container` fill, bold label, Phosphor fill icon. Unselected: `muted`, 6% `text` hover layer. The mark (30px, `primary`) and wordmark (22px bold) head the drawer, a 13px greeting below.

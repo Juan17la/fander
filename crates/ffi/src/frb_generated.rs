@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1737298862;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1514145426;
 
 // Section: executor
 
@@ -568,6 +568,36 @@ fn wire__crate__api__fander__app_version_impl(
         },
     )
 }
+fn wire__crate__api__fander__as_link_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "as_link",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::fander::as_link(api_text))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__fander__can_translate_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -810,6 +840,41 @@ fn wire__crate__api__fander__install_voice_model_impl(
         },
     )
 }
+fn wire__crate__api__fander__known_tags_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "known_tags",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_kind = <String>::sse_decode(&mut deserializer);
+            let api_term = <String>::sse_decode(&mut deserializer);
+            let api_fandoms = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let output_ok =
+                        crate::api::fander::known_tags(api_kind, api_term, api_fandoms)?;
+                    std::result::Result::Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__fander__languages_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -866,6 +931,76 @@ fn wire__crate__api__fander__list_books_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::fander::list_books()?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__fander__log_in_ao3_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "log_in_ao3",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_login = <String>::sse_decode(&mut deserializer);
+            let api_password = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::fander::log_in_ao3(api_login, api_password)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__fander__log_out_ao3_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "log_out_ao3",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::fander::log_out_ao3()?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -1043,6 +1178,41 @@ fn wire__crate__api__fander__open_library_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::fander::open_library(api_data_dir)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__fander__popular_tags_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "popular_tags",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_fandoms = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::fander::popular_tags(api_fandoms)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -1355,6 +1525,93 @@ fn wire__crate__api__fander__rewind_due_impl(
         },
     )
 }
+fn wire__crate__api__fander__search_crossovers_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search_crossovers",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::fander::search_crossovers())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__fander__search_languages_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search_languages",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::fander::search_languages())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__fander__search_lengths_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search_lengths",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::fander::search_lengths())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__fander__search_site_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1417,6 +1674,35 @@ fn wire__crate__api__fander__search_sites_impl(
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::fander::search_sites())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__fander__search_sorts_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search_sorts",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::fander::search_sorts())?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -1698,6 +1984,44 @@ fn wire__crate__api__fander__stop_translating_impl(
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
+            }
+        },
+    )
+}
+fn wire__crate__api__fander__suggest_tags_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "suggest_tags",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_kind = <String>::sse_decode(&mut deserializer);
+            let api_term = <String>::sse_decode(&mut deserializer);
+            let api_fandoms = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::fander::suggest_tags(api_kind, api_term, api_fandoms)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
             }
         },
     )
@@ -2225,6 +2549,20 @@ impl SseDecode for f64 {
     }
 }
 
+impl SseDecode for crate::api::fander::FandomTags {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_relationships = <Vec<(String, i64)>>::sse_decode(deserializer);
+        let mut var_characters = <Vec<(String, i64)>>::sse_decode(deserializer);
+        let mut var_freeforms = <Vec<(String, i64)>>::sse_decode(deserializer);
+        return crate::api::fander::FandomTags {
+            relationships: var_relationships,
+            characters: var_characters,
+            freeforms: var_freeforms,
+        };
+    }
+}
+
 impl SseDecode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2344,6 +2682,30 @@ impl SseDecode for Vec<u8> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<u8>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<(String, i64)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, i64)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, String)>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2503,6 +2865,24 @@ impl SseDecode for Option<u32> {
     }
 }
 
+impl SseDecode for (String, i64) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <i64>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
+impl SseDecode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <String>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for crate::api::fander::SearchQuery {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2514,6 +2894,12 @@ impl SseDecode for crate::api::fander::SearchQuery {
         let mut var_rating = <String>::sse_decode(deserializer);
         let mut var_completeOnly = <bool>::sse_decode(deserializer);
         let mut var_sort = <String>::sse_decode(deserializer);
+        let mut var_exclude = <String>::sse_decode(deserializer);
+        let mut var_language = <String>::sse_decode(deserializer);
+        let mut var_length = <String>::sse_decode(deserializer);
+        let mut var_crossover = <String>::sse_decode(deserializer);
+        let mut var_hideAuthors = <String>::sse_decode(deserializer);
+        let mut var_hideWords = <String>::sse_decode(deserializer);
         return crate::api::fander::SearchQuery {
             words: var_words,
             fandom: var_fandom,
@@ -2523,6 +2909,12 @@ impl SseDecode for crate::api::fander::SearchQuery {
             rating: var_rating,
             complete_only: var_completeOnly,
             sort: var_sort,
+            exclude: var_exclude,
+            language: var_language,
+            length: var_length,
+            crossover: var_crossover,
+            hide_authors: var_hideAuthors,
+            hide_words: var_hideWords,
         };
     }
 }
@@ -2533,10 +2925,12 @@ impl SseDecode for crate::api::fander::SearchResults {
         let mut var_works = <Vec<crate::api::fander::StoryPreview>>::sse_decode(deserializer);
         let mut var_total = <i64>::sse_decode(deserializer);
         let mut var_hasMore = <bool>::sse_decode(deserializer);
+        let mut var_hidden = <i64>::sse_decode(deserializer);
         return crate::api::fander::SearchResults {
             works: var_works,
             total: var_total,
             has_more: var_hasMore,
+            hidden: var_hidden,
         };
     }
 }
@@ -2545,13 +2939,7 @@ impl SseDecode for crate::api::fander::SiteInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
-        let mut var_note = <String>::sse_decode(deserializer);
-        let mut var_inApp = <bool>::sse_decode(deserializer);
-        return crate::api::fander::SiteInfo {
-            name: var_name,
-            note: var_note,
-            in_app: var_inApp,
-        };
+        return crate::api::fander::SiteInfo { name: var_name };
     }
 }
 
@@ -2641,6 +3029,10 @@ impl SseDecode for crate::api::fander::StoryPreview {
         let mut var_words = <i64>::sse_decode(deserializer);
         let mut var_chapters = <String>::sse_decode(deserializer);
         let mut var_status = <String>::sse_decode(deserializer);
+        let mut var_likes = <i64>::sse_decode(deserializer);
+        let mut var_reads = <i64>::sse_decode(deserializer);
+        let mut var_updated = <String>::sse_decode(deserializer);
+        let mut var_facts = <Vec<String>>::sse_decode(deserializer);
         let mut var_existingId = <Option<i64>>::sse_decode(deserializer);
         return crate::api::fander::StoryPreview {
             url: var_url,
@@ -2654,6 +3046,10 @@ impl SseDecode for crate::api::fander::StoryPreview {
             words: var_words,
             chapters: var_chapters,
             status: var_status,
+            likes: var_likes,
+            reads: var_reads,
+            updated: var_updated,
+            facts: var_facts,
             existing_id: var_existingId,
         };
     }
@@ -2761,34 +3157,38 @@ fn pde_ffi_dispatcher_primary_impl(
         2 => wire__crate__api__fander__Book_chapter_impl(port, ptr, rust_vec_len, data_len),
         8 => wire__crate__api__fander__Lookup_download_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__fander__add_from_url_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__fander__get_setting_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__fander__import_file_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__fander__init_app_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__fander__install_translation_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__fander__install_voice_model_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__fander__list_books_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__fander__log_reading_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__fander__look_up_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__fander__mark_rewind_seen_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__fander__open_book_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__fander__open_library_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__fander__reading_slides_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__fander__reading_years_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__fander__release_translator_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__fander__release_voice_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__fander__remove_translation_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__fander__rewind_due_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__fander__search_site_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__fander__stop_translating_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__fander__sync_with_computer_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__fander__get_setting_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__fander__import_file_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__fander__init_app_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__fander__install_translation_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__fander__install_voice_model_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__fander__list_books_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__fander__log_in_ao3_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__fander__log_out_ao3_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__fander__log_reading_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__fander__look_up_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__fander__mark_rewind_seen_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__fander__open_book_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__fander__open_library_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__fander__popular_tags_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__fander__reading_slides_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__fander__reading_years_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__fander__release_translator_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__fander__release_voice_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__fander__remove_book_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__fander__remove_translation_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__fander__remove_voice_model_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__fander__rewind_due_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__fander__search_site_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__fander__set_paused_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__fander__set_progress_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__fander__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__fander__speak_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__fander__stop_speaking_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__fander__stop_translating_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__fander__suggest_tags_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__fander__sync_with_computer_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__fander__warm_up_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2809,22 +3209,28 @@ fn pde_ffi_dispatcher_sync_impl(
         7 => wire__crate__api__fander__Book_translate_chapter_impl(ptr, rust_vec_len, data_len),
         9 => wire__crate__api__fander__Lookup_preview_impl(ptr, rust_vec_len, data_len),
         11 => wire__crate__api__fander__app_version_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__fander__can_translate_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__fander__data_dir_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__fander__languages_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__fander__recommended_voices_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__fander__search_sites_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__fander__search_url_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__fander__translate_state_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__fander__translation_installed_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__fander__translation_model_mb_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__fander__translation_size_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__fander__voice_for_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__fander__voice_language_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__fander__as_link_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__fander__can_translate_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__fander__data_dir_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__fander__known_tags_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__fander__languages_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__fander__recommended_voices_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__fander__search_crossovers_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__fander__search_languages_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__fander__search_lengths_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__fander__search_sites_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__fander__search_sorts_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__fander__search_url_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__fander__speak_state_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__fander__translate_state_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__fander__translation_installed_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__fander__translation_model_mb_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__fander__translation_size_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__fander__voice_for_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__fander__voice_language_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__fander__voice_model_installed_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__fander__voice_model_size_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__fander__voices_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2955,6 +3361,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::fander::DownloadProgress>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::fander::FandomTags {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.relationships.into_into_dart().into_dart(),
+            self.characters.into_into_dart().into_dart(),
+            self.freeforms.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::fander::FandomTags
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::fander::FandomTags>
+    for crate::api::fander::FandomTags
+{
+    fn into_into_dart(self) -> crate::api::fander::FandomTags {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::fander::Language {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3006,6 +3434,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::fander::SearchQuery {
             self.rating.into_into_dart().into_dart(),
             self.complete_only.into_into_dart().into_dart(),
             self.sort.into_into_dart().into_dart(),
+            self.exclude.into_into_dart().into_dart(),
+            self.language.into_into_dart().into_dart(),
+            self.length.into_into_dart().into_dart(),
+            self.crossover.into_into_dart().into_dart(),
+            self.hide_authors.into_into_dart().into_dart(),
+            self.hide_words.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3028,6 +3462,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::fander::SearchResults {
             self.works.into_into_dart().into_dart(),
             self.total.into_into_dart().into_dart(),
             self.has_more.into_into_dart().into_dart(),
+            self.hidden.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3046,12 +3481,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::fander::SearchResults>
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::fander::SiteInfo {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.name.into_into_dart().into_dart(),
-            self.note.into_into_dart().into_dart(),
-            self.in_app.into_into_dart().into_dart(),
-        ]
-        .into_dart()
+        [self.name.into_into_dart().into_dart()].into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::fander::SiteInfo {}
@@ -3172,6 +3602,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::fander::StoryPreview {
             self.words.into_into_dart().into_dart(),
             self.chapters.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
+            self.likes.into_into_dart().into_dart(),
+            self.reads.into_into_dart().into_dart(),
+            self.updated.into_into_dart().into_dart(),
+            self.facts.into_into_dart().into_dart(),
             self.existing_id.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -3416,6 +3850,15 @@ impl SseEncode for f64 {
     }
 }
 
+impl SseEncode for crate::api::fander::FandomTags {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, i64)>>::sse_encode(self.relationships, serializer);
+        <Vec<(String, i64)>>::sse_encode(self.characters, serializer);
+        <Vec<(String, i64)>>::sse_encode(self.freeforms, serializer);
+    }
+}
+
 impl SseEncode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3514,6 +3957,26 @@ impl SseEncode for Vec<u8> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <u8>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<(String, i64)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, i64)>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, String)>::sse_encode(item, serializer);
         }
     }
 }
@@ -3647,6 +4110,22 @@ impl SseEncode for Option<u32> {
     }
 }
 
+impl SseEncode for (String, i64) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <i64>::sse_encode(self.1, serializer);
+    }
+}
+
+impl SseEncode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <String>::sse_encode(self.1, serializer);
+    }
+}
+
 impl SseEncode for crate::api::fander::SearchQuery {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3658,6 +4137,12 @@ impl SseEncode for crate::api::fander::SearchQuery {
         <String>::sse_encode(self.rating, serializer);
         <bool>::sse_encode(self.complete_only, serializer);
         <String>::sse_encode(self.sort, serializer);
+        <String>::sse_encode(self.exclude, serializer);
+        <String>::sse_encode(self.language, serializer);
+        <String>::sse_encode(self.length, serializer);
+        <String>::sse_encode(self.crossover, serializer);
+        <String>::sse_encode(self.hide_authors, serializer);
+        <String>::sse_encode(self.hide_words, serializer);
     }
 }
 
@@ -3667,6 +4152,7 @@ impl SseEncode for crate::api::fander::SearchResults {
         <Vec<crate::api::fander::StoryPreview>>::sse_encode(self.works, serializer);
         <i64>::sse_encode(self.total, serializer);
         <bool>::sse_encode(self.has_more, serializer);
+        <i64>::sse_encode(self.hidden, serializer);
     }
 }
 
@@ -3674,8 +4160,6 @@ impl SseEncode for crate::api::fander::SiteInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
-        <String>::sse_encode(self.note, serializer);
-        <bool>::sse_encode(self.in_app, serializer);
     }
 }
 
@@ -3739,6 +4223,10 @@ impl SseEncode for crate::api::fander::StoryPreview {
         <i64>::sse_encode(self.words, serializer);
         <String>::sse_encode(self.chapters, serializer);
         <String>::sse_encode(self.status, serializer);
+        <i64>::sse_encode(self.likes, serializer);
+        <i64>::sse_encode(self.reads, serializer);
+        <String>::sse_encode(self.updated, serializer);
+        <Vec<String>>::sse_encode(self.facts, serializer);
         <Option<i64>>::sse_encode(self.existing_id, serializer);
     }
 }

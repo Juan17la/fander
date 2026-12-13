@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -37,6 +37,17 @@ Future<String?> getSetting({required String key}) =>
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiFanderSetSetting(key: key, value: value);
 
+/// Logs in to AO3 with the name (or email) and password the user typed, and keeps the session
+/// (never the password) for searches and downloads. Returns the user name.
+Future<String> logInAo3({required String login, required String password}) =>
+    RustLib.instance.api.crateApiFanderLogInAo3(
+      login: login,
+      password: password,
+    );
+
+/// Forgets the AO3 session on this device.
+Future<void> logOutAo3() => RustLib.instance.api.crateApiFanderLogOutAo3();
+
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
 Future<PlatformInt64> importFile({required String path}) =>
     RustLib.instance.api.crateApiFanderImportFile(path: path);
@@ -45,11 +56,32 @@ Future<PlatformInt64> importFile({required String path}) =>
 Future<PlatformInt64> addFromUrl({required String url}) =>
     RustLib.instance.api.crateApiFanderAddFromUrl(url: url);
 
+/// The story link in what was typed or pasted into the search box, if it is one ("https://" added
+/// when missing); anything else is a search.
+String? asLink({required String text}) =>
+    RustLib.instance.api.crateApiFanderAsLink(text: text);
+
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
 
 List<SiteInfo> searchSites() =>
     RustLib.instance.api.crateApiFanderSearchSites();
+
+/// Languages a search can ask for: (label, code).
+List<(String, String)> searchLanguages() =>
+    RustLib.instance.api.crateApiFanderSearchLanguages();
+
+/// Lengths a search can ask for: (label, range).
+List<(String, String)> searchLengths() =>
+    RustLib.instance.api.crateApiFanderSearchLengths();
+
+/// AO3's crossover choices: (label, value).
+List<(String, String)> searchCrossovers() =>
+    RustLib.instance.api.crateApiFanderSearchCrossovers();
+
+/// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
+List<(String, String)> searchSorts() =>
+    RustLib.instance.api.crateApiFanderSearchSorts();
 
 /// One page (1-based) of results from the site with this name.
 Future<SearchResults> searchSite({
@@ -65,6 +97,34 @@ Future<SearchResults> searchSite({
 /// The same search on the site itself, for the browser.
 String searchUrl({required String site, required SearchQuery query}) =>
     RustLib.instance.api.crateApiFanderSearchUrl(site: site, query: query);
+
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character", "freeform" or "any").
+/// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
+Future<List<String>> suggestTags({
+  required String kind,
+  required String term,
+  required String fandoms,
+}) => RustLib.instance.api.crateApiFanderSuggestTags(
+  kind: kind,
+  term: term,
+  fandoms: fandoms,
+);
+
+/// What AO3's own filters list as the top tags of `fandoms` (comma-separated). Can take seconds
+/// when AO3 is busy; kept on disk, so instant the next time.
+Future<FandomTags> popularTags({required String fandoms}) =>
+    RustLib.instance.api.crateApiFanderPopularTags(fandoms: fandoms);
+
+/// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
+List<String> knownTags({
+  required String kind,
+  required String term,
+  required String fandoms,
+}) => RustLib.instance.api.crateApiFanderKnownTags(
+  kind: kind,
+  term: term,
+  fandoms: fandoms,
+);
 
 /// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
 /// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,
@@ -381,6 +441,32 @@ class DownloadProgress {
           total == other.total;
 }
 
+/// The picked fandoms' most-used tags on AO3, most first: (name, works using it).
+class FandomTags {
+  final List<(String, PlatformInt64)> relationships;
+  final List<(String, PlatformInt64)> characters;
+  final List<(String, PlatformInt64)> freeforms;
+
+  const FandomTags({
+    required this.relationships,
+    required this.characters,
+    required this.freeforms,
+  });
+
+  @override
+  int get hashCode =>
+      relationships.hashCode ^ characters.hashCode ^ freeforms.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FandomTags &&
+          runtimeType == other.runtimeType &&
+          relationships == other.relationships &&
+          characters == other.characters &&
+          freeforms == other.freeforms;
+}
+
 class Language {
   final String code;
 
@@ -426,8 +512,8 @@ class NarrationItem {
           text == other.text;
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
-/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
+/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
 class SearchQuery {
   final String words;
   final String fandom;
@@ -438,6 +524,15 @@ class SearchQuery {
   final bool completeOnly;
   final String sort;
 
+  /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
+  /// `search_crossovers`; authors and summary words to hide (comma-separated).
+  final String exclude;
+  final String language;
+  final String length;
+  final String crossover;
+  final String hideAuthors;
+  final String hideWords;
+
   const SearchQuery({
     required this.words,
     required this.fandom,
@@ -447,6 +542,12 @@ class SearchQuery {
     required this.rating,
     required this.completeOnly,
     required this.sort,
+    required this.exclude,
+    required this.language,
+    required this.length,
+    required this.crossover,
+    required this.hideAuthors,
+    required this.hideWords,
   });
 
   @override
@@ -458,7 +559,13 @@ class SearchQuery {
       tags.hashCode ^
       rating.hashCode ^
       completeOnly.hashCode ^
-      sort.hashCode;
+      sort.hashCode ^
+      exclude.hashCode ^
+      language.hashCode ^
+      length.hashCode ^
+      crossover.hashCode ^
+      hideAuthors.hashCode ^
+      hideWords.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -472,7 +579,13 @@ class SearchQuery {
           tags == other.tags &&
           rating == other.rating &&
           completeOnly == other.completeOnly &&
-          sort == other.sort;
+          sort == other.sort &&
+          exclude == other.exclude &&
+          language == other.language &&
+          length == other.length &&
+          crossover == other.crossover &&
+          hideAuthors == other.hideAuthors &&
+          hideWords == other.hideWords;
 }
 
 class SearchResults {
@@ -481,14 +594,19 @@ class SearchResults {
   final PlatformInt64 total;
   final bool hasMore;
 
+  /// Works on this page the user's own filters hid.
+  final PlatformInt64 hidden;
+
   const SearchResults({
     required this.works,
     required this.total,
     required this.hasMore,
+    required this.hidden,
   });
 
   @override
-  int get hashCode => works.hashCode ^ total.hashCode ^ hasMore.hashCode;
+  int get hashCode =>
+      works.hashCode ^ total.hashCode ^ hasMore.hashCode ^ hidden.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -497,32 +615,25 @@ class SearchResults {
           runtimeType == other.runtimeType &&
           works == other.works &&
           total == other.total &&
-          hasMore == other.hasMore;
+          hasMore == other.hasMore &&
+          hidden == other.hidden;
 }
 
 /// A website that can be searched.
 class SiteInfo {
   final String name;
 
-  /// What to expect from it, in one sentence.
-  final String note;
-
-  /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
-  final bool inApp;
-
-  const SiteInfo({required this.name, required this.note, required this.inApp});
+  const SiteInfo({required this.name});
 
   @override
-  int get hashCode => name.hashCode ^ note.hashCode ^ inApp.hashCode;
+  int get hashCode => name.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SiteInfo &&
           runtimeType == other.runtimeType &&
-          name == other.name &&
-          note == other.note &&
-          inApp == other.inApp;
+          name == other.name;
 }
 
 /// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
@@ -664,6 +775,14 @@ class StoryPreview {
   final String chapters;
   final String status;
 
+  /// Kudos or votes, hits or reads, and the last update ("YYYY-MM-DD"); 0 or empty if unknown.
+  final PlatformInt64 likes;
+  final PlatformInt64 reads;
+  final String updated;
+
+  /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+  final List<String> facts;
+
   /// Id of the copy already in the library, if any (downloading updates it).
   final PlatformInt64? existingId;
 
@@ -679,6 +798,10 @@ class StoryPreview {
     required this.words,
     required this.chapters,
     required this.status,
+    required this.likes,
+    required this.reads,
+    required this.updated,
+    required this.facts,
     this.existingId,
   });
 
@@ -695,6 +818,10 @@ class StoryPreview {
       words.hashCode ^
       chapters.hashCode ^
       status.hashCode ^
+      likes.hashCode ^
+      reads.hashCode ^
+      updated.hashCode ^
+      facts.hashCode ^
       existingId.hashCode;
 
   @override
@@ -713,6 +840,10 @@ class StoryPreview {
           words == other.words &&
           chapters == other.chapters &&
           status == other.status &&
+          likes == other.likes &&
+          reads == other.reads &&
+          updated == other.updated &&
+          facts == other.facts &&
           existingId == other.existingId;
 }
 

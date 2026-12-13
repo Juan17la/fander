@@ -3,7 +3,7 @@
 //! Text offsets sent to Dart are UTF-16 code units (what Dart strings index by), not bytes.
 
 use crate::frb_generated::StreamSink;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use fander_core::{book, library, paths, source, translate, tts};
 use flutter_rust_bridge::frb;
 use std::path::PathBuf;
@@ -104,6 +104,25 @@ pub fn set_setting(key: String, value: String) -> Result<()> {
     with_lib(|lib| lib.set_setting(&key, &value))
 }
 
+/// Logs in to AO3 with the name (or email) and password the user typed, and keeps the session
+/// (never the password) for searches and downloads. Returns the user name.
+pub fn log_in_ao3(login: String, password: String) -> Result<String> {
+    let (user, cookie) = source::ao3_login(&login, &password)?;
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", &cookie)?;
+        lib.set_setting("ao3_user", &user)
+    })?;
+    Ok(user)
+}
+
+/// Forgets the AO3 session on this device.
+pub fn log_out_ao3() -> Result<()> {
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", "")?;
+        lib.set_setting("ao3_user", "")
+    })
+}
+
 fn ao3_cookie() -> Option<String> {
     with_lib(|lib| Ok(lib.setting("ao3_cookie"))).ok().flatten().filter(|c| !c.trim().is_empty())
 }
@@ -140,8 +159,21 @@ pub struct StoryPreview {
     pub words: i64,
     pub chapters: String,
     pub status: String,
+    /// Kudos or votes, hits or reads, and the last update ("YYYY-MM-DD"); 0 or empty if unknown.
+    pub likes: i64,
+    pub reads: i64,
+    pub updated: String,
+    /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+    pub facts: Vec<String>,
     /// Id of the copy already in the library, if any (downloading updates it).
     pub existing_id: Option<i64>,
+}
+
+/// The story link in what was typed or pasted into the search box, if it is one ("https://" added
+/// when missing); anything else is a search.
+#[frb(sync)]
+pub fn as_link(text: String) -> Option<String> {
+    source::as_link(&text)
 }
 
 pub fn look_up(url: String) -> Result<Lookup> {
@@ -161,6 +193,10 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
         words: i.words as i64,
         chapters: i.chapters.clone(),
         status: i.status.clone(),
+        likes: i.likes as i64,
+        reads: i.reads as i64,
+        updated: i.updated.clone(),
+        facts: i.facts(),
         existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
     }
 }
@@ -170,14 +206,10 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
 /// A website that can be searched.
 pub struct SiteInfo {
     pub name: String,
-    /// What to expect from it, in one sentence.
-    pub note: String,
-    /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
-    pub in_app: bool,
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
-/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
+/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
 pub struct SearchQuery {
     pub words: String,
     pub fandom: String,
@@ -187,6 +219,14 @@ pub struct SearchQuery {
     pub rating: String,
     pub complete_only: bool,
     pub sort: String,
+    /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
+    /// `search_crossovers`; authors and summary words to hide (comma-separated).
+    pub exclude: String,
+    pub language: String,
+    pub length: String,
+    pub crossover: String,
+    pub hide_authors: String,
+    pub hide_words: String,
 }
 
 pub struct SearchResults {
@@ -194,11 +234,37 @@ pub struct SearchResults {
     pub works: Vec<StoryPreview>,
     pub total: i64,
     pub has_more: bool,
+    /// Works on this page the user's own filters hid.
+    pub hidden: i64,
 }
 
 #[frb(sync)]
 pub fn search_sites() -> Vec<SiteInfo> {
-    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into(), note: s.note().into(), in_app: s.in_app() }).collect()
+    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into() }).collect()
+}
+
+/// Languages a search can ask for: (label, code).
+#[frb(sync)]
+pub fn search_languages() -> Vec<(String, String)> {
+    source::LANGUAGES.iter().map(|(l, c, _)| (l.to_string(), c.to_string())).collect()
+}
+
+/// Lengths a search can ask for: (label, range).
+#[frb(sync)]
+pub fn search_lengths() -> Vec<(String, String)> {
+    source::LENGTHS.iter().map(|(l, r)| (l.to_string(), r.to_string())).collect()
+}
+
+/// AO3's crossover choices: (label, value).
+#[frb(sync)]
+pub fn search_crossovers() -> Vec<(String, String)> {
+    source::CROSSOVERS.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+/// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
+#[frb(sync)]
+pub fn search_sorts() -> Vec<(String, String)> {
+    source::SORTS.iter().map(|(l, c)| (l.to_string(), c.to_string())).collect()
 }
 
 fn site_named(name: &str) -> Result<source::SearchSite> {
@@ -206,20 +272,59 @@ fn site_named(name: &str) -> Result<source::SearchSite> {
 }
 
 fn to_search(q: SearchQuery) -> source::Search {
-    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort } = q;
-    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort }
+    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words } = q;
+    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words }
 }
 
 /// One page (1-based) of results from the site with this name.
 pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<SearchResults> {
     let r = source::search(site_named(&site)?, &to_search(query), page, ao3_cookie().as_deref())?;
-    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: r.hidden as i64 })
 }
 
 /// The same search on the site itself, for the browser.
 #[frb(sync)]
 pub fn search_url(site: String, query: SearchQuery) -> Result<String> {
     Ok(site_named(&site)?.url(&to_search(query)))
+}
+
+fn tag_kind(kind: &str) -> Result<source::TagKind> {
+    use source::TagKind::*;
+    Ok(match kind {
+        "fandom" => Fandom,
+        "relationship" => Relationship,
+        "character" => Character,
+        "freeform" => Freeform,
+        "any" => Any,
+        _ => bail!("unknown tag kind {kind}"),
+    })
+}
+
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character", "freeform" or "any").
+/// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
+pub fn suggest_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    source::suggest_tags(tag_kind(&kind)?, &term, &fandoms)
+}
+
+/// The picked fandoms' most-used tags on AO3, most first: (name, works using it).
+pub struct FandomTags {
+    pub relationships: Vec<(String, i64)>,
+    pub characters: Vec<(String, i64)>,
+    pub freeforms: Vec<(String, i64)>,
+}
+
+/// What AO3's own filters list as the top tags of `fandoms` (comma-separated). Can take seconds
+/// when AO3 is busy; kept on disk, so instant the next time.
+pub fn popular_tags(fandoms: String) -> Result<FandomTags> {
+    let p = source::popular_tags(&fandoms, ao3_cookie().as_deref())?;
+    let list = |l: Vec<(String, u64)>| l.into_iter().map(|(n, c)| (n, c as i64)).collect();
+    Ok(FandomTags { relationships: list(p.relationships), characters: list(p.characters), freeforms: list(p.freeforms) })
+}
+
+/// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
+#[frb(sync)]
+pub fn known_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    Ok(source::known_tags(tag_kind(&kind)?, &term, &fandoms))
 }
 
 impl Lookup {

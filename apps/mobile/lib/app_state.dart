@@ -26,7 +26,22 @@ class AppState extends ChangeNotifier {
   Prefs prefs;
   List<rust.BookEntry> books;
 
-  static Future<AppState> load() async => AppState(await Prefs.load(), await rust.listBooks());
+  static Future<AppState> load() async {
+    final s = AppState(await Prefs.load(), await rust.listBooks());
+    s.ao3 = ((await rust.getSetting(key: 'ao3_cookie')) ?? '').trim().isNotEmpty;
+    s.ao3User = (await rust.getSetting(key: 'ao3_user')) ?? '';
+    return s;
+  }
+
+  /// An AO3 session is kept, and whose ('' for a session pasted by hand).
+  bool ao3 = false;
+  String ao3User = '';
+
+  void setAo3(bool loggedIn, [String user = '']) {
+    ao3 = loggedIn;
+    ao3User = user;
+    notifyListeners();
+  }
 
   Future<void> refreshBooks() async {
     books = await rust.listBooks();

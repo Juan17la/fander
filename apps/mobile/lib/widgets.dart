@@ -179,15 +179,20 @@ String errorText(Object e) {
 class Fic {
   Fic.book(BookEntry b)
       : title = b.title, author = b.author, site = b.site, fandoms = b.fandoms, tags = b.tags, summary = b.summary,
-        rating = b.rating, status = b.status, words = b.words, chapters = '${b.chapters}', progress = b.progress, chapter = b.chapter, url = b.sourceUrl;
+        rating = b.rating, status = b.status, words = b.words, chapters = '${b.chapters}', progress = b.progress, chapter = b.chapter, url = b.sourceUrl,
+        more = const [];
   Fic.preview(StoryPreview w)
       : title = w.title, author = w.author, site = w.site, fandoms = w.fandoms, tags = w.tags, summary = w.summary,
-        rating = w.rating, status = w.status, words = w.words, chapters = w.chapters, progress = null, chapter = 0, url = w.url;
+        rating = w.rating, status = w.status, words = w.words, chapters = w.chapters, progress = null, chapter = 0, url = w.url,
+        more = w.facts;
   final String title, author, site, summary, rating, status, chapters;
   final List<String> fandoms, tags;
   final int words, chapter;
   final double? progress; // library books only
   final String? url;
+
+  /// Facts after words and chapters: a search result's kudos, hits, last update.
+  final List<String> more;
 
   String get coverLabel => fandoms.isNotEmpty ? fandoms.first : site;
 
@@ -225,7 +230,7 @@ class StoryCard extends StatelessWidget {
     final f = fic;
     final (rels, tags) = f.splitTags;
     final p = f.progress;
-    final facts = ['${compact(f.words)} words', '${f.chapters} ${f.chapters == '1' ? 'chapter' : 'chapters'}', if (p != null) percentLabel(p)].join(' · ');
+    final facts = ['${compact(f.words)} words', '${f.chapters} ${f.chapters == '1' ? 'chapter' : 'chapters'}', if (p != null) percentLabel(p), ...f.more].join(' · ');
     return Material(
       color: t.surface,
       shape: RoundedRectangleBorder(

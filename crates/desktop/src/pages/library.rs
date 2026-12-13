@@ -38,11 +38,12 @@ pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
 }
 
 /// Wide card with everything a story can say at a glance: library list rows and search results.
-/// `actions` sits at the top right.
-pub fn story_card(m: &Meta, progress: Option<f32>, actions: AnyElement, t: &Theme) -> Div {
+/// `actions` sits at the top right; `more` facts (a search result's kudos, hits…) follow words and chapters.
+pub fn story_card(m: &Meta, progress: Option<f32>, more: Vec<String>, actions: AnyElement, t: &Theme) -> Div {
     let (rels, tags) = split_tags(&m.tags);
     let mut facts = vec![format!("{} words", compact(m.words)), format!("{} {}", m.chapters, if m.chapters == 1 { "chapter" } else { "chapters" })];
     facts.extend(progress.map(|p| percent_label(p as f64)));
+    facts.extend(more);
     let more = tags.len().saturating_sub(10);
     card(t)
         .p_5()
@@ -157,7 +158,7 @@ impl Fander {
                         })))
                     })
                     .child(tonal_button("lib-import", Some(icon::IMPORT), "Import", &t).on_click(cx.listener(|this, _, _, cx| this.import_files(cx))))
-                    .child(fab("lib-add", icon::PLUS, "Add story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx)))),
+                    .child(fab("lib-add", icon::PLUS, "Add story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx)))),
             )
         };
 
@@ -422,7 +423,7 @@ impl Fander {
                 .into_any_element()
         };
         let hover = t.outline;
-        story_card(&b.meta, Some(b.progress as f32), actions, &t)
+        story_card(&b.meta, Some(b.progress as f32), vec![], actions, &t)
             .id(("row", ix))
             .cursor_pointer()
             .border_2()
@@ -506,7 +507,7 @@ impl Fander {
                         .flex()
                         .gap_3()
                         .mt_3()
-                        .child(filled_button("empty-add", Some(icon::PLUS), "Add a story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx))))
+                        .child(filled_button("empty-add", Some(icon::PLUS), "Add a story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx))))
                         .child(outlined_button("empty-import", Some(icon::IMPORT), "Import files", &t).on_click(cx.listener(|this, _, _, cx| this.import_files(cx)))),
                 ),
         )

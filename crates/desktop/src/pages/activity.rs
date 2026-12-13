@@ -149,7 +149,7 @@ impl Fander {
                 .gap_3()
                 .child(icon(icon::ACTIVITY, 40., t.subtle))
                 .child(div().text_color(t.muted).child("Nothing downloading right now."))
-                .child(filled_button("act-add", Some(icon::PLUS), "Add a story", &t).mt_2().on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx))))
+                .child(filled_button("act-add", Some(icon::PLUS), "Add a story", &t).mt_2().on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx))))
                 .into_any_element()
         } else {
             card(&t).p_2().flex().flex_col().children(rows).into_any_element()
