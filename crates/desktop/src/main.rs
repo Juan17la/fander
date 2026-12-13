@@ -126,7 +126,7 @@ impl Fander {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
             download: DownloadState::new(),
             find: FindState::new(&lib, cx),
-            settings: SettingsState::new(&prefs, &lib, cx),
+            settings: SettingsState::new(&prefs, cx),
             onboarding: OnboardingState::new(cx),
             lib: Arc::new(Mutex::new(lib)),
             books: vec![],

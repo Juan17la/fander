@@ -360,6 +360,8 @@ Every site's results go into one list, each card wearing its site badge and, aft
 
 - **More filters (Find):** a text button under the form (Android: the existing "More filters" expansion) opens Leave out (a tag picker), Language, Length and Crossovers (AO3 only) as wrapping toggle chips, then Hide authors and Hide stories with these words as outlined fields. A `muted` 13px line under the results counts the works the filters hid.
 
+- **AO3 log-in:** logged out, Settings › Sources shows user name, password (masked) and Log in, with the paste-a-cookie row below; logged in, "Logged in as …" and Log out. While logged out with AO3 chosen, Find shows a `muted` 13px "Logged out of AO3: it hides some works from guests." with the same boxes inline (desktop) or a Log in button opening the form in a bottom sheet on the `surface` color (Android), where errors show in a `danger-container` box because a snack bar would hide under the sheet.
+
 ### Inputs / Fields
 - **Pill (search):** 48px, `surface-hi` fill, 20px leading icon, Figtree 15px.
 - **Outlined:** 48px, 12px radius, 1px `outline`.

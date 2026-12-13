@@ -37,6 +37,17 @@ Future<String?> getSetting({required String key}) =>
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiFanderSetSetting(key: key, value: value);
 
+/// Logs in to AO3 with the name (or email) and password the user typed, and keeps the session
+/// (never the password) for searches and downloads. Returns the user name.
+Future<String> logInAo3({required String login, required String password}) =>
+    RustLib.instance.api.crateApiFanderLogInAo3(
+      login: login,
+      password: password,
+    );
+
+/// Forgets the AO3 session on this device.
+Future<void> logOutAo3() => RustLib.instance.api.crateApiFanderLogOutAo3();
+
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
 Future<PlatformInt64> importFile({required String path}) =>
     RustLib.instance.api.crateApiFanderImportFile(path: path);
@@ -87,7 +98,7 @@ Future<SearchResults> searchSite({
 String searchUrl({required String site, required SearchQuery query}) =>
     RustLib.instance.api.crateApiFanderSearchUrl(site: site, query: query);
 
-/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character" or "freeform").
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character", "freeform" or "any").
 /// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
 Future<List<String>> suggestTags({
   required String kind,

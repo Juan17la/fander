@@ -30,7 +30,7 @@ code-signed yet, so each system asks once whether you trust it:
 - **Sync with your phone**: on the computer, Settings > Sync with your phone > **Start** shows a code; on the phone, enter it in Settings > Sync with computer. Both need to be on the same Wi-Fi. Stories, reading positions and deletions go both ways, or pick one device whose library replaces the other's.
 - **Your reading**: time spent per story, top fandoms, ships, tags and authors, when you read, your longest streak and finished stories. Every January, **Rewind** replays the year.
 - **Updates**: on start, Fander asks GitHub for the latest release. If yours is older, an **Update** button opens the download page; install the new file over the old one and your library stays.
-- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, languages and translations, voices, AO3 session (for logged-in-only works), data folder.
+- **Settings**: theme (System/Light/Dark), pastel primary and secondary colors (presets or hex), reduce motion, reading defaults, languages and translations, voices, AO3 account (log in with your AO3 user name or email and password so searches and downloads also find works AO3 shows only to members; the password goes only to AO3 and isn't kept, only the session is, and Log out forgets it; if logging in doesn't work, paste your browser's `_otwarchive_session` cookie instead), data folder. Find also offers the log-in while you're logged out.
 
 Data lives in `~/.local/share/fander` (Linux) or `%APPDATA%\fander` (Windows); `FANDER_DATA_DIR` overrides it.
 

@@ -161,7 +161,7 @@ apps from your browser or file manager.
 ## Good to know
 
 - **Nothing is uploaded.** Stories download over your own connection (and your
-  own AO3 session, if you add one for logged-in-only works). Your library,
+  own AO3 session, if you log in for logged-in-only works). Your library,
   progress and settings never leave your machine.
 - **Support the authors.** Fander saves a copy for you to read; leave kudos
   and comments on the original work.

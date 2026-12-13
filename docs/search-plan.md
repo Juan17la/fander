@@ -133,6 +133,8 @@ Replaces the separate "Add story" (desktop `pages/download.rs`, mobile `add_stor
 
 ## 6b. Easy AO3 log-in (decided: needed for non-technical users)
 
+**Built (2026-12-13):** `source::ao3_login` (own cookie jar: GET `/users/login` for `form#new_user`'s `authenticity_token`, POST the form with `user[remember_me]=1`, the user name from `body.logged-in #greeting`, AO3's cookies kept without Cloudflare's). Settings keeps `ao3_cookie` and `ao3_user`; Log out clears both. Not built: a startup check that the session still works, and a WebView fallback; the paste-cookie row stays as the fallback. Not run against AO3 with real credentials by the assistant (the user tests that).
+
 Today the user has to copy a session cookie into Settings. Replace that with a normal "Log in to AO3" form (username and password) in Settings, with a one-line hint on Find when no session is set ("Logged out: AO3 hides some works from guests. Log in").
 
 - Core `ao3_login(user, pass)`: GET `/users/login` for the `authenticity_token` and the first cookie, then POST the form with the honest User-Agent and keep `_otwarchive_session` and `remember_user_token`. Save **only the cookie** in the existing setting. Never store the password.

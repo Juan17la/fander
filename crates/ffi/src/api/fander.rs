@@ -104,6 +104,25 @@ pub fn set_setting(key: String, value: String) -> Result<()> {
     with_lib(|lib| lib.set_setting(&key, &value))
 }
 
+/// Logs in to AO3 with the name (or email) and password the user typed, and keeps the session
+/// (never the password) for searches and downloads. Returns the user name.
+pub fn log_in_ao3(login: String, password: String) -> Result<String> {
+    let (user, cookie) = source::ao3_login(&login, &password)?;
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", &cookie)?;
+        lib.set_setting("ao3_user", &user)
+    })?;
+    Ok(user)
+}
+
+/// Forgets the AO3 session on this device.
+pub fn log_out_ao3() -> Result<()> {
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", "")?;
+        lib.set_setting("ao3_user", "")
+    })
+}
+
 fn ao3_cookie() -> Option<String> {
     with_lib(|lib| Ok(lib.setting("ao3_cookie"))).ok().flatten().filter(|c| !c.trim().is_empty())
 }

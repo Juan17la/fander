@@ -5,20 +5,24 @@ use crate::assets::icon;
 use crate::input::{Submit, TextInput};
 use crate::theme::{AppTheme, Prefs, SWATCHES, Theme, parse_hex};
 use crate::widgets::*;
-use fander_core::library::Library;
 use fander_core::tts;
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
 
 pub struct SettingsState {
     pub name: Entity<TextInput>,
     pub cookie: Entity<TextInput>,
+    /// AO3 log-in: the password is sent once and cleared, never kept.
+    pub ao3_login: Entity<TextInput>,
+    pub ao3_password: Entity<TextInput>,
+    pub logging_in: bool,
     pub primary_hex: Entity<TextInput>,
     pub secondary_hex: Entity<TextInput>,
 }
 
 impl SettingsState {
-    pub fn new(prefs: &Prefs, lib: &Library, cx: &mut Context<Fander>) -> Self {
+    pub fn new(prefs: &Prefs, cx: &mut Context<Fander>) -> Self {
         let mk = |ph: &str, text: String, cx: &mut Context<Fander>| {
             cx.new(|cx| {
                 let mut i = TextInput::new(ph, cx);
@@ -27,18 +31,18 @@ impl SettingsState {
             })
         };
         let name = mk("Your name", prefs.name.clone(), cx);
-        let cookie = cx.new(|cx| {
-            let mut i = TextInput::new("_otwarchive_session value", cx).masked();
-            i.set_text(lib.setting("ao3_cookie").unwrap_or_default(), cx);
-            i
-        });
+        // Write-only: it never shows the kept session.
+        let cookie = cx.new(|cx| TextInput::new("_otwarchive_session value", cx).masked());
+        let ao3_login = mk("User name or email", String::new(), cx);
+        let ao3_password = cx.new(|cx| TextInput::new("Password", cx).masked());
+        cx.subscribe(&ao3_password, |this, _, _: &Submit, cx| this.log_in_ao3(cx)).detach();
         let primary_hex = mk("#RRGGBB", format!("#{:06X}", prefs.primary), cx);
         let secondary_hex = mk("#RRGGBB", format!("#{:06X}", prefs.secondary), cx);
         cx.subscribe(&name, |this, _, _: &Submit, cx| this.save_name(cx)).detach();
         cx.subscribe(&cookie, |this, _, _: &Submit, cx| this.save_cookie(cx)).detach();
         cx.subscribe(&primary_hex, |this, _, _: &Submit, cx| this.apply_hex(true, cx)).detach();
         cx.subscribe(&secondary_hex, |this, _, _: &Submit, cx| this.apply_hex(false, cx)).detach();
-        Self { name, cookie, primary_hex, secondary_hex }
+        Self { name, cookie, ao3_login, ao3_password, logging_in: false, primary_hex, secondary_hex }
     }
 
     /// Keeps the hex boxes in step when a swatch is picked.
@@ -60,8 +64,58 @@ impl Fander {
         let text = text.trim();
         // Accept a bare value or a full "name=value" cookie string.
         let cookie = if text.is_empty() || text.contains('=') { text.to_string() } else { format!("_otwarchive_session={text}") };
-        let _ = self.lib.lock().unwrap().set_setting("ao3_cookie", &cookie);
+        {
+            let lib = self.lib.lock().unwrap();
+            let _ = lib.set_setting("ao3_cookie", &cookie);
+            // A pasted session belongs to no name Fander knows.
+            let _ = lib.set_setting("ao3_user", "");
+        }
+        self.settings.cookie.update(cx, |i, cx| i.set_text("", cx));
         self.notify_user(if cookie.is_empty() { "AO3 session removed." } else { "AO3 session saved." }, false, cx);
+    }
+
+    pub(crate) fn log_in_ao3(&mut self, cx: &mut Context<Self>) {
+        let login = self.settings.ao3_login.read(cx).text();
+        let password = self.settings.ao3_password.read(cx).text();
+        if login.trim().is_empty() || password.is_empty() {
+            return self.notify_user("Type your AO3 user name and password.", false, cx);
+        }
+        if self.settings.logging_in {
+            return;
+        }
+        self.settings.logging_in = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_executor().spawn(async move { fander_core::source::ao3_login(&login, &password) }).await;
+            this.update(cx, |this, cx| {
+                this.settings.logging_in = false;
+                match res {
+                    Ok((user, cookie)) => {
+                        {
+                            let lib = this.lib.lock().unwrap();
+                            let _ = lib.set_setting("ao3_cookie", &cookie);
+                            let _ = lib.set_setting("ao3_user", &user);
+                        }
+                        this.settings.ao3_password.update(cx, |i, cx| i.set_text("", cx));
+                        this.notify_user(&format!("Logged in to AO3 as {user}."), false, cx);
+                    }
+                    Err(e) => this.notify_user(&format!("{e:#}"), false, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the AO3 session on this computer.
+    fn log_out_ao3(&mut self, cx: &mut Context<Self>) {
+        {
+            let lib = self.lib.lock().unwrap();
+            let _ = lib.set_setting("ao3_cookie", "");
+            let _ = lib.set_setting("ao3_user", "");
+        }
+        self.notify_user("Logged out of AO3.", false, cx);
     }
 
     fn apply_hex(&mut self, primary: bool, cx: &mut Context<Self>) {
@@ -263,17 +317,19 @@ impl Fander {
             .child(section(
                 "Sources",
                 icon::LINK,
-                vec![setting_row(
-                    "AO3 session",
-                    Some("Only needed for works restricted to logged-in users. In your browser, copy the value of the _otwarchive_session cookie for archiveofourown.org and paste it here. Stored only on this computer."),
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(div().w(px(220.)).child(self.settings.cookie.clone()))
-                        .child(tonal_button("save-cookie", None, "Save", &t).on_click(cx.listener(|this, _, _, cx| this.save_cookie(cx)))),
-                    &t,
-                )
-                .into_any_element()],
+                std::iter::once(self.ao3_account_row(&t, cx))
+                    .chain(self.ao3_cookie().is_none().then(|| setting_row(
+                        "AO3 session cookie",
+                        Some("If logging in doesn't work, copy the _otwarchive_session cookie for archiveofourown.org from your browser and paste it here instead. Stored only on this computer."),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().w(px(220.)).child(self.settings.cookie.clone()))
+                            .child(tonal_button("save-cookie", None, "Save", &t).on_click(cx.listener(|this, _, _, cx| this.save_cookie(cx)))),
+                        &t,
+                    )
+                    .into_any_element()))
+                    .collect(),
             ))
             .child(section("Sync with your phone", icon::REFRESH, vec![self.sync_row(&t, cx)]))
             .child(section(
@@ -372,5 +428,39 @@ impl Fander {
             self.refresh();
             self.notify_user("Synced with your phone.", false, cx);
         }
+    }
+}
+
+impl Fander {
+    /// Logged in: who, and Log out. Logged out: user name, password and Log in.
+    fn ao3_account_row(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let user = self.lib.lock().unwrap().setting("ao3_user").unwrap_or_default();
+        if self.ao3_cookie().is_some() {
+            let who = if user.is_empty() { "a pasted session".to_string() } else { user };
+            return setting_row(
+                "AO3 account",
+                Some(&format!("Logged in as {who}. Searches and downloads also find works AO3 shows only to members.")),
+                outlined_button("ao3-logout", None, "Log out", t).on_click(cx.listener(|this, _, _, cx| this.log_out_ao3(cx))),
+                t,
+            )
+            .into_any_element();
+        }
+        let busy = self.settings.logging_in;
+        setting_row(
+            "AO3 account",
+            Some("Log in to also find works AO3 shows only to members. Your password goes only to AO3 and isn't kept; the session stays on this computer."),
+            div()
+                .flex()
+                .gap_2()
+                .child(div().w(px(180.)).child(self.settings.ao3_login.clone()))
+                .child(div().w(px(160.)).child(self.settings.ao3_password.clone()))
+                .child(
+                    filled_button("ao3-login", None, if busy { "Logging in…" } else { "Log in" }, t)
+                        .when(busy, |b| b.child(spinner("ao3-login-spin", 16., t.on_primary, t)))
+                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.log_in_ao3(cx)))),
+                ),
+            t,
+        )
+        .into_any_element()
     }
 }

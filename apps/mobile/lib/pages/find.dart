@@ -15,6 +15,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
 import 'link_lookup.dart';
+import 'settings.dart' show Ao3Account;
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 final _sorts = searchSorts();
@@ -518,6 +519,24 @@ class FindPageState extends State<FindPage> {
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final s in _sites) FilterChip(label: Text(s.name), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
         ]),
+        if (_chosen.contains('Archive of Our Own') && !AppScope.of(context).ao3)
+          Row(children: [
+            Expanded(child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted))),
+            TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                showDragHandle: true,
+                // Settings' card color, so the boxes show as they do there.
+                backgroundColor: t.surface,
+                builder: (sheet) => Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.viewInsetsOf(sheet).bottom),
+                  child: Ao3Account(onLoggedIn: () => Navigator.pop(sheet)),
+                ),
+              ),
+              child: const Text('Log in'),
+            ),
+          ]),
         label('Fandom'),
         tagBox(_boxes[0]),
         label('Relationship'),

@@ -584,6 +584,25 @@ impl Fander {
                     }))
                     .into_any_element(),
             ))
+            .when(f.sites.contains(&SearchSite::Ao3) && self.ao3_cookie().is_none(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .text_color(t.muted)
+                        .flex_wrap()
+                        .child("Logged out of AO3: it hides some works from guests.")
+                        // The same boxes as Settings, so logging in doesn't mean leaving the search.
+                        .child(div().w(px(180.)).child(self.settings.ao3_login.clone()))
+                        .child(div().w(px(160.)).child(self.settings.ao3_password.clone()))
+                        .child(
+                            tonal_button("find-ao3-login", None, if self.settings.logging_in { "Logging in…" } else { "Log in" }, &t)
+                                .when(!self.settings.logging_in, |b| b.on_click(cx.listener(|this, _, _, cx| this.log_in_ao3(cx)))),
+                        ),
+                )
+            })
             .child(div().flex().items_start().gap_4().child(field(0, cx)).child(field(1, cx)))
             .child(div().flex().items_start().gap_4().child(field(2, cx)).child(field(3, cx)))
             .child(

@@ -222,7 +222,7 @@ pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
 /// A story's HTML download: its details (`#preface`) and every chapter (`#chapters`).
 fn otw_story(site: &Otw, id: u64, ao3_cookie: Option<&str>) -> Result<String> {
     page(&format!("{}/downloads/{id}/fander.html", site.downloads), ao3_cookie, "id=\"chapters\"")
-        .with_context(|| format!("Couldn't get work {id} from {}. If it is restricted to logged-in users, add your AO3 session in Settings", site.name))
+        .with_context(|| format!("Couldn't get work {id} from {}. If it is restricted to logged-in users, log in to AO3 in Settings", site.name))
 }
 
 fn parse_otw_story(page: &str) -> StoryInfo {
@@ -326,6 +326,49 @@ fn wattpad_html(story: &serde_json::Value, zip: &[u8]) -> Result<String> {
             .read_to_string(&mut html)?;
     }
     Ok(html + "</div></body></html>")
+}
+
+/// Logs in to AO3 as the user, who typed `login` (name or email) and `password` into the app.
+/// Returns their user name and the session cookies to keep (for `fetch_info`, `search`…): logged-in
+/// searches also find works AO3 hides from guests. The password goes to AO3 once and is never kept.
+pub fn ao3_login(login: &str, password: &str) -> Result<(String, String)> {
+    // Its own cookie jar: only what this log-in sets is kept.
+    let agent: Agent = Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(60))).build().into();
+    let busy = |status: u16| status == 429 || status >= 500;
+    let mut resp = agent.get(&format!("{}/users/login", AO3.home)).header("User-Agent", USER_AGENT).call().context("AO3 unreachable")?;
+    if busy(resp.status().as_u16()) {
+        bail!("AO3 is busy (HTTP {}). Try again in a minute.", resp.status().as_u16());
+    }
+    let token = login_token(&resp.body_mut().read_to_string()?).ok_or_else(|| anyhow!("AO3's log-in page has changed; Fander can't log in for now."))?;
+    let mut resp = agent
+        .post(&format!("{}/users/login", AO3.home))
+        .header("User-Agent", USER_AGENT)
+        .send_form([("authenticity_token", token.as_str()), ("user[login]", login.trim()), ("user[password]", password), ("user[remember_me]", "1"), ("commit", "Log In")])
+        .context("AO3 unreachable")?;
+    if busy(resp.status().as_u16()) {
+        bail!("AO3 is busy (HTTP {}). Try again in a minute.", resp.status().as_u16());
+    }
+    let user = logged_in_as(&resp.body_mut().read_to_string()?)?;
+    // AO3's own cookies only, not Cloudflare's short-lived ones.
+    let cookies = agent.cookie_jar_lock().iter().filter(|c| !c.name().starts_with("__cf") && !c.name().starts_with("_cf")).map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
+    Ok((user, cookies))
+}
+
+fn login_token(page: &str) -> Option<String> {
+    let doc = scraper::Html::parse_document(page);
+    let sel = scraper::Selector::parse("form#new_user input[name=authenticity_token]").unwrap();
+    doc.select(&sel).next()?.value().attr("value").map(String::from)
+}
+
+/// The user name AO3 greets on the page after logging in, or why it didn't log in.
+fn logged_in_as(page: &str) -> Result<String> {
+    let doc = scraper::Html::parse_document(page);
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    if let Some(user) = doc.select(&sel("body.logged-in #greeting a[href^='/users/']")).find_map(|a| a.value().attr("href")?.strip_prefix("/users/")?.split('/').next().map(String::from)) {
+        return Ok(user);
+    }
+    let why = doc.select(&sel(".flash.error, #error")).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
+    bail!("{}", why.filter(|w| !w.is_empty()).unwrap_or_else(|| "AO3 didn't log you in. Check your user name and password.".into()))
 }
 
 /// The ratings a search can ask for, mildest first.
@@ -1228,6 +1271,24 @@ mod tests {
         let a = search(SearchSite::Ao3, &q, 1, None).unwrap();
         println!("AO3 tag page: {} in {:?}, first: {} ({:?})", a.total, t.elapsed(), a.works[0].title, a.works[0].facts());
         assert!(a.total > 5000 && a.has_more && a.works[0].reads > 0);
+    }
+
+    #[test]
+    fn ao3_log_in_pages() {
+        let form = r#"<html><head><meta name="csrf-token" content="meta" /></head><body>
+          <form id="new_user_session_small" action="/users/login" method="post"><input type="hidden" name="authenticity_token" value="small" /></form>
+          <form class="new_user" id="new_user" action="/users/login" method="post"><input type="hidden" name="authenticity_token" value="tok123" autocomplete="off" />
+          <input type="text" name="user[login]" id="user_login" /></form></body></html>"#;
+        assert_eq!(login_token(form).unwrap(), "tok123");
+        assert!(login_token("<html></html>").is_none());
+        let home = r#"<html><body class="logged-in"><ul id="greeting"><li class="dropdown"><a class="dropdown-toggle" href="/users/Kaka_Fan/pseuds/Kaka_Fan">Hi, Kaka_Fan!</a></li>
+          <li><a href="/users/Kaka_Fan/inbox">Inbox</a></li></ul></body></html>"#;
+        assert_eq!(logged_in_as(home).unwrap(), "Kaka_Fan");
+        let wrong = r#"<html><body class="logged-out"><div class="flash error">The password or user name you entered doesn't match our records.</div></body></html>"#;
+        assert_eq!(logged_in_as(wrong).unwrap_err().to_string(), "The password or user name you entered doesn't match our records.");
+        assert!(logged_in_as("<html><body></body></html>").unwrap_err().to_string().contains("didn't log you in"));
+        // Logged out, the page links to /users/login, which is no user.
+        assert!(logged_in_as(r#"<html><body class="logged-out"><div id="login"><a id="login-dropdown" href="/users/login">Log In</a></div></body></html>"#).is_err());
     }
 
     #[test]
