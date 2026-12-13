@@ -517,7 +517,7 @@ class FindPageState extends State<FindPage> {
             IconButton(onPressed: _link is LinkLoading ? null : _paste, tooltip: 'Paste', icon: AppIcon(Ic.clipboard, size: 20, color: t.muted))),
         label('Websites'),
         Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final s in _sites) FilterChip(label: Text(s.name), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
+          for (final s in _sites) FilterChip(label: Text(shortSite(s.name)), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
         ]),
         if (_chosen.contains('Archive of Our Own') && !AppScope.of(context).ao3)
           Row(children: [
@@ -615,10 +615,10 @@ class FindPageState extends State<FindPage> {
                 for (final r in _results)
                     ChoiceChip(
                       label: Text(r.page > 0
-                          ? '${r.site.name} · ${compact(r.total)}'
+                          ? '${shortSite(r.site.name)} · ${compact(r.total)}'
                           : r.loading
-                              ? '${r.site.name} …'
-                              : r.site.name),
+                              ? '${shortSite(r.site.name)} …'
+                              : shortSite(r.site.name)),
                       selected: _only == r.site.name,
                       onSelected: (_) => setState(() => _only = r.site.name),
                     ),
@@ -664,8 +664,8 @@ class FindPageState extends State<FindPage> {
       for (final (r, i) in shown)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: StoryCard(
-            fic: Fic.preview(r.works[i]),
+          child: ResultCard(
+            result: r.works[i],
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ResultDetailsPage(result: r.works[i]))),
             footer: SizedBox(width: double.infinity, child: AddButton(result: r.works[i])),
           ),

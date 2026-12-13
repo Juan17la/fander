@@ -19,6 +19,7 @@ abstract final class Ic {
   static const palette = 'palette', pause = 'pause-fill', play = 'play-fill', plus = 'plus';
   static const skipBack = 'skip-back-fill', skipForward = 'skip-forward-fill', sparkle = 'sparkle-fill';
   static const speaker = 'speaker-high', stop = 'stop-fill', textAa = 'text-aa', trash = 'trash';
+  static const heart = 'heart', eye = 'eye', textLeft = 'text-align-left';
   static const pulse = 'pulse', user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x', translate = 'translate';
 }
 
@@ -96,10 +97,11 @@ class Cover extends StatelessWidget {
   }
 }
 
-/// Small tag chip (surface-hi, muted text).
+/// Small tag chip (surface-hi, muted text; `strong` for relationships).
 class TagChip extends StatelessWidget {
-  const TagChip(this.text, {super.key});
+  const TagChip(this.text, {super.key, this.strong = false});
   final String text;
+  final bool strong;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +109,7 @@ class TagChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(color: t.surfaceHi, borderRadius: BorderRadius.circular(8)),
-      child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.muted)),
+      child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: strong ? t.text : t.muted)),
     );
   }
 }
@@ -160,6 +162,24 @@ String compact(int n) => switch (n) {
       _ => '$n',
     };
 
+/// "AO3" is what readers call it; other site names are short already.
+String shortSite(String site) => site == 'Archive of Our Own' ? 'AO3' : site;
+
+/// AO3's ratings in a word ("Teen And Up Audiences" -> "Teen"); other sites' as they are.
+String shortRating(String r) => switch (r) {
+      'General Audiences' => 'General',
+      'Teen And Up Audiences' => 'Teen',
+      'Not Rated' => 'Not rated',
+      _ => r,
+    };
+
+/// "2016-03-16" -> "16 Mar 2016"; anything else as it is.
+String dayLabel(String ymd) {
+  final d = DateTime.tryParse(ymd);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return d == null ? ymd : '${d.day} ${months[d.month - 1]} ${d.year}';
+}
+
 String coverLabel(BookEntry b) => b.fandoms.isNotEmpty ? b.fandoms.first : b.site;
 
 String percentLabel(double p) => p <= 0
@@ -206,12 +226,12 @@ class Fic {
 
   /// Site, status and rating badges.
   List<Widget> badges(Palette t) => [
-        if (site.isNotEmpty) StatusBadge(site, container: t.primaryContainer, on: t.onPrimaryContainer),
+        if (site.isNotEmpty) StatusBadge(shortSite(site), container: t.primaryContainer, on: t.onPrimaryContainer),
         if (status == 'Complete')
           StatusBadge('Complete', container: t.tertiaryContainer, on: t.onTertiaryContainer)
         else if (status.isNotEmpty)
           StatusBadge('In progress', container: t.secondaryContainer, on: t.onSecondaryContainer),
-        if (rating.isNotEmpty) TagChip(rating),
+        if (rating.isNotEmpty) StatusBadge(shortRating(rating), container: t.surfaceHi, on: t.muted),
       ];
 }
 
@@ -280,6 +300,91 @@ class StoryCard extends StatelessWidget {
               ]),
             ],
             if (footer != null) ...[const SizedBox(height: 12), footer!],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// A search result (FanFiction-app density, Fander's cover and serif): cover beside title, author,
+/// fandom and badges; tags in one swipe row; summary; then the numbers readers judge by.
+class ResultCard extends StatelessWidget {
+  const ResultCard({super.key, required this.result, this.onTap, this.footer});
+  final StoryPreview result;
+  final VoidCallback? onTap;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final w = result;
+    final f = Fic.preview(w);
+    final (rels, tags) = f.splitTags;
+    final wattpad = w.site == 'Wattpad';
+    Widget pad(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: child);
+    // Icon + value, read out with the site's own word ("1.2k kudos", "34k reads").
+    Widget stat(String icon, String value, String spoken) => Semantics(
+          label: spoken,
+          excludeSemantics: true,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            AppIcon(icon, size: 16, color: t.muted),
+            const SizedBox(width: 5),
+            Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.text, fontFeatures: const [FontFeature.tabularFigures()])),
+          ]),
+        );
+    final chapters = w.chapters == '1' ? '1 chapter' : '${w.chapters} chapters';
+    return Material(
+      color: t.surface,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            pad(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Cover(title: f.title, author: f.author, label: f.coverLabel, width: 80),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
+                  const SizedBox(height: 2),
+                  Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                  if (f.fandoms.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(f.fandoms.join(', '), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.text)),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 6, children: f.badges(t)),
+                ]),
+              ),
+            ])),
+            // One row to swipe, relationships first, so a 60-tag story is no taller than a 3-tag one.
+            if (f.tags.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  for (final r in rels) Padding(padding: const EdgeInsets.only(right: 6), child: TagChip(r, strong: true)),
+                  for (final tag in tags) Padding(padding: const EdgeInsets.only(right: 6), child: TagChip(tag)),
+                ]),
+              ),
+            ],
+            if (f.summary.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              pad(Text(f.summary.replaceAll('\n\n', ' '), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, height: 1.5, color: t.muted))),
+            ],
+            const SizedBox(height: 12),
+            pad(Wrap(spacing: 16, runSpacing: 8, children: [
+              stat(Ic.textLeft, compact(w.words), '${compact(w.words)} words'),
+              stat(Ic.bookOpen, w.chapters, chapters),
+              if (w.likes > 0) stat(Ic.heart, compact(w.likes), '${compact(w.likes)} ${wattpad ? 'votes' : 'kudos'}'),
+              if (w.reads > 0) stat(Ic.eye, compact(w.reads), '${compact(w.reads)} ${wattpad ? 'reads' : 'hits'}'),
+              if (w.updated.isNotEmpty) stat(Ic.refresh, 'Updated ${dayLabel(w.updated)}', 'Updated ${dayLabel(w.updated)}'),
+            ])),
+            if (footer != null) ...[const SizedBox(height: 14), pad(footer!)],
           ]),
         ),
       ),
