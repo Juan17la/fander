@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'ao3_account.dart';
 import 'languages.dart';
 import 'reader_sheets.dart';
 
@@ -19,7 +20,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final _name = TextEditingController();
-  final _cookie = TextEditingController();
   final _primaryHex = TextEditingController();
   final _secondaryHex = TextEditingController();
   bool _loaded = false;
@@ -36,7 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    for (final c in [_name, _cookie, _primaryHex, _secondaryHex]) {
+    for (final c in [_name, _primaryHex, _secondaryHex]) {
       c.dispose();
     }
     super.dispose();
@@ -54,19 +54,6 @@ class _SettingsPageState extends State<SettingsPage> {
     AppScope.of(context).updatePrefs((p) => p.name = name);
     FocusManager.instance.primaryFocus?.unfocus();
     _snack('Name saved.');
-  }
-
-  Future<void> _saveCookie() async {
-    final text = _cookie.text.trim();
-    // Accept a bare value or a full "name=value" cookie string.
-    final cookie = text.isEmpty || text.contains('=') ? text : '_otwarchive_session=$text';
-    await setSetting(key: 'ao3_cookie', value: cookie);
-    // A pasted session belongs to no name Fander knows.
-    await setSetting(key: 'ao3_user', value: '');
-    if (mounted) AppScope.of(context).setAo3(cookie.isNotEmpty);
-    _cookie.clear();
-    FocusManager.instance.primaryFocus?.unfocus();
-    _snack(cookie.isEmpty ? 'AO3 session removed.' : 'AO3 session saved.');
   }
 
   void _applyHex(bool primary) {
@@ -252,18 +239,16 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ]),
         _Section('Sources', Ic.link, [
-          const _Block(children: [Ao3Account()]),
-          // Only while logged out: a write-only box, it never shows the kept session.
-          if (!app.ao3)
-            _Block(children: [
-              const _RowText(
-                'AO3 session cookie',
-                "If logging in doesn't work, copy the _otwarchive_session cookie for archiveofourown.org from your browser and paste it here instead. "
-                    'Stored only on this phone.',
-              ),
-              const SizedBox(height: 10),
-              field(_cookie, '_otwarchive_session value', _saveCookie, secret: true),
-            ]),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Ao3AccountPage())),
+            title: Text('AO3 account', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+            subtitle: Text(
+              app.ao3 ? 'Logged in as ${app.ao3User.isEmpty ? 'a pasted session' : app.ao3User}' : 'Not logged in. Log in to also find works AO3 shows only to members.',
+              style: TextStyle(fontSize: 13, color: t.muted),
+            ),
+            trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
+          ),
         ]),
         const _Section('Sync with computer', Ic.refresh, [_SyncBlock()]),
         _Section('Storage', Ic.folder, [
@@ -486,108 +471,5 @@ class _SyncBlockState extends State<_SyncBlock> {
       if (_result case final r?) ...[const SizedBox(height: 10), Text(r, style: TextStyle(fontSize: 14, color: t.text))],
       if (_error case final e?) ...[const SizedBox(height: 10), Text(e, style: TextStyle(fontSize: 14, color: t.onDangerContainer))],
     ]);
-  }
-}
-
-/// AO3 account: logged in, who and Log out; logged out, user name, password and Log in. Used in
-/// Settings and, from Find's hint, in a sheet (`onLoggedIn` closes it).
-class Ao3Account extends StatefulWidget {
-  const Ao3Account({super.key, this.onLoggedIn});
-  final VoidCallback? onLoggedIn;
-
-  @override
-  State<Ao3Account> createState() => _Ao3AccountState();
-}
-
-class _Ao3AccountState extends State<Ao3Account> {
-  // The password is sent once and cleared, never kept.
-  final _login = TextEditingController(), _password = TextEditingController();
-  bool _busy = false;
-
-  /// Why the last try failed, shown in the form: a snack bar would hide under Find's sheet.
-  String? _error;
-
-  @override
-  void dispose() {
-    _login.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
-  Future<void> _logIn() async {
-    final login = _login.text.trim(), password = _password.text;
-    if (login.isEmpty || password.isEmpty) return setState(() => _error = 'Type your AO3 user name and password.');
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final user = await logInAo3(login: login, password: password);
-      _password.clear();
-      if (!mounted) return;
-      AppScope.of(context).setAo3(true, user);
-      _snack('Logged in to AO3 as $user.');
-      widget.onLoggedIn?.call();
-    } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _logOut() async {
-    await logOutAo3();
-    if (!mounted) return;
-    AppScope.of(context).setAo3(false);
-    _snack('Logged out of AO3.');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    if (app.ao3) {
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _RowText('AO3 account', 'Logged in as ${app.ao3User.isEmpty ? 'a pasted session' : app.ao3User}. Searches and downloads also find works AO3 shows only to members.'),
-        const SizedBox(height: 10),
-        OutlinedButton(onPressed: _logOut, child: const Text('Log out')),
-      ]);
-    }
-    return AutofillGroup(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const _RowText('AO3 account', "Log in to also find works AO3 shows only to members. Your password goes only to AO3 and isn't kept; the session stays on this phone."),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _login,
-          autocorrect: false,
-          autofillHints: const [AutofillHints.username],
-          textInputAction: TextInputAction.next,
-          decoration: const InputDecoration(hintText: 'User name or email', isDense: true),
-          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _password,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          autofillHints: const [AutofillHints.password],
-          decoration: const InputDecoration(hintText: 'Password', isDense: true),
-          onSubmitted: (_) => _logIn(),
-          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-        ),
-        if (_error case final error?)
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Palette.of(context).dangerContainer, borderRadius: BorderRadius.circular(12)),
-            child: Text(error, style: TextStyle(fontSize: 13, color: Palette.of(context).onDangerContainer)),
-          ),
-        const SizedBox(height: 10),
-        FilledButton(onPressed: _busy ? null : _logIn, child: Text(_busy ? 'Logging in…' : 'Log in')),
-      ]),
-    );
   }
 }

@@ -16,7 +16,7 @@ import '../widgets.dart';
 import 'author.dart';
 import 'details.dart';
 import 'link_lookup.dart';
-import 'settings.dart' show Ao3Account;
+import 'ao3_account.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 final _sorts = searchSorts();
@@ -676,17 +676,7 @@ class FindPageState extends State<FindPage> {
           Row(children: [
             Expanded(child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted))),
             TextButton(
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                showDragHandle: true,
-                // Settings' card color, so the boxes show as they do there.
-                backgroundColor: t.surface,
-                builder: (sheet) => Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.viewInsetsOf(sheet).bottom),
-                  child: Ao3Account(onLoggedIn: () => Navigator.pop(sheet)),
-                ),
-              ),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Ao3AccountPage())),
               child: const Text('Log in'),
             ),
           ]),
