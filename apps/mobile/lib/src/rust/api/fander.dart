@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `hit_of`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -104,6 +104,60 @@ Future<SearchResults> authorWorks({
   site: site,
   author: author,
   page: page,
+);
+
+/// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
+ListLink? asList({required String text}) =>
+    RustLib.instance.api.crateApiFanderAsList(text: text);
+
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+Future<ListResults> listWorks({required String url, required int page}) =>
+    RustLib.instance.api.crateApiFanderListWorks(url: url, page: page);
+
+/// AO3 collections whose title matches `words`, 20 a page (ones with no works left out).
+Future<ListHits> searchCollections({
+  required String words,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderSearchCollections(
+  words: words,
+  page: page,
+);
+
+/// One author's own lists: their AO3 series, or Wattpad reading lists.
+Future<List<ListHit>> authorLists({
+  required String site,
+  required String author,
+}) =>
+    RustLib.instance.api.crateApiFanderAuthorLists(site: site, author: author);
+
+Future<List<GroupEntry>> listGroups() =>
+    RustLib.instance.api.crateApiFanderListGroups();
+
+/// A new group; for a downloaded list (`source_url`), the group it already has.
+Future<PlatformInt64> createGroup({required String name, String? sourceUrl}) =>
+    RustLib.instance.api.crateApiFanderCreateGroup(
+      name: name,
+      sourceUrl: sourceUrl,
+    );
+
+Future<void> renameGroup({required PlatformInt64 id, required String name}) =>
+    RustLib.instance.api.crateApiFanderRenameGroup(id: id, name: name);
+
+/// Deletes the group; its stories stay in the library.
+Future<void> deleteGroup({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiFanderDeleteGroup(id: id);
+
+Future<void> addToGroup({
+  required PlatformInt64 group,
+  required PlatformInt64 book,
+}) => RustLib.instance.api.crateApiFanderAddToGroup(group: group, book: book);
+
+Future<void> removeFromGroup({
+  required PlatformInt64 group,
+  required PlatformInt64 book,
+}) => RustLib.instance.api.crateApiFanderRemoveFromGroup(
+  group: group,
+  book: book,
 );
 
 /// The same search on the site itself, for the browser.
@@ -479,6 +533,38 @@ class FandomTags {
           freeforms == other.freeforms;
 }
 
+class GroupEntry {
+  final PlatformInt64 id;
+  final String name;
+
+  /// The list's link for a downloaded list; None for one the user made.
+  final String? sourceUrl;
+
+  /// Book ids (i32, since Dart reads 64-bit lists as BigInts).
+  final Int32List books;
+
+  const GroupEntry({
+    required this.id,
+    required this.name,
+    this.sourceUrl,
+    required this.books,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ sourceUrl.hashCode ^ books.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupEntry &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          sourceUrl == other.sourceUrl &&
+          books == other.books;
+}
+
 class Language {
   final String code;
 
@@ -497,6 +583,121 @@ class Language {
           runtimeType == other.runtimeType &&
           code == other.code &&
           name == other.name;
+}
+
+/// A list found by a search or on an author page.
+class ListHit {
+  final String url;
+  final String site;
+  final String kind;
+  final String name;
+  final String owner;
+  final PlatformInt64 works;
+
+  const ListHit({
+    required this.url,
+    required this.site,
+    required this.kind,
+    required this.name,
+    required this.owner,
+    required this.works,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      site.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      owner.hashCode ^
+      works.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListHit &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          site == other.site &&
+          kind == other.kind &&
+          name == other.name &&
+          owner == other.owner &&
+          works == other.works;
+}
+
+class ListHits {
+  final List<ListHit> lists;
+  final bool hasMore;
+
+  const ListHits({required this.lists, required this.hasMore});
+
+  @override
+  int get hashCode => lists.hashCode ^ hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListHits &&
+          runtimeType == other.runtimeType &&
+          lists == other.lists &&
+          hasMore == other.hasMore;
+}
+
+/// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
+/// "Bookmarks", "Reading list").
+class ListLink {
+  final String url;
+  final String site;
+  final String kind;
+
+  const ListLink({required this.url, required this.site, required this.kind});
+
+  @override
+  int get hashCode => url.hashCode ^ site.hashCode ^ kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListLink &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          site == other.site &&
+          kind == other.kind;
+}
+
+class ListResults {
+  final String name;
+  final String owner;
+  final List<StoryPreview> works;
+  final PlatformInt64 total;
+  final bool hasMore;
+
+  const ListResults({
+    required this.name,
+    required this.owner,
+    required this.works,
+    required this.total,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      owner.hashCode ^
+      works.hashCode ^
+      total.hashCode ^
+      hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListResults &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          owner == other.owner &&
+          works == other.works &&
+          total == other.total &&
+          hasMore == other.hasMore;
 }
 
 /// One spoken piece: where it is on the page and what the voice says.

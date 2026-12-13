@@ -12,6 +12,7 @@ import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
+import 'groups.dart';
 import 'reader.dart';
 import 'stats.dart';
 
@@ -60,6 +61,7 @@ class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
   Set<int>? _selected; // selection mode while not null
   bool _list = false; // wide rows instead of the cover grid (remembered)
+  int? _group; // showing one group's stories; null shows all
 
   @override
   void initState() {
@@ -152,11 +154,18 @@ class _LibraryPageState extends State<LibraryPage> {
             child: Text(picked.isEmpty ? 'Select stories' : '${picked.length} selected', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: on)),
           ),
         ),
-        TextButton(
+        // An icon, so the count stays readable next to the group, update and delete buttons.
+        IconButton(
+          tooltip: all ? 'Select none' : 'Select all',
           onPressed: () => setState(() => _selected = all ? {} : {...sel, ...shown.map((b) => b.id)}),
-          style: TextButton.styleFrom(foregroundColor: on),
-          child: Text(all ? 'Select none' : 'Select all'),
+          icon: AppIcon(all ? Ic.checkCircle : Ic.check, size: 20, color: on),
         ),
+        if (picked.isNotEmpty)
+          IconButton(
+            tooltip: 'Add to group',
+            onPressed: () => pickGroups(context, [for (final b in picked) b.id]),
+            icon: AppIcon(Ic.folder, size: 20, color: on),
+          ),
         if (picked.any((b) => b.sourceUrl != null))
           IconButton(
             tooltip: 'Check for new chapters',
@@ -187,7 +196,8 @@ class _LibraryPageState extends State<LibraryPage> {
     final t = Palette.of(context);
     final books = app.books;
     final q = _search.text.trim().toLowerCase();
-    final shown = books.where((b) => bookMatches(b, q)).toList();
+    final group = app.groups.where((g) => g.id == _group).firstOrNull; // gone if deleted elsewhere
+    final shown = books.where((b) => bookMatches(b, q) && (group == null || group.books.contains(b.id))).toList();
     final words = books.fold<int>(0, (sum, b) => sum + b.words);
     final hero = q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
 
@@ -258,13 +268,50 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
             ),
           ],
-          if (hero != null) ...[
+          // Groups: tap to show one, long-press to rename or delete, + to make one.
+          if (books.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(label: const Text('All'), selected: group == null, onSelected: (_) => setState(() => _group = null)),
+                ),
+                for (final g in app.groups)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: GestureDetector(
+                      onLongPress: () => manageGroup(context, g, onDeleted: () => setState(() => _group = null)),
+                      child: ChoiceChip(
+                        label: Text('${g.name} · ${g.books.length}'),
+                        selected: group?.id == g.id,
+                        onSelected: (_) => setState(() => _group = group?.id == g.id ? null : g.id),
+                      ),
+                    ),
+                  ),
+                ActionChip(
+                  avatar: AppIcon(Ic.plus, size: 18, color: t.primary),
+                  label: Text(app.groups.isEmpty ? 'New group' : 'Group'),
+                  tooltip: 'New group',
+                  onPressed: () async {
+                    final name = await askGroupName(context);
+                    if (name == null) return;
+                    final id = await createGroup(name: name);
+                    await app.refreshBooks();
+                    if (mounted) setState(() => _group = id);
+                  },
+                ),
+              ]),
+            ),
+          ],
+          if (hero != null && group == null) ...[
             const SectionHeading('Continue reading'),
             _HeroCard(book: hero, onResume: () => _open(hero)),
           ],
           if (books.isNotEmpty)
             Row(children: [
-              Expanded(child: SectionHeading(q.isEmpty ? 'All stories' : '${shown.length} found')),
+              Expanded(child: SectionHeading(q.isNotEmpty ? '${shown.length} found' : group?.name ?? 'All stories')),
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: SegmentedButton<bool>(
@@ -280,12 +327,16 @@ class _LibraryPageState extends State<LibraryPage> {
         SliverFillRemaining(hasScrollBody: false, child: _EmptyLibrary(onAddStory: widget.onAddStory, onImport: _importing ? null : _import))
       else if (shown.isEmpty)
         SliverPadding(
-          padding: const EdgeInsets.only(top: 48),
+          padding: const EdgeInsets.fromLTRB(32, 48, 32, 0),
           sliver: SliverToBoxAdapter(
             child: Column(children: [
-              AppIcon(Ic.search, size: 28, color: t.subtle),
+              AppIcon(q.isEmpty ? Ic.folder : Ic.search, size: 28, color: t.subtle),
               const SizedBox(height: 8),
-              Text('No stories match "$q".', style: TextStyle(color: t.muted)),
+              Text(
+                q.isNotEmpty ? 'No stories match "$q".' : 'Nothing in this group yet. Long-press stories to select them, then add them to the group.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: t.muted),
+              ),
             ]),
           ),
         )

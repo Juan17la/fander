@@ -10,6 +10,7 @@ import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'author.dart';
+import 'groups.dart';
 import 'library.dart';
 import 'reader.dart';
 
@@ -41,6 +42,19 @@ class DetailsPage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
+                // Which groups it is in; the button puts it in more or takes it out.
+                Row(children: [
+                  Expanded(
+                    child: Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final g in app.groups.where((g) => g.books.contains(b.id))) TagChip(g.name, strong: true),
+                    ]),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => pickGroups(context, [b.id]),
+                    icon: AppIcon(Ic.folder, size: 20, color: t.primary),
+                    label: Text(app.groups.any((g) => g.books.contains(b.id)) ? 'Groups' : 'Add to group'),
+                  ),
+                ]),
                 Row(children: [
                   if (url != null)
                     Expanded(

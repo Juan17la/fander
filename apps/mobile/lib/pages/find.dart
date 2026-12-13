@@ -15,6 +15,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'author.dart';
 import 'details.dart';
+import 'list.dart';
 import 'link_lookup.dart';
 import 'ao3_account.dart';
 
@@ -276,6 +277,15 @@ class FindPageState extends State<FindPage> {
 
   /// Starts a new search on every chosen site at once; `show` brings the results into view.
   void _find({bool show = true}) {
+    // A collection, series, bookmarks or reading list link opens the list.
+    if (asList(text: _words.text) case final l?) {
+      FocusScope.of(context).unfocus();
+      return openList(context, l.url, l.kind, l.site);
+    }
+    if (_lists) {
+      _findLists();
+      return;
+    }
     if (asLink(text: _words.text) case final url?) {
       FocusScope.of(context).unfocus();
       _lookUp(url);
@@ -405,6 +415,37 @@ class FindPageState extends State<FindPage> {
       setState(() => _results.add(r));
       _load(r);
     }
+  }
+
+  /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
+  bool _lists = false;
+  var _hits = <ListHit>[];
+  int _hitPage = 0;
+  bool _hitMore = false, _hitLoading = false;
+  String? _hitError;
+
+  Future<void> _findLists({bool more = false}) async {
+    final words = _words.text.trim();
+    if (words.isEmpty) return _say('Type part of a collection name, or paste a list link.');
+    FocusScope.of(context).unfocus();
+    setState(() {
+      if (!more) {
+        _hits = [];
+        _hitPage = 0;
+      }
+      _hitLoading = true;
+      _hitError = null;
+    });
+    if (!more) _showResults();
+    try {
+      final found = await searchCollections(words: words, page: _hitPage + 1);
+      _hitPage++;
+      _hits = [..._hits, ...found.lists];
+      _hitMore = found.hasMore;
+    } catch (e) {
+      _hitError = errorText(e);
+    }
+    if (mounted) setState(() => _hitLoading = false);
   }
 
   /// Filters apply straight away once there is a search to redo.
@@ -657,9 +698,26 @@ class FindPageState extends State<FindPage> {
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
         Text('Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad and more.', style: TextStyle(fontSize: 15, color: t.muted)),
-        const SizedBox(height: 20),
-        _field(_words, 'Search, or paste a link', Ic.search,
+        const SizedBox(height: 16),
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: const [ButtonSegment(value: false, label: Text('Stories')), ButtonSegment(value: true, label: Text('Lists'))],
+          selected: {_lists},
+          onSelectionChanged: (v) => setState(() => _lists = v.first),
+        ),
+        const SizedBox(height: 12),
+        _field(_words, _lists ? 'Collection name, or paste a list link' : 'Search, or paste a link', Ic.search,
             IconButton(onPressed: _link is LinkLoading ? null : _paste, tooltip: 'Paste', icon: AppIcon(Ic.clipboard, size: 20, color: t.muted))),
+        if (_lists)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              'Finds AO3 collections. Paste a link to open an AO3 series or bookmarks, or a Wattpad reading list; '
+              "a writer's page shows their series and reading lists.",
+              style: TextStyle(fontSize: 13, color: t.muted),
+            ),
+          ),
+        if (!_lists) ...[
         const SizedBox(height: 12),
         // Websites, then Filters, on one line: the whole search at a glance.
         Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -693,22 +751,39 @@ class FindPageState extends State<FindPage> {
                 ),
             ]),
           ),
+        ],
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
           height: 48,
           child: FilledButton.icon(
             onPressed: _find,
-            icon: loading
+            icon: (_lists ? _hitLoading : loading)
                 ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onPrimary))
                 : AppIcon(Ic.search, size: 20, color: t.onPrimary),
-            label: Text(loading ? 'Searching…' : 'Search'),
+            label: Text((_lists ? _hitLoading : loading) ? 'Searching…' : 'Search'),
           ),
         ),
         // One child, so it exists to scroll to as soon as a search starts.
         Column(key: _resultsKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // A link's preview takes the results' place until it is added or cleared.
-          if (_link case final link?)
+          if (_lists) ...[
+            for (final h in _hits) Padding(padding: const EdgeInsets.only(top: 12), child: ListHitCard(hit: h)),
+            if (_hitError case final msg?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(msg, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
+              )
+            else if (_hitLoading)
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
+            else if (_hitPage > 0 && _hits.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text('No AO3 collections with works match. Try fewer or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
+              )
+            else if (_hitMore)
+              Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: () => _findLists(more: true), child: const Text('Load more'))),
+          ] else if (_link case final link?)
             Padding(padding: const EdgeInsets.only(top: 20), child: LinkLookupView(state: link, onClear: _clearLink))
           else ...[
             if (_results.length > 1)

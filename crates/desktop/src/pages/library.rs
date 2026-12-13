@@ -162,9 +162,11 @@ impl Fander {
     pub(crate) fn render_library(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let shown: Vec<(usize, &Entry)> = self.books.iter().enumerate().filter(|(_, b)| matches(b, &q)).collect();
+        let group = self.group_filter.and_then(|id| self.groups.iter().find(|g| g.id == id)).cloned();
+        let shown: Vec<(usize, &Entry)> =
+            self.books.iter().enumerate().filter(|(_, b)| matches(b, &q) && group.as_ref().is_none_or(|g| g.books.contains(&b.id))).collect();
         let total_words: i64 = self.books.iter().map(|b| b.meta.words).sum();
-        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none()).cloned();
+        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none() && group.is_none()).cloned();
         let shown_ids: Vec<i64> = shown.iter().map(|(_, b)| b.id).collect();
 
         let header = if let Some(sel) = &self.selected {
@@ -210,8 +212,12 @@ impl Fander {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(icon(icon::SEARCH, 28., t.subtle))
-                .child(div().text_color(t.muted).child(format!("No stories match \"{q}\".")))
+                .child(icon(if q.is_empty() { icon::FOLDER } else { icon::SEARCH }, 28., t.subtle))
+                .child(div().text_color(t.muted).child(if q.is_empty() {
+                    "Nothing in this group yet. Select stories, then add them to the group.".to_string()
+                } else {
+                    format!("No stories match \"{q}\".")
+                }))
                 .into_any_element()
         } else {
             let mut cards = Vec::with_capacity(shown.len());
@@ -248,9 +254,14 @@ impl Fander {
                 .pt_10()
                 .pb_16()
                 .child(header)
+                .when(!self.books.is_empty(), |d| d.child(self.group_chips(cx)))
                 .when_some(hero, |d, b| d.child(div().flex().flex_col().gap_4().child(section_heading("Continue reading", &t)).child(self.hero(&b, cx))))
                 .when(!self.books.is_empty(), |d| {
-                    let heading = if q.is_empty() { "All stories".to_string() } else { format!("{count} found") };
+                    let heading = match (&group, q.is_empty()) {
+                        (_, false) => format!("{count} found"),
+                        (Some(g), true) => g.name.clone(),
+                        (None, true) => "All stories".to_string(),
+                    };
                     d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
                 })
                 .child(body),
@@ -502,6 +513,12 @@ impl Fander {
                 this.selected = Some(if all { vec![] } else { shown.clone() });
                 cx.notify();
             })))
+            .when(n > 0, |d| {
+                let ids = sel.to_vec();
+                d.child(outlined_button("sel-group", Some(icon::FOLDER), "Add to group", &t).on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(ids.clone()), cx)
+                })))
+            })
             .when(!updatable.is_empty(), |d| {
                 d.child(outlined_button("sel-update", Some(icon::REFRESH), "Update", &t).on_click(cx.listener(move |this, _, _, cx| {
                     for (url, title) in updatable.clone() {

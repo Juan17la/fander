@@ -45,6 +45,8 @@ pub enum Page {
 
 /// In-app confirmation dialog (replaces the OS prompt so it matches the app).
 pub struct Confirm {
+    /// Deleting something: trash icon and a red button.
+    pub danger: bool,
     pub title: SharedString,
     pub detail: SharedString,
     pub action: SharedString,
@@ -82,6 +84,14 @@ pub struct Fander {
     pub(crate) jobs: Vec<pages::activity::Job>,
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
+    /// Library groups, and the one the Library shows (None: all stories).
+    pub(crate) groups: Vec<fander_core::library::Group>,
+    pub(crate) group_filter: Option<i64>,
+    /// The group dialog (pick groups for stories, new group, rename), and its name box.
+    pub(crate) group_dialog: Option<pages::groups::GroupDialog>,
+    pub(crate) group_name: Entity<TextInput>,
+    /// A whole list downloading into its group, or the last one.
+    pub(crate) list_job: Option<pages::lists::ListJob>,
     /// Library shows wide rows instead of the cover grid (remembered).
     pub(crate) library_list: bool,
     pub(crate) confirm: Option<Confirm>,
@@ -148,6 +158,11 @@ impl Fander {
             opening: None,
             jobs: vec![],
             selected: None,
+            groups: vec![],
+            group_filter: None,
+            group_dialog: None,
+            group_name: cx.new(|cx| TextInput::new("Group name, e.g. Comfort reads", cx)),
+            list_job: None,
             library_list: lib_list,
             confirm: None,
             sync: None,
@@ -160,6 +175,7 @@ impl Fander {
             _appearance: appearance,
         };
         app.refresh();
+        cx.subscribe(&app.group_name, |this, _, _: &crate::input::Submit, cx| this.submit_group_name(cx)).detach();
         cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
             if let Ok(Some(found)) = found {
@@ -196,6 +212,17 @@ impl Fander {
                 "settings" => app.page = Page::Settings,
                 "ao3" => app.page = Page::Ao3,
                 "author" => app.open_author(fander_core::source::SearchSite::Wattpad, "Mendokusai_xxx".into(), cx),
+                "list" => app.open_list(fander_core::source::ListRef::Wattpad(1869525651), String::new(), String::new(), cx),
+                "find-lists" => {
+                    app.page = Page::Find;
+                    app.find.words.update(cx, |i, cx| i.set_text("naruto", cx));
+                    app.dev_lists(cx);
+                }
+                "group-dialog" => {
+                    app.page = Page::Library;
+                    let ids = app.books.iter().take(1).map(|b| b.id).collect();
+                    app.open_group_dialog(pages::groups::GroupDialog::Pick(ids), cx);
+                }
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {
                     let y = app.lib.lock().unwrap().this_year().unwrap_or_default();
@@ -249,9 +276,11 @@ impl Fander {
         app
     }
 
+    /// Books and groups (deleting a book takes it out of its groups).
     pub(crate) fn refresh(&mut self) {
-        match self.lib.lock().unwrap().list() {
-            Ok(b) => self.books = b,
+        let lib = self.lib.lock().unwrap();
+        match lib.list().and_then(|b| Ok((b, lib.groups()?))) {
+            Ok((b, g)) => (self.books, self.groups) = (b, g),
             Err(e) => self.toast = Some((format!("Library error: {e:#}").into(), true, Instant::now(), 0)),
         }
     }
@@ -331,7 +360,20 @@ impl Fander {
         on_yes: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.confirm = Some(Confirm { title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
+        self.confirm = Some(Confirm { danger: true, title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
+        cx.notify();
+    }
+
+    /// Like `ask`, for a question that deletes nothing (no trash icon, no red button).
+    pub(crate) fn ask_plain(
+        &mut self,
+        title: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        action: impl Into<SharedString>,
+        on_yes: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = Some(Confirm { danger: false, title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
         cx.notify();
     }
 
@@ -543,7 +585,7 @@ impl Fander {
                         .flex_col()
                         .gap_3()
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(icon(icon::TRASH, 24., t.on_danger_container))
+                        .when(c.danger, |d| d.child(icon(icon::TRASH, 24., t.on_danger_container)))
                         .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).line_clamp(3).child(c.title.clone()))
                         .child(div().text_size(px(14.)).text_color(t.muted).child(c.detail.clone()))
                         .child(
@@ -555,9 +597,7 @@ impl Fander {
                                 .child(text_button("confirm-no", None, "Cancel", &t).on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))))
                                 .child(
                                     filled_button("confirm-yes", None, c.action.clone(), &t)
-                                        .bg(t.danger_container)
-                                        .text_color(t.on_danger_container)
-                                        .hover(move |s| s.bg(danger_hover))
+                                        .when(c.danger, |b| b.bg(t.danger_container).text_color(t.on_danger_container).hover(move |s| s.bg(danger_hover)))
                                         .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
                                 ),
                         )
@@ -700,6 +740,7 @@ impl Render for Fander {
             .children(self.render_update(cx))
             .children(self.render_rewind(cx))
             .children(self.render_confirm(cx))
+            .children(self.render_group_dialog(cx))
             .children(self.render_toast())
             .when(csd.is_some_and(|tiling| !tiling.is_tiled()), |d| d.children(resize_edges()))
     }

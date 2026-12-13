@@ -140,7 +140,8 @@ impl Fander {
         let t = self.theme;
         let finished = self.jobs.iter().any(|j| !j.running());
         let rows = self.job_rows(false, cx);
-        let body = if rows.is_empty() {
+        let list = self.list_progress("act-list-stop", cx);
+        let body = if rows.is_empty() && list.is_none() {
             div()
                 .pt_16()
                 .flex()
@@ -152,7 +153,7 @@ impl Fander {
                 .child(filled_button("act-add", Some(icon::PLUS), "Add a story", &t).mt_2().on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx))))
                 .into_any_element()
         } else {
-            card(&t).p_2().flex().flex_col().children(rows).into_any_element()
+            div().flex().flex_col().gap_4().children(list).when(!rows.is_empty(), |d| d.child(card(&t).p_2().flex().flex_col().children(rows))).into_any_element()
         };
         div().id("activity").size_full().overflow_y_scroll().child(
             div().flex().justify_center().px_10().pt_10().pb_16().child(

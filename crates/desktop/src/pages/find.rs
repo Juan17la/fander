@@ -51,10 +51,19 @@ pub struct FindState {
     fixed: usize,
     group: Vec<(SearchSite, std::ops::Range<usize>)>,
     /// The result shown full page.
-    open: Option<StoryInfo>,
+    pub(crate) open: Option<StoryInfo>,
     /// The author page shown (under `open`, if both).
     author: Option<AuthorView>,
-    scroll: ScrollHandle,
+    /// A list's page (between `open` and `author`).
+    pub(crate) list: Option<crate::pages::lists::ListView>,
+    /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
+    lists: bool,
+    hits: Vec<source::ListSummary>,
+    hit_page: u32,
+    hit_more: bool,
+    hit_loading: bool,
+    hit_error: Option<String>,
+    pub(crate) scroll: ScrollHandle,
 }
 
 /// A tag box: the user types, AO3 suggests its own tag names, picked ones become chips. Only
@@ -93,6 +102,8 @@ struct AuthorView {
     has_more: bool,
     loading: bool,
     error: Option<String>,
+    /// Their series (AO3) or reading lists (Wattpad); None while asked.
+    lists: Option<Vec<source::ListSummary>>,
 }
 
 /// The site an author page can be fetched from, for one name (never "Anonymous").
@@ -181,6 +192,13 @@ impl FindState {
             group: vec![],
             open: None,
             author: None,
+            list: None,
+            lists: false,
+            hits: vec![],
+            hit_page: 0,
+            hit_more: false,
+            hit_loading: false,
+            hit_error: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -427,6 +445,13 @@ impl Fander {
 
     /// Starts a new search on every chosen site at once, or looks up a pasted link.
     fn find(&mut self, cx: &mut Context<Self>) {
+        // A collection, series, bookmarks or reading list link opens the list.
+        if let Some(list) = source::as_link(&self.find.words.read(cx).text()).and_then(|u| source::ListRef::parse(&u)) {
+            return self.open_list(list, String::new(), String::new(), cx);
+        }
+        if self.find.lists {
+            return self.find_lists(false, cx);
+        }
         if let Some(url) = source::as_link(&self.find.words.read(cx).text()) {
             return self.lookup(url, cx);
         }
@@ -471,6 +496,52 @@ impl Fander {
         for site in f.sites.clone() {
             self.find_on(site, cx);
         }
+    }
+
+    /// Dev-only (FANDER_DEV_PAGE=find-lists): Lists mode searching the typed words.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_lists(&mut self, cx: &mut Context<Self>) {
+        self.find.lists = true;
+        self.find_lists(false, cx);
+    }
+
+    /// Lists mode: AO3 collections whose title matches the words; `more` loads the next page.
+    fn find_lists(&mut self, more: bool, cx: &mut Context<Self>) {
+        let words = self.find.words.read(cx).text().trim().to_string();
+        if words.is_empty() {
+            return self.notify_user("Type part of a collection name, or paste a list link.", false, cx);
+        }
+        let f = &mut self.find;
+        if f.hit_loading {
+            return;
+        }
+        if !more {
+            f.hits.clear();
+            f.hit_page = 0;
+        }
+        f.hit_loading = true;
+        f.hit_error = None;
+        let page = f.hit_page + 1;
+        let cookie = self.ao3_cookie();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_executor().spawn(async move { source::search_collections(&words, page, cookie.as_deref()) }).await;
+            this.update(cx, |this, cx| {
+                let f = &mut this.find;
+                f.hit_loading = false;
+                match res {
+                    Ok((lists, has_more)) => {
+                        f.hit_page = page;
+                        f.hits.extend(lists);
+                        f.hit_more = has_more;
+                    }
+                    Err(e) => f.hit_error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The next page of one site (the first if it has none yet), for the current search.
@@ -557,6 +628,9 @@ impl Fander {
             let author = self.author_links(&w.site, &w.author, 15., "find-info-author", cx);
             return details_view(&meta_of(&w), None, Some(w.url.clone()), back, actions, author, &t).into_any_element();
         }
+        if self.find.list.is_some() {
+            return self.render_list(cx);
+        }
         if self.find.author.is_some() {
             return self.render_author(cx);
         }
@@ -628,11 +702,24 @@ impl Fander {
                 .on_click(cx.listener(move |this, _, _, cx| off(this, cx)))
         });
 
+        let lists_mode = f.lists;
+        let mode = |lists: bool| -> Handler {
+            let weak = weak.clone();
+            Rc::new(move |_, cx| {
+                weak.update(cx, |this, cx| {
+                    this.find.lists = lists;
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let searching = if lists_mode { f.hit_loading } else { loading };
         let form = card(&t)
             .p_6()
             .flex()
             .flex_col()
             .gap_4()
+            .child(div().flex().child(segmented("find-mode", vec![("Stories".into(), !lists_mode, mode(false)), ("Lists".into(), lists_mode, mode(true))], &t)))
             .child(
                 div()
                     .flex()
@@ -646,26 +733,33 @@ impl Fander {
                         }
                     })))
                     .child(
-                        filled_button("find-go", (!loading).then_some(icon::SEARCH), if loading { "Searching…" } else { "Search" }, &t)
+                        filled_button("find-go", (!searching).then_some(icon::SEARCH), if searching { "Searching…" } else { "Search" }, &t)
                             .h(px(48.))
                             .w(px(152.))
-                            .when(loading, |b| b.pl_4().child(spinner("find-spin", 18., t.on_primary, &t)))
+                            .when(searching, |b| b.pl_4().child(spinner("find-spin", 18., t.on_primary, &t)))
                             .on_click(cx.listener(|this, _, _, cx| this.submit_find(cx))),
                     ),
             )
+            .when(lists_mode, |d| {
+                d.child(div().text_size(px(13.)).text_color(t.muted).child(
+                    "Finds AO3 collections. Paste a link to open an AO3 series or bookmarks, or a Wattpad reading list; a writer's page shows their series and reading lists.",
+                ))
+            })
             // Websites, then Filters, on one line: the whole search at a glance.
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .children(SearchSite::ALL.into_iter().enumerate().map(|(i, site)| {
-                        toggle_chip(("find-site", i), short_site(site.name()), f.sites.contains(&site), &t).on_click(cx.listener(move |this, _, _, cx| this.toggle_site(site, cx)))
-                    }))
-                    .child(filters_chip),
-            )
-            .when(count > 0, |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
+            .when(!lists_mode, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .children(SearchSite::ALL.into_iter().enumerate().map(|(i, site)| {
+                            toggle_chip(("find-site", i), short_site(site.name()), f.sites.contains(&site), &t).on_click(cx.listener(move |this, _, _, cx| this.toggle_site(site, cx)))
+                        }))
+                        .child(filters_chip),
+                )
+                .when(count > 0, |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
+            })
             .when(f.sites.contains(&SearchSite::Ao3) && self.ao3_cookie().is_none(), |d| {
                 d.child(
                     div()
@@ -799,6 +893,7 @@ impl Fander {
         });
         // A pasted link's preview takes the results' place until it is added or cleared.
         let (tabs, results) = match self.lookup_view(cx) {
+            _ if lists_mode => (None, self.hits_list(cx)),
             Some(found) => (None, div().child(found)),
             None => (tabs, self.results_list(cx)),
         };
@@ -938,6 +1033,26 @@ impl Fander {
             })
     }
 
+    /// Lists mode's results: collections as cards, then Load more.
+    fn hits_list(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let f = &self.find;
+        let cards: Vec<AnyElement> = f.hits.iter().enumerate().map(|(i, l)| self.list_card(l, ("find-hit", i), cx).into_any_element()).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(cards)
+            .when_some(f.hit_error.clone(), |d, e| d.child(div().text_size(px(14.)).text_color(t.on_danger_container).child(e)))
+            .when(f.hit_loading, |d| d.child(skeleton("find-hit-sk", relative(1.).into(), 80., 20., &t)))
+            .when(!f.hit_loading && f.hit_page > 0 && f.hits.is_empty() && f.hit_error.is_none(), |d| {
+                d.child(div().text_size(px(14.)).text_color(t.muted).child("No AO3 collections with works match. Try fewer or other words."))
+            })
+            .when(!f.hit_loading && f.hit_more, |d| {
+                d.child(div().flex().justify_center().child(outlined_button("find-hit-more", None, "Load more", &t).on_click(cx.listener(|this, _, _, cx| this.find_lists(true, cx)))))
+            })
+    }
+
     /// Sites that failed, then the mixed results.
     fn results_list(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -1071,7 +1186,7 @@ impl Fander {
     /// A search result (FanFiction-app density, Fander's cover and serif): cover beside title,
     /// author, fandom and badges; tags in one row that scrolls sideways; summary; then the numbers
     /// readers judge by.
-    fn result_card(&self, w: &StoryInfo, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn result_card(&self, w: &StoryInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let hover = t.outline;
         let open = w.clone();
@@ -1182,10 +1297,24 @@ impl Fander {
     /// Shows one writer's works (from any page), newest first.
     pub(crate) fn open_author(&mut self, site: SearchSite, name: String, cx: &mut Context<Self>) {
         self.find.open = None;
-        self.find.author = Some(AuthorView { site, name, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None });
+        self.find.list = None;
+        self.find.author = Some(AuthorView { site, name: name.clone(), works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, lists: None });
         self.find.scroll.set_offset(point(px(0.), px(0.)));
         self.go(crate::Page::Find, cx);
         self.load_author(cx);
+        let cookie = self.ao3_cookie();
+        cx.spawn(async move |this, cx| {
+            let asked = name.clone();
+            let res = cx.background_executor().spawn(async move { source::author_lists(site, &asked, cookie.as_deref()) }).await;
+            this.update(cx, |this, cx| {
+                if let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) {
+                    a.lists = Some(res.unwrap_or_default()); // nothing to show if the site didn't answer; the works still do
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The author page's next page of works.
@@ -1256,7 +1385,9 @@ impl Fander {
         let logged_out = !wattpad && self.ao3_cookie().is_none();
         let (error, loading, empty, more) = (a.error.clone(), a.loading, a.works.is_empty(), a.has_more);
         let works = a.works.clone();
+        let lists = a.lists.clone().unwrap_or_default();
         let cards: Vec<AnyElement> = works.iter().map(|w| self.result_card(w, cx).into_any_element()).collect();
+        let list_cards: Vec<AnyElement> = lists.iter().enumerate().map(|(i, l)| self.list_card(l, ("author-list", i), cx).into_any_element()).collect();
         div()
             .id("author")
             .size_full()
@@ -1283,6 +1414,11 @@ impl Fander {
                                     .child("Logged out of AO3: it hides some works from guests.")
                                     .child(text_button("author-login", None, "Log in", &t).on_click(cx.listener(|this, _, _, cx| this.open_ao3(cx)))),
                             )
+                        })
+                        .when(!list_cards.is_empty(), |d| {
+                            d.child(section_heading(if wattpad { "Reading lists" } else { "Series" }, &t))
+                                .children(list_cards)
+                                .child(section_heading(if wattpad { "Stories" } else { "Works" }, &t))
                         })
                         .children(cards)
                         .when_some(error, |d, msg| {

@@ -112,6 +112,16 @@ impl Incoming {
     }
 }
 
+/// A named set of books: made by the user, or a downloaded list (`source_url` is the list's link).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub id: i64,
+    pub name: String,
+    pub source_url: Option<String>,
+    /// In the order they were added.
+    pub books: Vec<i64>,
+}
+
 pub struct Library {
     pub(crate) db: Connection,
     books_dir: PathBuf,
@@ -150,7 +160,10 @@ impl Library {
                 opened INTEGER);
              CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              -- Deleted books, so sync deletes them on the other device instead of copying them back.
-             CREATE TABLE IF NOT EXISTS removed(key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS removed(key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             -- Groups the user makes or that downloaded lists become; a book can be in several.
+             CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_url TEXT UNIQUE, added INTEGER NOT NULL DEFAULT (unixepoch()));
+             CREATE TABLE IF NOT EXISTS group_books(group_id INTEGER NOT NULL, book_id INTEGER NOT NULL, PRIMARY KEY(group_id, book_id));",
         )?;
         // Columns added after the first release; ALTER fails harmlessly when they exist.
         for col in [
@@ -270,9 +283,61 @@ impl Library {
             self.db.execute("INSERT OR REPLACE INTO removed(key, at) VALUES (?1, unixepoch())", [key])?;
         }
         self.db.execute("DELETE FROM books WHERE id=?1", [id])?;
+        self.db.execute("DELETE FROM group_books WHERE book_id=?1", [id])?;
         if let Some(f) = file {
             let _ = std::fs::remove_file(self.books_dir.join(f));
         }
+        Ok(())
+    }
+
+    /// Every group, oldest first, with its books.
+    pub fn groups(&self) -> Result<Vec<Group>> {
+        let mut stmt = self.db.prepare("SELECT id, name, source_url FROM groups ORDER BY added, id")?;
+        let mut groups: Vec<Group> = stmt
+            .query_map([], |r| Ok(Group { id: r.get(0)?, name: r.get(1)?, source_url: r.get(2)?, books: vec![] }))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut stmt = self.db.prepare("SELECT book_id FROM group_books WHERE group_id=?1 ORDER BY rowid")?;
+        for g in &mut groups {
+            g.books = stmt.query_map([g.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        }
+        Ok(groups)
+    }
+
+    /// A new group; for a downloaded list (`source_url`), the group it already has, if any.
+    pub fn create_group(&self, name: &str, source_url: Option<&str>) -> Result<i64> {
+        if let Some(url) = source_url
+            && let Some(id) = self.db.query_row("SELECT id FROM groups WHERE source_url=?1", [url], |r| r.get(0)).optional()?
+        {
+            return Ok(id);
+        }
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "Give the group a name.");
+        self.db.execute("INSERT INTO groups(name, source_url) VALUES (?1, ?2)", params![name, source_url])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "Give the group a name.");
+        self.db.execute("UPDATE groups SET name=?1 WHERE id=?2", params![name, id])?;
+        Ok(())
+    }
+
+    /// Deletes the group; its books stay in the library.
+    pub fn delete_group(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM group_books WHERE group_id=?1", [id])?;
+        self.db.execute("DELETE FROM groups WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Puts a book in a group (once, however often it is asked).
+    pub fn add_to_group(&self, group: i64, book: i64) -> Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO group_books(group_id, book_id) VALUES (?1, ?2)", params![group, book])?;
+        Ok(())
+    }
+
+    pub fn remove_from_group(&self, group: i64, book: i64) -> Result<()> {
+        self.db.execute("DELETE FROM group_books WHERE group_id=?1 AND book_id=?2", params![group, book])?;
         Ok(())
     }
 
@@ -373,8 +438,25 @@ mod tests {
         let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
         lib.set_setting("k", "v").unwrap();
         assert_eq!(lib.setting("k").as_deref(), Some("v"));
+        // Groups: a book in two groups, a list's group found again by its link, deleting a book or a group.
+        let mine = lib.create_group(" Favourites ", None).unwrap();
+        let list = lib.create_group("Yuletide", Some("https://archiveofourown.org/collections/yuletide")).unwrap();
+        assert_eq!(lib.create_group("Other name", Some("https://archiveofourown.org/collections/yuletide")).unwrap(), list);
+        assert!(lib.create_group("  ", None).is_err());
+        lib.add_to_group(mine, id).unwrap();
+        lib.add_to_group(mine, id).unwrap();
+        lib.add_to_group(list, id).unwrap();
+        lib.rename_group(mine, "Faves").unwrap();
+        let groups = lib.groups().unwrap();
+        assert_eq!(groups.iter().map(|g| (g.name.as_str(), g.books.clone())).collect::<Vec<_>>(), [("Faves", vec![id]), ("Yuletide", vec![id])]);
+        lib.remove_from_group(list, id).unwrap();
+        lib.delete_group(mine).unwrap();
+        assert_eq!(lib.groups().unwrap().len(), 1);
+        lib.add_to_group(list, id).unwrap();
+
         lib.remove(id).unwrap();
         assert!(lib.list().unwrap().is_empty());
+        assert!(lib.groups().unwrap()[0].books.is_empty(), "deleting a book takes it out of its groups");
         assert!(!all[0].path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -20,14 +20,24 @@ class Job {
   bool get running => doneId == null && error == null;
 }
 
+/// A whole list being downloaded into its group, one story at a time.
+class ListDownload {
+  ListDownload(this.url, this.name, this.total);
+  final String url, name;
+  int total, done = 0, failed = 0;
+  bool stopping = false, finished = false;
+  String? error;
+}
+
 class AppState extends ChangeNotifier {
-  AppState(this.prefs, this.books);
+  AppState(this.prefs, this.books, this.groups);
 
   Prefs prefs;
   List<rust.BookEntry> books;
+  List<rust.GroupEntry> groups;
 
   static Future<AppState> load() async {
-    final s = AppState(await Prefs.load(), await rust.listBooks());
+    final s = AppState(await Prefs.load(), await rust.listBooks(), await rust.listGroups());
     s.ao3 = ((await rust.getSetting(key: 'ao3_cookie')) ?? '').trim().isNotEmpty;
     s.ao3User = (await rust.getSetting(key: 'ao3_user')) ?? '';
     return s;
@@ -43,9 +53,62 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Books and groups (deleting a book takes it out of its groups).
   Future<void> refreshBooks() async {
     books = await rust.listBooks();
+    groups = await rust.listGroups();
     notifyListeners();
+  }
+
+  /// The list download running or last finished (one at a time).
+  ListDownload? listJob;
+
+  /// Stops the list download after the story in hand; what is downloaded stays.
+  void stopList() {
+    listJob?.stopping = true;
+    notifyListeners();
+  }
+
+  /// Downloads every story of a list into its own group, one at a time with a pause between
+  /// stories so AO3 and Wattpad don't start refusing. Pages are fetched as it goes; stories
+  /// already in the library are only added to the group, never downloaded again.
+  Future<void> downloadList(String url, String name, String site, int total) async {
+    if (listJob case final j? when !j.finished) return;
+    final job = listJob = ListDownload(url, name, total);
+    notifyListeners();
+    final pause = Duration(seconds: site == 'Wattpad' ? 1 : 3);
+    try {
+      final group = await rust.createGroup(name: name, sourceUrl: url);
+      await refreshBooks();
+      for (var page = 1; !job.stopping; page++) {
+        final found = await rust.listWorks(url: url, page: page);
+        if (found.total > job.total) job.total = found.total;
+        for (final w in found.works) {
+          if (job.stopping) break;
+          var id = w.existingId ?? books.where((b) => b.sourceUrl == w.url).firstOrNull?.id;
+          if (id == null) {
+            await startDownload(w.url, w.title, quiet: true);
+            id = jobs.where((j) => j.url == w.url).firstOrNull?.doneId;
+            if (id == null) job.failed++;
+            await Future.delayed(pause);
+          }
+          if (id != null) await rust.addToGroup(group: group, book: id);
+          job.done++;
+          notifyListeners();
+        }
+        if (!found.hasMore) break;
+        await Future.delayed(pause);
+      }
+    } catch (e) {
+      job.error = errorText(e);
+    }
+    job.finished = true;
+    await refreshBooks();
+    final got = job.done - job.failed;
+    messenger.currentState?.showSnackBar(SnackBar(
+        content: Text(job.error != null
+            ? '"$name" stopped: ${job.error}'
+            : '"$name": $got ${got == 1 ? 'story' : 'stories'} in its group${job.failed > 0 ? ', ${job.failed} failed (see Activity)' : ''}.')));
   }
 
   /// Newest first; finished ones stay until dismissed.
@@ -55,7 +118,8 @@ class AppState extends ChangeNotifier {
 
   /// Downloads (or re-downloads) a story in the background; several run at once.
   /// [found] skips the second lookup when the story was already looked up.
-  Future<void> startDownload(String url, String title, {rust.Lookup? found}) async {
+  /// [quiet] skips the snack bar (a list download says once at the end).
+  Future<void> startDownload(String url, String title, {rust.Lookup? found, bool quiet = false}) async {
     if (isDownloading(url)) return;
     final job = Job(url, title, books.any((b) => b.sourceUrl == url));
     jobs
@@ -64,10 +128,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       job.doneId = await (found?.download() ?? rust.addFromUrl(url: url));
-      messenger.currentState?.showSnackBar(SnackBar(content: Text(job.update ? 'Updated "$title".' : '"$title" is in your library.')));
+      if (!quiet) messenger.currentState?.showSnackBar(SnackBar(content: Text(job.update ? 'Updated "$title".' : '"$title" is in your library.')));
     } catch (e) {
       job.error = errorText(e);
-      messenger.currentState?.showSnackBar(SnackBar(content: Text('"$title" failed.')));
+      if (!quiet) messenger.currentState?.showSnackBar(SnackBar(content: Text('"$title" failed.')));
     }
     await refreshBooks();
   }

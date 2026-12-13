@@ -104,6 +104,11 @@ impl Fander {
                         .when(!updating, |b| b.on_click(cx.listener(move |this, _, _, cx| this.update_book(url.clone(), title.clone(), cx)))),
                 )
             })
+            .child(
+                outlined_button("info-groups", Some(icon::FOLDER), if self.groups.iter().any(|g| g.books.contains(&id)) { "Groups" } else { "Add to group" }, &t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(vec![id]), cx))),
+            )
+            .children(self.groups.iter().filter(|g| g.books.contains(&id)).map(|g| chip(g.name.clone(), &t).text_color(t.text)))
             .child(text_button("info-delete", Some(icon::TRASH), "Delete", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_books(vec![id], cx))));
         let author = self.author_links(&m.site, &m.author, 15., "info-author", cx);
         details_view(m, Some((b.chapter, b.progress)), b.source_url.clone(), back, actions, author, &t).into_any_element()

@@ -8,6 +8,7 @@ import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
+import 'list.dart';
 
 /// Only AO3 and Wattpad list a writer's works; anonymous works have no one to list.
 bool hasAuthorPage(String site, String author) =>
@@ -76,10 +77,17 @@ class _AuthorPageState extends State<AuthorPage> {
   bool _hasMore = false, _loading = false;
   String? _error;
 
+  /// The writer's series (AO3) or reading lists (Wattpad); null while asked.
+  List<ListHit>? _lists;
+
   @override
   void initState() {
     super.initState();
     _load();
+    authorLists(site: widget.site, author: widget.author).then(
+      (l) => mounted ? setState(() => _lists = l) : null,
+      onError: (_) => mounted ? setState(() => _lists = const []) : null, // the works still show
+    );
   }
 
   /// The next page of works.
@@ -127,7 +135,12 @@ class _AuthorPageState extends State<AuthorPage> {
               padding: const EdgeInsets.only(top: 12),
               child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted)),
             ),
-          const SizedBox(height: 8),
+          if (_lists case final lists? when lists.isNotEmpty) ...[
+            SectionHeading(wattpad ? 'Reading lists' : 'Series'),
+            for (final l in lists) Padding(padding: const EdgeInsets.only(bottom: 8), child: ListHitCard(hit: l)),
+            SectionHeading(wattpad ? 'Stories' : 'Works'),
+          ] else
+            const SizedBox(height: 8),
           for (final w in _works)
             Padding(
               padding: const EdgeInsets.only(top: 12),

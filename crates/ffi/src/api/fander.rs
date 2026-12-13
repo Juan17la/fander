@@ -289,6 +289,105 @@ pub fn author_works(site: String, author: String, page: u32) -> Result<SearchRes
     Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: 0 })
 }
 
+// ---------- lists (AO3 collections, series, bookmarks; Wattpad reading lists) ----------
+
+/// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
+/// "Bookmarks", "Reading list").
+pub struct ListLink {
+    pub url: String,
+    pub site: String,
+    pub kind: String,
+}
+
+/// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
+#[frb(sync)]
+pub fn as_list(text: String) -> Option<ListLink> {
+    let l = source::ListRef::parse(&source::as_link(&text)?)?;
+    Some(ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+}
+
+pub struct ListResults {
+    pub name: String,
+    pub owner: String,
+    pub works: Vec<StoryPreview>,
+    pub total: i64,
+    pub has_more: bool,
+}
+
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+pub fn list_works(url: String, page: u32) -> Result<ListResults> {
+    let list = source::ListRef::parse(&url).context("not a list link")?;
+    let p = source::list_works(&list, page, ao3_cookie().as_deref())?;
+    Ok(ListResults { name: p.name, owner: p.owner, works: p.page.works.iter().map(preview_of).collect(), total: p.page.total as i64, has_more: p.page.has_more })
+}
+
+/// A list found by a search or on an author page.
+pub struct ListHit {
+    pub url: String,
+    pub site: String,
+    pub kind: String,
+    pub name: String,
+    pub owner: String,
+    pub works: i64,
+}
+
+fn hit_of(l: source::ListSummary) -> ListHit {
+    ListHit { url: l.list.url(), site: l.list.site().name().into(), kind: l.list.kind().into(), name: l.name, owner: l.owner, works: l.works as i64 }
+}
+
+pub struct ListHits {
+    pub lists: Vec<ListHit>,
+    pub has_more: bool,
+}
+
+/// AO3 collections whose title matches `words`, 20 a page (ones with no works left out).
+pub fn search_collections(words: String, page: u32) -> Result<ListHits> {
+    let (lists, has_more) = source::search_collections(&words, page, ao3_cookie().as_deref())?;
+    Ok(ListHits { lists: lists.into_iter().map(hit_of).collect(), has_more })
+}
+
+/// One author's own lists: their AO3 series, or Wattpad reading lists.
+pub fn author_lists(site: String, author: String) -> Result<Vec<ListHit>> {
+    Ok(source::author_lists(site_named(&site)?, &author, ao3_cookie().as_deref())?.into_iter().map(hit_of).collect())
+}
+
+// ---------- groups ----------
+
+pub struct GroupEntry {
+    pub id: i64,
+    pub name: String,
+    /// The list's link for a downloaded list; None for one the user made.
+    pub source_url: Option<String>,
+    /// Book ids (i32, since Dart reads 64-bit lists as BigInts).
+    pub books: Vec<i32>,
+}
+
+pub fn list_groups() -> Result<Vec<GroupEntry>> {
+    with_lib(|lib| Ok(lib.groups()?.into_iter().map(|g| GroupEntry { id: g.id, name: g.name, source_url: g.source_url, books: g.books.into_iter().map(|b| b as i32).collect() }).collect()))
+}
+
+/// A new group; for a downloaded list (`source_url`), the group it already has.
+pub fn create_group(name: String, source_url: Option<String>) -> Result<i64> {
+    with_lib(|lib| lib.create_group(&name, source_url.as_deref()))
+}
+
+pub fn rename_group(id: i64, name: String) -> Result<()> {
+    with_lib(|lib| lib.rename_group(id, &name))
+}
+
+/// Deletes the group; its stories stay in the library.
+pub fn delete_group(id: i64) -> Result<()> {
+    with_lib(|lib| lib.delete_group(id))
+}
+
+pub fn add_to_group(group: i64, book: i64) -> Result<()> {
+    with_lib(|lib| lib.add_to_group(group, book))
+}
+
+pub fn remove_from_group(group: i64, book: i64) -> Result<()> {
+    with_lib(|lib| lib.remove_from_group(group, book))
+}
+
 /// The same search on the site itself, for the browser.
 #[frb(sync)]
 pub fn search_url(site: String, query: SearchQuery) -> Result<String> {
