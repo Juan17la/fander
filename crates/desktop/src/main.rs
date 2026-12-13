@@ -81,6 +81,8 @@ pub struct Fander {
     pub(crate) jobs: Vec<pages::activity::Job>,
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
+    /// Library shows wide rows instead of the cover grid (remembered).
+    pub(crate) library_list: bool,
     pub(crate) confirm: Option<Confirm>,
     pub(crate) stats: pages::stats::StatsState,
     /// Rewind playing over everything (the yearly recap).
@@ -120,6 +122,7 @@ impl Fander {
         });
         let search = cx.new(|cx| TextInput::new("Search title, author, tag or fandom", cx).pill().leading(icon::SEARCH));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let lib_list = lib.setting("library_view").as_deref() == Some("list");
         let mut app = Self {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
             download: DownloadState::new(cx),
@@ -144,6 +147,7 @@ impl Fander {
             opening: None,
             jobs: vec![],
             selected: None,
+            library_list: lib_list,
             confirm: None,
             sync: None,
             stats: Default::default(),
@@ -181,6 +185,7 @@ impl Fander {
                 "library" => app.page = Page::Library,
                 "download" => app.page = Page::Download,
                 "find" => app.page = Page::Find,
+                "search" | "search-open" => app.dev_search(page == "search-open", cx),
                 "settings" => app.page = Page::Settings,
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {
@@ -408,35 +413,43 @@ impl Fander {
         self.tick_sync(cx);
     }
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The drawer; `rail` (narrow windows) keeps only the icons.
+    fn render_sidebar(&mut self, rail: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let installing = *self.installing.lock().unwrap();
         let installed = tts::model_installed();
         let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
-        let nav = |id, ic, ic_sel, label, page: Page, this: &Self, cx: &mut Context<Self>| {
-            nav_item(id, ic, ic_sel, label, this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))), &t).on_click(cx.listener(move |this, _, _, cx| if page == Page::Stats { this.open_stats(None, cx) } else { this.go(page, cx) }))
+        let nav = |id, ic, ic_sel, label: &'static str, page: Page, this: &Self, cx: &mut Context<Self>| {
+            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_)));
+            let item = if rail {
+                nav_item(id, ic, ic_sel, "", selected, &t).w(px(56.)).px_0().gap_0().justify_center().tooltip(move |_, cx| cx.new(|_| pages::library::Tip(label)).into())
+            } else {
+                nav_item(id, ic, ic_sel, label, selected, &t)
+            };
+            item.on_click(cx.listener(move |this, _, _, cx| if page == Page::Stats { this.open_stats(None, cx) } else { this.go(page, cx) }))
         };
 
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(256.))
+            .w(px(if rail { 80. } else { 256. }))
             .h_full()
             .px_3()
             .py_6()
             .bg(t.surface)
+            .when(rail, |d| d.items_center())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_4()
+                    .when(!rail, |d| d.px_4())
                     .child(icon(icon::MARK, 30., t.primary))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Fander")),
+                    .when(!rail, |d| d.child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Fander"))),
             )
-            .child(div().px_4().mt_1().mb_8().text_size(px(13.)).text_color(t.muted).child(greeting))
+            .map(|d| if rail { d.child(div().mb_8()) } else { d.child(div().px_4().mt_1().mb_8().text_size(px(13.)).text_color(t.muted).child(greeting)) })
             .child(
                 div()
                     .flex()
@@ -446,13 +459,17 @@ impl Fander {
                     .child(nav("nav-dl", icon::DOWNLOAD, icon::DOWNLOAD_FILL, "Add story", Page::Download, self, cx))
                     .child(nav("nav-find", icon::SEARCH, icon::SEARCH, "Find stories", Page::Find, self, cx))
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
-                        d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
+                        if rail {
+                            d.relative().child(div().absolute().top_1().right_1().child(badge(running.to_string(), t.primary, t.on_primary)))
+                        } else {
+                            d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
+                        }
                     }))
                     .child(nav("nav-stats", icon::SPARKLE, icon::SPARKLE, "Your reading", Page::Stats, self, cx))
                     .child(nav("nav-set", icon::SETTINGS, icon::SETTINGS_FILL, "Settings", Page::Settings, self, cx)),
             )
             .child(div().flex_1())
-            .when(!installed && self.prefs.read_aloud, |d| {
+            .when(!installed && self.prefs.read_aloud && !rail, |d| {
                 d.child(
                     div()
                         .mx_1()
@@ -633,7 +650,8 @@ impl Render for Fander {
             div()
                 .flex()
                 .size_full()
-                .child(self.render_sidebar(cx))
+                // Below this the drawer would squeeze the page; keep only its icons.
+                .child(self.render_sidebar(window.viewport_size().width < px(1000.), cx))
                 .child(div().flex_1().min_w_0().h_full().child(arrive(div().size_full().child(page), key, &t)))
                 .into_any_element()
         };

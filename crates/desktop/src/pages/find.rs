@@ -1,12 +1,14 @@
-//! Find stories: search several fanfiction sites at once without leaving the app. Each site
-//! shows its results as soon as it answers; they are added through the usual background
-//! download (Activity).
+//! Find stories: search several fanfiction sites at once without leaving the app. Results from
+//! every site go into one mixed list as they arrive, each card saying where it came from; they
+//! are added through the usual background download (Activity).
 
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
 use crate::widgets::*;
+use crate::pages::details::details_view;
+use crate::pages::library::story_card;
 use crate::Fander;
-use fander_core::library::Library;
+use fander_core::library::{Library, Meta};
 use fander_core::source::{self, RATINGS, Search, SearchSite, StoryInfo};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -31,8 +33,16 @@ pub struct FindState {
     started: Instant,
     /// One per searched site, the ones still searching last.
     results: Vec<SiteResults>,
-    /// Show every result of one site; None shows the first few of each.
+    /// Show only one site's results; None shows them all, mixed.
     only: Option<SearchSite>,
+    /// The mixed list: (site, index into its works), in display order.
+    merged: Vec<(SearchSite, usize)>,
+    /// `merged` up to here no longer moves; after it, the pages answering within SETTLE of the
+    /// last request, interleaved.
+    fixed: usize,
+    group: Vec<(SearchSite, std::ops::Range<usize>)>,
+    /// The result shown full page.
+    open: Option<StoryInfo>,
     scroll: ScrollHandle,
 }
 
@@ -47,9 +57,7 @@ struct SiteResults {
 }
 
 const SITES_SETTING: &str = "search_sites";
-/// Results per site while several sites are shown together.
-const PREVIEW: usize = 5;
-/// Answers this quick are listed in the sites' usual order; later ones go below what is being read.
+/// Answers this quick are interleaved with each other; later ones go below what is being read.
 const SETTLE: Duration = Duration::from_secs(3);
 
 impl FindState {
@@ -79,8 +87,58 @@ impl FindState {
             started: Instant::now(),
             results: vec![],
             only: None,
+            merged: vec![],
+            fixed: 0,
+            group: vec![],
+            open: None,
             scroll: ScrollHandle::new(),
         }
+    }
+}
+
+impl FindState {
+    /// Puts a site's newly arrived works (`range` of its list) into the mixed list.
+    fn place(&mut self, site: SearchSite, range: std::ops::Range<usize>) {
+        if self.started.elapsed() < SETTLE {
+            // Round-robin, so each site's best matches come first and the sites mix.
+            self.group.push((site, range));
+            self.merged.truncate(self.fixed);
+            self.merged.extend(round_robin(&self.group));
+        } else {
+            self.group.clear();
+            self.merged.extend(range.map(|i| (site, i)));
+            self.fixed = self.merged.len();
+        }
+    }
+
+    /// Before asking for more: what is shown stays put, the next answers mix below it.
+    fn settle(&mut self) {
+        self.fixed = self.merged.len();
+        self.group.clear();
+        self.started = Instant::now();
+    }
+}
+
+/// First of each page, then second of each, and so on.
+fn round_robin(group: &[(SearchSite, std::ops::Range<usize>)]) -> Vec<(SearchSite, usize)> {
+    let longest = group.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
+    (0..longest).flat_map(|i| group.iter().filter(move |(_, r)| i < r.len()).map(move |(s, r)| (*s, r.start + i))).collect()
+}
+
+/// A search result as library metadata, for the shared card and details page.
+fn meta_of(w: &StoryInfo) -> Meta {
+    Meta {
+        title: w.title.clone(),
+        author: w.author.clone(),
+        site: w.site.clone(),
+        fandoms: w.fandoms.clone(),
+        tags: w.tags.clone(),
+        summary: w.summary.clone(),
+        rating: w.rating.clone(),
+        status: w.status.clone(),
+        // "12/?" or "122": the chapters written so far.
+        chapters: w.chapters.split('/').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0),
+        words: w.words as i64,
     }
 }
 
@@ -92,6 +150,27 @@ impl Fander {
         self.find(cx);
         if self.find.query.is_some() {
             self.find.scroll.scroll_to_top_of_item(1);
+        }
+    }
+
+    /// Dev-only (FANDER_DEV_PAGE=search / search-open): a live search, optionally opening the
+    /// first result once it is in.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_search(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.page = crate::Page::Find;
+        self.find.fandom.update(cx, |i, cx| i.set_text("Naruto", cx));
+        self.submit_find(cx);
+        if open {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(8)).await;
+                this.update(cx, |this, cx| {
+                    let f = &mut this.find;
+                    f.open = f.merged.first().and_then(|(s, i)| f.results.iter().find(|r| r.site == *s)?.works.get(*i).cloned());
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
     }
 
@@ -113,8 +192,9 @@ impl Fander {
         }
         f.query = Some(q);
         f.round += 1;
-        f.started = Instant::now();
         f.results.clear();
+        f.merged.clear();
+        f.settle();
         for site in f.sites.clone() {
             self.find_on(site, cx);
         }
@@ -149,7 +229,9 @@ impl Fander {
                         r.page = page;
                         r.total = found.total;
                         r.has_more = found.has_more;
+                        let start = r.works.len();
                         r.works.extend(found.works);
+                        f.place(site, start..r.works.len());
                     }
                     Err(e) => r.error = Some(format!("{e:#}")),
                 }
@@ -175,6 +257,9 @@ impl Fander {
         if !on {
             f.results.retain(|r| r.site != site);
             f.only = f.only.filter(|s| *s != site);
+            f.fixed = f.merged[..f.fixed].iter().filter(|(s, _)| *s != site).count();
+            f.merged.retain(|(s, _)| *s != site);
+            f.group.retain(|(s, _)| *s != site);
         }
         let _ = self.lib.lock().unwrap().set_setting(SITES_SETTING, &names);
         if on {
@@ -183,8 +268,17 @@ impl Fander {
         cx.notify();
     }
 
-    pub(crate) fn render_find(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_find(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
+        if let Some(w) = self.find.open.clone() {
+            let back = text_button("find-back", Some(icon::BACK), "Find stories", &t).on_click(cx.listener(|this, _, _, cx| {
+                this.find.open = None;
+                cx.notify();
+            }));
+            let url = w.url.clone();
+            let actions = self.add_button(&w, cx).child(outlined_button("find-web", Some(icon::LINK), "Open in browser", &t).on_click(move |_, _, cx| cx.open_url(&url)));
+            return details_view(&meta_of(&w), None, Some(w.url.clone()), back, actions, &t).into_any_element();
+        }
         let weak = cx.entity().downgrade();
         let pick = |set: Rc<dyn Fn(&mut FindState)>| -> Handler {
             let weak = weak.clone();
@@ -287,8 +381,7 @@ impl Fander {
             });
             div().flex().flex_wrap().gap_2().child(all).children(of)
         });
-        let single = f.results.len() == 1;
-        let sections: Vec<_> = f.results.iter().filter(|r| f.only.is_none_or(|s| s == r.site)).map(|r| self.site_section(r, single || f.only.is_some(), cx)).collect();
+        let results = self.results_list(cx);
 
         // Two children, so a search can scroll to the second.
         let column = || div().flex().flex_col().gap_6().w_full().max_w(px(840.));
@@ -301,49 +394,32 @@ impl Fander {
             .overflow_y_scroll()
             .track_scroll(&f.scroll)
             .child(div().flex().justify_center().px_10().pt_10().child(column().child(head).child(form)))
-            .child(div().flex().justify_center().px_10().pt_6().pb_16().child(column().children(tabs).children(sections)))
+            .child(div().flex().justify_center().px_10().pt_6().pb_16().child(column().children(tabs).child(results)))
+            .into_any_element()
     }
 
-    /// One site's part of the results: the first few, or all of them when it is shown alone.
-    fn site_section(&self, r: &SiteResults, all: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Notes for sites that can't be searched here or failed, then the mixed results.
+    fn results_list(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let site = r.site;
-        let id = site as usize;
-        let url = self.find.query.as_ref().map(|q| site.url(q)).unwrap_or_default();
-        let open = |label: &'static str| {
-            let url = url.clone();
-            outlined_button(("find-open", id), Some(icon::LINK), label, &t).on_click(move |_, _, cx| cx.open_url(&url))
-        };
-        if !site.in_app() {
-            return card(&t)
-                .p_5()
-                .flex()
-                .items_center()
-                .gap_5()
-                .child(div().flex_1().min_w_0().child(section_heading(site.name(), &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(site.note())))
-                .child(open("Search in browser"))
-                .into_any_element();
-        }
-        let shown = if all { r.works.len() } else { r.works.len().min(PREVIEW) };
-        let count = (r.page > 0).then(|| div().text_size(px(14.)).text_color(t.muted).child(format!("{} works", compact(r.total as i64))));
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(section_heading(site.name(), &t))
-                    .children(count)
-                    .child(div().flex_1())
-                    .child(open("Open in browser")),
-            )
-            .child(div().text_size(px(13.)).text_color(t.muted).child(site.note()))
-            .children(r.works.iter().take(shown).map(|w| self.result_row(w, cx).into_any_element()).collect::<Vec<_>>())
-            .when(r.loading, |d| d.children((0..2usize).map(|i| skeleton(("find-sk", id * 2 + i), relative(1.).into(), 150., 20., &t))))
-            .children(r.error.clone().map(|msg| {
+        let f = &self.find;
+        let mine = |s: SearchSite| f.only.is_none_or(|o| o == s);
+        let notes = f.results.iter().filter(|r| mine(r.site)).filter_map(|r| {
+            let site = r.site;
+            let id = site as usize;
+            if !site.in_app() {
+                let url = f.query.as_ref().map(|q| site.url(q)).unwrap_or_default();
+                return Some(
+                    card(&t)
+                        .p_5()
+                        .flex()
+                        .items_center()
+                        .gap_5()
+                        .child(div().flex_1().min_w_0().child(section_heading(site.name(), &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(site.note())))
+                        .child(outlined_button(("find-open", id), Some(icon::LINK), "Search in browser", &t).on_click(move |_, _, cx| cx.open_url(&url))),
+                );
+            }
+            let msg = r.error.clone()?;
+            Some(
                 div()
                     .flex()
                     .items_center()
@@ -353,87 +429,94 @@ impl Fander {
                     .bg(t.danger_container)
                     .text_color(t.on_danger_container)
                     .child(icon(icon::WARNING, 22., t.on_danger_container))
-                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(msg))
-                    .child(tonal_button(("find-retry", id), Some(icon::REFRESH), "Try again", &t).on_click(cx.listener(move |this, _, _, cx| this.find_on(site, cx))))
-            }))
-            .when(!r.loading && r.error.is_none() && r.works.is_empty() && !r.has_more, |d| {
-                d.child(div().text_size(px(14.)).text_color(t.muted).child("No works match here. Try fewer filters or other words."))
+                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(format!("{}: {msg}", site.name())))
+                    .child(tonal_button(("find-retry", id), Some(icon::REFRESH), "Try again", &t).on_click(cx.listener(move |this, _, _, cx| this.find_on(site, cx)))),
+            )
+        }).collect::<Vec<_>>();
+        let shown: Vec<_> = f.merged.iter().filter(|(s, _)| mine(*s)).collect();
+        let cards: Vec<_> = shown
+            .iter()
+            .filter_map(|(s, i)| f.results.iter().find(|r| r.site == *s)?.works.get(*i))
+            .map(|w| self.result_card(w, cx).into_any_element())
+            .collect();
+        let searched = f.results.iter().filter(|r| mine(r.site) && r.site.in_app());
+        let loading = searched.clone().any(|r| r.loading);
+        let more: Vec<SearchSite> = searched.clone().filter(|r| r.has_more && r.error.is_none()).map(|r| r.site).collect();
+        let done = !loading && searched.clone().count() > 0 && searched.clone().all(|r| r.error.is_none());
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(notes)
+            .children(cards)
+            .when(loading, |d| d.children((0..if shown.is_empty() { 3usize } else { 1 }).map(|i| skeleton(("find-sk", i), relative(1.).into(), 200., 20., &t))))
+            .when(done && shown.is_empty(), |d| d.child(div().text_size(px(14.)).text_color(t.muted).child("No works match. Try fewer filters or other words.")))
+            .when(!loading && !more.is_empty(), |d| {
+                d.child(div().flex().justify_center().child(outlined_button("find-more", None, "Load more", &t).on_click(cx.listener(move |this, _, _, cx| {
+                    this.find.settle();
+                    for site in more.clone() {
+                        this.find_on(site, cx);
+                    }
+                }))))
             })
-            .when(!r.loading && r.error.is_none(), |d| {
-                if !all && (r.works.len() > shown || r.has_more) {
-                    d.child(div().flex().justify_center().child(tonal_button(("find-all", id), None, format!("See all from {}", site.name()), &t).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.find.only = Some(site);
-                            cx.notify();
-                        },
-                    ))))
-                } else if r.has_more {
-                    d.child(div().flex().justify_center().child(
-                        outlined_button(("find-more", id), None, "Load more", &t).on_click(cx.listener(move |this, _, _, cx| this.find_on(site, cx))),
-                    ))
-                } else {
-                    d
-                }
-            })
-            .into_any_element()
     }
 
-    fn result_row(&self, w: &StoryInfo, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Add / Downloading / In library, for a search result.
+    fn add_button(&self, w: &StoryInfo, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let busy = self.is_downloading(&w.url);
         let owned = self.books.iter().any(|b| b.source_url.as_deref() == Some(w.url.as_str()));
-        let label = w.fandoms.first().cloned().unwrap_or_else(|| w.site.clone());
         let (url, title) = (w.url.clone(), w.title.clone());
         let id = SharedString::from(format!("find-add-{url}"));
-        card(&t).p_5().flex().gap_5().child(cover(&w.title, &w.author, &label, 72., None, &t)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().font_family("PT Serif").text_size(px(19.)).font_weight(FontWeight::BOLD).line_clamp(2).child(w.title.clone()))
-                                .child(div().text_size(px(14.)).text_color(t.muted).truncate().child(if w.fandoms.is_empty() { format!("by {}", w.author) } else { format!("by {} · {}", w.author, w.fandoms.join(", ")) })),
-                        )
-                        .child(
-                            match (busy, owned) {
-                                (true, _) => tonal_button(id.clone(), None, "Downloading…", &t).child(spinner(SharedString::from(format!("{id}-spin")), 16., t.on_secondary_container, &t)),
-                                (false, true) => outlined_button(id.clone(), Some(icon::CHECK), "In library", &t),
-                                (false, false) => filled_button(id.clone(), Some(icon::DOWNLOAD), "Add", &t),
-                            }
-                            .flex_none()
-                            .when(!busy && !owned, |b| b.on_click(cx.listener(move |this, _, _, cx| this.start_download(url.clone(), title.clone(), None, cx)))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .when(!w.rating.is_empty(), |d| d.child(chip(w.rating.clone(), &t)))
-                        .when(!w.status.is_empty(), |d| {
-                            d.child(if w.status == "Complete" {
-                                badge("Complete", t.tertiary_container, t.on_tertiary_container)
-                            } else {
-                                badge("In progress", t.secondary_container, t.on_secondary_container)
-                            })
-                        })
-                        .child(div().text_size(px(13.)).text_color(t.muted).child(format!("{} words · {} chapters", compact(w.words as i64), w.chapters))),
-                )
-                .when(!w.summary.is_empty(), |d| {
-                    d.child(div().text_size(px(14.)).line_height(relative(1.5)).text_color(t.muted).line_clamp(3).child(w.summary.replace("\n\n", " ")))
-                })
-                .when(!w.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(w.tags.iter().take(8).map(|tag| chip(tag.clone(), &t))))),
+        div().flex().flex_wrap().items_center().gap_3().child(
+            match (busy, owned) {
+                (true, _) => tonal_button(id.clone(), None, "Downloading…", &t).child(spinner(SharedString::from(format!("{id}-spin")), 16., t.on_secondary_container, &t)),
+                (false, true) => outlined_button(id.clone(), Some(icon::CHECK), "In library", &t),
+                (false, false) => filled_button(id.clone(), Some(icon::DOWNLOAD), "Add", &t),
+            }
+            .flex_none()
+            .when(!busy && !owned, |b| {
+                b.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.start_download(url.clone(), title.clone(), None, cx);
+                }))
+            }),
         )
+    }
+
+    fn result_card(&self, w: &StoryInfo, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let hover = t.outline;
+        let open = w.clone();
+        story_card(&meta_of(w), None, self.add_button(w, cx).into_any_element(), &t)
+            .id(SharedString::from(format!("find-card-{}", w.url)))
+            .cursor_pointer()
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .hover(move |s| s.border_color(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.find.open = Some(open.clone());
+                cx.notify();
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn relationships_are_the_leading_run() {
+        let tags: Vec<String> = ["A/B", "C & D", "Naruto", "Alpha/Beta/Omega Dynamics"].map(String::from).to_vec();
+        let (rels, rest) = crate::pages::library::split_tags(&tags);
+        assert_eq!(rels, [&tags[0], &tags[1]]);
+        assert_eq!(rest.len(), 2);
+    }
+
+    #[::core::prelude::v1::test]
+    fn sites_take_turns() {
+        let [a, b] = [SearchSite::ALL[0], SearchSite::ALL[1]];
+        assert_eq!(round_robin(&[(a, 0..3), (b, 5..6)]), vec![(a, 0), (b, 5), (a, 1), (a, 2)]);
+        assert!(round_robin(&[]).is_empty());
     }
 }

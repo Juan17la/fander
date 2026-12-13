@@ -59,6 +59,20 @@ class LibraryPage extends StatefulWidget {
 class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
   Set<int>? _selected; // selection mode while not null
+  bool _list = false; // wide rows instead of the cover grid (remembered)
+
+  @override
+  void initState() {
+    super.initState();
+    getSetting(key: 'library_view').then((v) {
+      if (mounted && v == 'list') setState(() => _list = true);
+    });
+  }
+
+  void _setList(bool list) {
+    setState(() => _list = list);
+    setSetting(key: 'library_view', value: list ? 'list' : 'gallery');
+  }
 
   @override
   void dispose() {
@@ -248,7 +262,18 @@ class _LibraryPageState extends State<LibraryPage> {
             const SectionHeading('Continue reading'),
             _HeroCard(book: hero, onResume: () => _open(hero)),
           ],
-          if (books.isNotEmpty && q.isEmpty) const SectionHeading('All stories'),
+          if (books.isNotEmpty)
+            Row(children: [
+              Expanded(child: SectionHeading(q.isEmpty ? 'All stories' : '${shown.length} found')),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: SegmentedButton<bool>(
+                  segments: const [ButtonSegment(value: false, label: Text('Gallery')), ButtonSegment(value: true, label: Text('List'))],
+                  selected: {_list},
+                  onSelectionChanged: (v) => _setList(v.first),
+                ),
+              ),
+            ]),
         ]),
       ),
       if (books.isEmpty)
@@ -264,9 +289,41 @@ class _LibraryPageState extends State<LibraryPage> {
             ]),
           ),
         )
+      else if (_list)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          sliver: SliverList.separated(
+            itemCount: shown.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, i) {
+              final b = shown[i];
+              final updating = b.sourceUrl != null && app.isDownloading(b.sourceUrl!);
+              final sel = _selected?.contains(b.id);
+              return StoryCard(
+                fic: Fic.book(b),
+                selected: sel == true,
+                onTap: updating && sel == null ? null : () => sel != null ? _toggle(b.id) : _open(b),
+                onLongPress: () => _toggle(b.id),
+                trailing: updating
+                    ? SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: t.primary))
+                    : sel != null
+                        ? AppIcon(sel ? Ic.checkCircle : Ic.check, size: 24, color: sel ? t.primary : t.outline)
+                        : SizedBox.square(
+                            dimension: 32,
+                            child: IconButton(
+                              tooltip: 'About this story',
+                              padding: EdgeInsets.zero,
+                              onPressed: () => _details(b),
+                              icon: AppIcon(Ic.info, size: 20, color: t.muted),
+                            ),
+                          ),
+              );
+            },
+          ),
+        )
       else
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(20, q.isEmpty ? 0 : 20, 20, 24),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           sliver: SliverGrid(
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisSpacing: 20, crossAxisSpacing: 16, childAspectRatio: 0.42),
             delegate: SliverChildBuilderDelegate(

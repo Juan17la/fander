@@ -1,6 +1,6 @@
-// Find stories: search several fanfiction sites at once without leaving the app. Each site shows
-// its results as soon as it answers. Port of crates/desktop/src/pages/find.rs; results download
-// through Activity like Add story.
+// Find stories: search several fanfiction sites at once without leaving the app. Results from
+// every site go into one mixed list as they arrive, each card saying where it came from.
+// Port of crates/desktop/src/pages/find.rs; results download through Activity like Add story.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,15 +10,13 @@ import '../share.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'details.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 const _sorts = [('Best match', '_score'), ('Kudos', 'kudos_count'), ('Updated', 'revised_at'), ('Words', 'word_count')];
 const _sitesSetting = 'search_sites';
 
-/// Results per site while several sites are shown together.
-const _preview = 5;
-
-/// Answers this quick are listed in the sites' usual order; later ones go below what is being read.
+/// Answers this quick are interleaved with each other; later ones go below what is being read.
 const _settle = Duration(seconds: 3);
 
 /// One site's part of the current search.
@@ -58,8 +56,40 @@ class _FindPageState extends State<FindPage> {
   /// late answers to the old one land nowhere.
   var _results = <_SiteResults>[];
 
-  /// Show every result of one site; null shows the first few of each.
+  /// Show only one site's results; null shows them all, mixed.
   String? _only;
+
+  /// The mixed list in display order. Up to `_fixed` it no longer moves; after it, the pages
+  /// answering within [_settle] of the last request, interleaved.
+  var _merged = <(_SiteResults, int)>[];
+  var _fixed = 0;
+  var _group = <(_SiteResults, int, int)>[];
+
+  /// Puts a site's newly arrived works (`start` to `end` of its list) into the mixed list.
+  void _place(_SiteResults r, int start, int end) {
+    if (DateTime.now().difference(_started) < _settle) {
+      // Round-robin, so each site's best matches come first and the sites mix.
+      _group.add((r, start, end));
+      _merged = _merged.sublist(0, _fixed);
+      final longest = _group.map((g) => g.$3 - g.$2).fold(0, (a, b) => a > b ? a : b);
+      for (var i = 0; i < longest; i++) {
+        for (final (s, a, b) in _group) {
+          if (a + i < b) _merged.add((s, a + i));
+        }
+      }
+    } else {
+      _group = [];
+      _merged.addAll([for (var i = start; i < end; i++) (r, i)]);
+      _fixed = _merged.length;
+    }
+  }
+
+  /// Before asking for more: what is shown stays put, the next answers mix below it.
+  void _settleShown() {
+    _fixed = _merged.length;
+    _group = [];
+    _started = DateTime.now();
+  }
   final _resultsKey = GlobalKey();
 
   @override
@@ -89,8 +119,9 @@ class _FindPageState extends State<FindPage> {
       _query = SearchQuery(
           words: _words.text, fandom: _fandom.text, relationship: _relationship.text, characters: _characters.text, tags: _tags.text,
           rating: _rating, completeOnly: _complete, sort: _sort);
-      _started = DateTime.now();
       _results = [for (final s in _sites) if (_chosen.contains(s.name)) _SiteResults(s)];
+      _merged = [];
+      _settleShown();
     });
     for (final r in [..._results]) {
       _load(r);
@@ -113,11 +144,13 @@ class _FindPageState extends State<FindPage> {
     final page = r.page + 1;
     try {
       final found = await searchSite(site: r.site.name, query: _query!, page: page);
+      final start = r.works.length;
       r
         ..page = page
         ..total = found.total
         ..hasMore = found.hasMore
         ..works.addAll(found.works);
+      if (_results.contains(r)) _place(r, start, r.works.length);
     } catch (e) {
       r.error = errorText(e);
     }
@@ -141,6 +174,10 @@ class _FindPageState extends State<FindPage> {
       } else {
         _chosen.remove(site.name);
         _results.removeWhere((r) => r.site.name == site.name);
+        bool other((_SiteResults, int) e) => e.$1.site.name != site.name;
+        _fixed = _merged.take(_fixed).where(other).length;
+        _merged.retainWhere(other);
+        _group.removeWhere((g) => g.$1.site.name == site.name);
         if (_only == site.name) _only = null;
       }
     });
@@ -186,9 +223,11 @@ class _FindPageState extends State<FindPage> {
           for (final (label, value) in items) ChoiceChip(label: Text(label), selected: selected == value, onSelected: (_) => _set(() => pick(value))),
         ]);
 
+    // Tablets: a readable column instead of edge-to-edge cards.
+    final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+      padding: EdgeInsets.fromLTRB(side, 16, side, 32),
       children: [
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
@@ -259,130 +298,84 @@ class _FindPageState extends State<FindPage> {
                     ),
               ]),
             ),
-          for (final r in _results)
-            if (_only == null || _only == r.site.name) ..._section(r, _only != null || _results.length == 1),
+          ..._resultsList(),
         ]),
       ],
     );
   }
 
-  /// One site's part of the results: the first few, or all of them when it is shown alone.
-  List<Widget> _section(_SiteResults r, bool all) {
+  /// Notes for sites that can't be searched here or failed, then the mixed results.
+  List<Widget> _resultsList() {
     final t = Palette.of(context);
-    final app = AppScope.of(context);
-    final site = r.site;
-    final note = Text(site.note, style: TextStyle(fontSize: 13, color: t.muted));
-    if (!site.inApp) {
-      return [
-        SectionHeading(site.name),
-        note,
-        const SizedBox(height: 10),
-        OutlinedButton.icon(onPressed: () => _open(site), icon: AppIcon(Ic.link, size: 18, color: t.primary), label: const Text('Search in browser')),
-      ];
-    }
+    bool mine(_SiteResults r) => _only == null || _only == r.site.name;
+    final searched = _results.where((r) => mine(r) && r.site.inApp).toList();
+    final loading = searched.any((r) => r.loading);
+    final more = searched.where((r) => r.hasMore && r.error == null).toList();
+    final shown = _merged.where((e) => mine(e.$1)).toList();
     return [
-      Row(children: [
-        Expanded(child: SectionHeading(r.page > 0 ? '${site.name} · ${compact(r.total)}' : site.name)),
-        // SectionHeading pads 24 above, 12 below: line up with its text.
-        Padding(padding: const EdgeInsets.only(top: 12), child: TextButton(onPressed: () => _open(site), child: const Text('Open in browser'))),
-      ]),
-      note,
-      for (final w in all ? r.works : r.works.take(_preview))
-        _Result(
-          info: w,
-          busy: app.isDownloading(w.url),
-          owned: app.books.any((b) => b.sourceUrl == w.url),
-          onAdd: () => app.startDownload(w.url, w.title),
-        ),
-      if (r.loading)
-        const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
-      else if (r.error case final msg?)
-        Container(
-          margin: const EdgeInsets.only(top: 12),
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              AppIcon(Ic.warning, size: 22, color: t.onDangerContainer),
-              const SizedBox(width: 14),
-              Expanded(child: Text(msg, style: TextStyle(fontSize: 14, color: t.onDangerContainer))),
-            ]),
-            const SizedBox(height: 10),
-            FilledButton.tonal(onPressed: () => _load(r), child: const Text('Try again')),
-          ]),
-        )
-      else if (r.works.isEmpty && !r.hasMore)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Text('No works match here. Try fewer filters or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
-        )
-      else if (!all && (r.works.length > _preview || r.hasMore))
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: FilledButton.tonal(onPressed: () => setState(() => _only = site.name), child: Text('See all from ${site.name}')),
-        )
-      else if (r.hasMore)
-        Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: () => _load(r), child: const Text('Load more'))),
-    ];
-  }
-}
-
-class _Result extends StatelessWidget {
-  const _Result({required this.info, required this.busy, required this.owned, required this.onAdd});
-  final StoryPreview info;
-  final bool busy, owned;
-  final VoidCallback onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Palette.of(context);
-    return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Cover(title: info.title, author: info.author, label: info.fandoms.isNotEmpty ? info.fandoms.first : info.site, width: 56),
-          const SizedBox(width: 14),
-          Expanded(
+      for (final r in _results.where(mine))
+        if (!r.site.inApp)
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(info.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
-              const SizedBox(height: 2),
-              Text(info.fandoms.isEmpty ? 'by ${info.author}' : 'by ${info.author} · ${info.fandoms.join(', ')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                if (info.rating.isNotEmpty) TagChip(info.rating),
-                if (info.status == 'Complete')
-                  StatusBadge('Complete', container: t.tertiaryContainer, on: t.onTertiaryContainer)
-                else if (info.status.isNotEmpty)
-                  StatusBadge('In progress', container: t.secondaryContainer, on: t.onSecondaryContainer),
-                Text('${compact(info.words)} words · ${info.chapters} ch.', style: TextStyle(fontSize: 12, color: t.muted)),
+              Text(r.site.name, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+              const SizedBox(height: 4),
+              Text(r.site.note, style: TextStyle(fontSize: 13, color: t.muted)),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(onPressed: () => _open(r.site), icon: AppIcon(Ic.link, size: 18, color: t.primary), label: const Text('Search in browser')),
+            ]),
+          )
+        else if (r.error case final msg?)
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                AppIcon(Ic.warning, size: 22, color: t.onDangerContainer),
+                const SizedBox(width: 14),
+                Expanded(child: Text('${r.site.name}: $msg', style: TextStyle(fontSize: 14, color: t.onDangerContainer))),
               ]),
+              const SizedBox(height: 10),
+              FilledButton.tonal(onPressed: () => _load(r), child: const Text('Try again')),
             ]),
           ),
-        ]),
-        if (info.summary.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text(info.summary.replaceAll('\n\n', ' '), maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, height: 1.5, color: t.muted)),
-        ],
-        if (info.tags.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Wrap(spacing: 4, runSpacing: 4, children: [for (final tag in info.tags.take(6)) TagChip(tag)]),
-        ],
-        const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: owned
-              ? OutlinedButton.icon(onPressed: null, icon: AppIcon(Ic.check, size: 18, color: t.muted), label: const Text('In library'))
-              : FilledButton.icon(
-                  onPressed: busy ? null : onAdd,
-                  icon: busy
-                      ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.muted))
-                      : AppIcon(Ic.download, size: 18, color: t.onPrimary),
-                  label: Text(busy ? 'Downloading…' : 'Add to library'),
-                ),
+      if (_only case final only? when searched.isNotEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(onPressed: () => _open(searched.first.site), child: Text('Open $only in browser')),
         ),
-      ]),
-    );
+      for (final (r, i) in shown)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: StoryCard(
+            fic: Fic.preview(r.works[i]),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ResultDetailsPage(result: r.works[i]))),
+            footer: SizedBox(width: double.infinity, child: AddButton(result: r.works[i])),
+          ),
+        ),
+      if (loading)
+        const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
+      else if (shown.isEmpty && searched.isNotEmpty && searched.every((r) => r.error == null))
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text('No works match. Try fewer filters or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
+        )
+      else if (more.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: OutlinedButton(
+            onPressed: () {
+              _settleShown();
+              for (final r in more) {
+                _load(r);
+              }
+            },
+            child: const Text('Load more'),
+          ),
+        ),
+    ];
   }
 }
