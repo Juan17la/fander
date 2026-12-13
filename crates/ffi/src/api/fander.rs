@@ -150,6 +150,13 @@ pub struct StoryPreview {
     pub existing_id: Option<i64>,
 }
 
+/// The story link in what was typed or pasted into the search box, if it is one ("https://" added
+/// when missing); anything else is a search.
+#[frb(sync)]
+pub fn as_link(text: String) -> Option<String> {
+    source::as_link(&text)
+}
+
 pub fn look_up(url: String) -> Result<Lookup> {
     Ok(Lookup { info: source::fetch_info(&url, ao3_cookie().as_deref())? })
 }

@@ -45,6 +45,11 @@ Future<PlatformInt64> importFile({required String path}) =>
 Future<PlatformInt64> addFromUrl({required String url}) =>
     RustLib.instance.api.crateApiFanderAddFromUrl(url: url);
 
+/// The story link in what was typed or pasted into the search box, if it is one ("https://" added
+/// when missing); anything else is a search.
+String? asLink({required String text}) =>
+    RustLib.instance.api.crateApiFanderAsLink(text: text);
+
 Future<Lookup> lookUp({required String url}) =>
     RustLib.instance.api.crateApiFanderLookUp(url: url);
 

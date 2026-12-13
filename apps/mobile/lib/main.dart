@@ -9,7 +9,6 @@ import 'app_state.dart';
 import 'media.dart';
 import 'share.dart';
 import 'pages/activity.dart';
-import 'pages/add_story.dart';
 import 'pages/find.dart';
 import 'pages/library.dart';
 import 'pages/onboarding.dart';
@@ -68,7 +67,7 @@ class Shell extends StatefulWidget {
 class ShellState extends State<Shell> {
   late int _tab = widget.initialTab;
   bool _railOpen = false;
-  final _addStory = GlobalKey<AddStoryPageState>();
+  final _find = GlobalKey<FindPageState>();
 
   @override
   void initState() {
@@ -119,17 +118,17 @@ class ShellState extends State<Shell> {
     super.dispose();
   }
 
-  /// A link shared from another app: close whatever is open and look it up in Add story.
+  /// A link shared from another app: close whatever is open and look it up in Find.
   void _openSharedLink() {
     final url = incomingLink.value;
     if (url == null || !mounted) return;
     incomingLink.value = null;
     Navigator.of(context).popUntil((r) => r.isFirst);
     goTo(1);
-    _addStory.currentState?.lookUpShared(url);
+    _find.currentState?.lookUpShared(url);
   }
 
-  /// Lets pages switch tabs (e.g. "Add story" from an empty library).
+  /// Lets pages switch tabs (e.g. "Add a story" from an empty library goes to Find).
   void goTo(int tab) => setState(() => _tab = tab);
 
   @override
@@ -151,19 +150,17 @@ class ShellState extends State<Shell> {
     );
     const pages = [
       (Ic.books, Ic.booksFill, 'Library'),
-      (Ic.download, Ic.downloadFill, 'Add story'),
       (Ic.search, Ic.search, 'Find'),
       (Ic.pulse, Ic.pulse, 'Activity'),
       (Ic.gear, Ic.gearFill, 'Settings'),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 600;
-    Widget badged(int i, Widget icon) => Badge(isLabelVisible: i == 3 && running > 0, label: Text('$running'), child: icon);
+    Widget badged(int i, Widget icon) => Badge(isLabelVisible: i == 2 && running > 0, label: Text('$running'), child: icon);
     final body = IndexedStack(
       index: _tab,
       children: [
         LibraryPage(onAddStory: () => goTo(1)),
-        AddStoryPage(key: _addStory, onGoToActivity: () => goTo(3)),
-        const FindPage(),
+        FindPage(key: _find),
         ActivityPage(onAddStory: () => goTo(1)),
         const SettingsPage(),
       ],
@@ -219,7 +216,7 @@ class ShellState extends State<Shell> {
             : NavigationBar(
                 selectedIndex: _tab,
                 onDestinationSelected: goTo,
-                destinations: [for (final (i, (icon, selected, label)) in pages.indexed) dest(icon, selected, label, count: i == 3 ? running : 0)],
+                destinations: [for (final (i, (icon, selected, label)) in pages.indexed) dest(icon, selected, label, count: i == 2 ? running : 0)],
               ),
       ),
     );

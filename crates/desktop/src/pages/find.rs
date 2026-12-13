@@ -1,6 +1,6 @@
-//! Find stories: search several fanfiction sites at once without leaving the app. Results from
-//! every site go into one mixed list as they arrive, each card saying where it came from; they
-//! are added through the usual background download (Activity).
+//! Find stories: search AO3 and Wattpad at once without leaving the app, or paste a story's link
+//! to add it (see download.rs). Results from every site go into one mixed list as they arrive,
+//! each card saying where it came from; they are added through the usual background download (Activity).
 
 use crate::assets::icon;
 use crate::input::{Changed, Submit, TextInput};
@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub struct FindState {
-    words: Entity<TextInput>,
+    pub(crate) words: Entity<TextInput>,
     /// Fandom, relationship, character and tag pickers, in `TAG_FIELDS` order.
     tags: Vec<TagField>,
     rating: &'static str,
@@ -104,7 +104,7 @@ impl FindState {
         let saved = lib.setting(SITES_SETTING).unwrap_or_default();
         let sites: Vec<_> = SearchSite::ALL.into_iter().filter(|s| saved.split(',').any(|n| n == s.name())).collect();
         Self {
-            words: field("Words to look for, e.g. time travel", Some(icon::SEARCH), cx),
+            words: field("Search stories, or paste a link to one", Some(icon::SEARCH), cx),
             tags,
             rating: "",
             complete: false,
@@ -184,9 +184,9 @@ fn meta_of(w: &StoryInfo) -> Meta {
 
 impl Fander {
     /// Search pressed: starts it and brings the results into view.
-    fn submit_find(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_find(&mut self, cx: &mut Context<Self>) {
         self.find(cx);
-        if self.find.query.is_some() {
+        if self.find.query.is_some() || !matches!(self.download.lookup, crate::pages::download::Lookup::Idle) {
             self.find.scroll.scroll_to_top_of_item(1);
         }
     }
@@ -314,8 +314,12 @@ impl Fander {
         self.ask_tags(1, cx);
     }
 
-    /// Starts a new search on every chosen site at once.
+    /// Starts a new search on every chosen site at once, or looks up a pasted link.
     fn find(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = source::as_link(&self.find.words.read(cx).text()) {
+            return self.lookup(url, cx);
+        }
+        self.download.lookup = crate::pages::download::Lookup::Idle;
         for k in 0..self.find.tags.len() {
             if let Err(msg) = self.take_typed(k, false, cx) {
                 return self.notify_user(&msg, false, cx);
@@ -334,7 +338,7 @@ impl Fander {
             sort: f.sort.into(),
         };
         if q.is_empty() {
-            return self.notify_user("Type some words, a fandom, a relationship or a tag first.", false, cx);
+            return self.notify_user("Type some words or paste a link, or pick a fandom, a relationship or a tag.", false, cx);
         }
         f.query = Some(q);
         f.round += 1;
@@ -460,6 +464,12 @@ impl Fander {
                     .items_center()
                     .gap_3()
                     .child(div().flex_1().child(f.words.clone()))
+                    .child(outlined_button("find-paste", Some(icon::PASTE), "Paste", &t).h(px(48.)).on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            this.find.words.update(cx, |i, cx| i.set_text(text.trim().to_string(), cx));
+                            this.submit_find(cx);
+                        }
+                    })))
                     .child(
                         filled_button("find-go", (!loading).then_some(icon::SEARCH), if loading { "Searching…" } else { "Search" }, &t)
                             .h(px(48.))
@@ -527,12 +537,16 @@ impl Fander {
             });
             div().flex().flex_wrap().gap_2().child(all).children(of)
         });
-        let results = self.results_list(cx);
+        // A pasted link's preview takes the results' place until it is added or cleared.
+        let (tabs, results) = match self.lookup_view(cx) {
+            Some(found) => (None, div().child(found)),
+            None => (tabs, self.results_list(cx)),
+        };
 
         // Two children, so a search can scroll to the second.
         let column = || div().flex().flex_col().gap_6().w_full().max_w(px(840.));
         let head = div().child(large_title("Find stories", &t)).child(
-            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search several fanfiction sites at once. Fill in as much or as little as you like."),
+            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad, SpaceBattles, Royal Road and more."),
         );
         div()
             .id("find")

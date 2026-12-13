@@ -332,7 +332,7 @@ Pills for anything you press or type into: buttons, nav items, search input, seg
 - **Hover:** filled and tonal mix 10% / 8% toward their on-color; outlined and text get an 8% `primary` state layer. Icon buttons are 40px circles with an 8% `text` layer and 20px `muted` icons.
 
 ### Extended FAB
-52px tall, 16px radius, `primary-container`, 22px icon, Figtree 600 15px, medium shadow. One per screen: Add story on the Library.
+52px tall, 16px radius, `primary-container`, 22px icon, Figtree 600 15px, medium shadow. One per screen: Add story on the Library (it opens Find, where links are pasted).
 
 ### Chips and badges
 - **Chip:** 24px, 8px radius, `surface-hi` with `muted` 12px 500 text; tags.
@@ -354,6 +354,8 @@ The one wide card for a story, used by the library's List view and by Find resul
 A full page about one story, for library stories and Find results alike: a card holding the 200px cover (120px on Android), the badges, the PT Serif title at 30px (22px on Android), author, words, chapters, reading progress, fandoms and the actions; then Summary, Relationships and Tags sections, and the source link. A library story offers Resume, Check for new chapters and Delete. A Find result offers Add and Open in browser.
 
 ### Find results
+Find is also where stories are added by link: a link typed, pasted (the Paste button) or shared into the search box shows the story's preview card in place of the results, with Download to library and Clear.
+
 Every site's results go into one list, each card wearing its site badge and, after words and chapters, the site's own popularity facts ("3.5k kudos · 78k hits · Updated 2024-02-03", votes and reads on Wattpad). Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. Sorted by a number (Popular, Most read, Updated, Longest), each arrival is sorted among itself instead, and a `muted` 13px line under Sort by says Wattpad's results are sorted among those loaded. The site chips above filter the list, and a site that failed gets a card with Try again.
 
 ### Inputs / Fields

@@ -164,6 +164,7 @@ Suggestions older than 30 days are refreshed in the background. The saved last `
    - AO3 fast path: a lone tag with no other filters uses `/tags/<tag>/works` (next link is `li.next a` there).
    - **Wattpad ships, measured:** full names lose most stories (Kakashi/Iruka: 122 vs 1,088 for "kakashi iruka"; Sasuke/Naruto: 6,159 vs 27,360). AO3 synonyms aren't needed. Wattpad gets one name per person, and which name is chosen by asking Wattpad for each combination (up to 8, in parallel, about 0.5 s, kept for the session). Single-name counts mislead ("hatake" 50,247 > "kakashi" 19,179) while whole queries don't ("naruto kakashi" 15,059 > "naruto hatake" 5,591).
 3. **Merge Add story + Find** on desktop (`download.rs` into `find.rs`, one nav entry) and mobile (`add_story.dart` into `find.dart`, one tab).
+   **Built (2026-12-12):** `source::as_link` tells a link from a search. Desktop: `download.rs` keeps the lookup and preview, shown on Find; `Page::Download` and its nav entry are gone. Mobile: `add_story.dart` became `link_lookup.dart` (states, preview, skeleton), shared links open Find, and the tabs are Library, Find, Activity and Settings. Recent downloads and running jobs live on Activity only.
 4. **Fandom-first flow**: popular relationships and characters per fandom, per-site filter visibility.
 5. **Savior-style exclusions**, language, word range, crossovers, "hidden by filters" count.
 6. **Easy AO3 log-in** (section 6b).

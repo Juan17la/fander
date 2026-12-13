@@ -1,6 +1,7 @@
-// Find stories: search several fanfiction sites at once without leaving the app. Results from
-// every site go into one mixed list as they arrive, each card saying where it came from.
-// Port of crates/desktop/src/pages/find.rs; results download through Activity like Add story.
+// Find stories: search AO3 and Wattpad at once without leaving the app, or paste (or share) a
+// story's link to add it (link_lookup.dart). Results from every site go into one mixed list as
+// they arrive, each card saying where it came from; they download through Activity.
+// Port of crates/desktop/src/pages/find.rs.
 
 import 'dart:async';
 
@@ -13,6 +14,7 @@ import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
+import 'link_lookup.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 final _sorts = searchSorts();
@@ -55,10 +57,10 @@ class FindPage extends StatefulWidget {
   const FindPage({super.key});
 
   @override
-  State<FindPage> createState() => _FindPageState();
+  State<FindPage> createState() => FindPageState();
 }
 
-class _FindPageState extends State<FindPage> {
+class FindPageState extends State<FindPage> {
   final _words = TextEditingController();
 
   /// Fandom, relationship, characters, tags.
@@ -217,6 +219,11 @@ class _FindPageState extends State<FindPage> {
 
   /// Starts a new search on every chosen site at once; `show` brings the results into view.
   void _find({bool show = true}) {
+    if (asLink(text: _words.text) case final url?) {
+      FocusScope.of(context).unfocus();
+      _lookUp(url);
+      return _showResults();
+    }
     for (final b in _boxes) {
       if (_takeTyped(b) case final msg?) return _say(msg);
     }
@@ -224,6 +231,7 @@ class _FindPageState extends State<FindPage> {
     FocusScope.of(context).unfocus();
     String picked(int i) => _boxes[i].picked.join(', ');
     setState(() {
+      _link = null;
       _query = SearchQuery(
           words: _words.text, fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
           rating: _rating, completeOnly: _complete, sort: _sort);
@@ -234,12 +242,47 @@ class _FindPageState extends State<FindPage> {
     for (final r in [..._results]) {
       _load(r);
     }
-    if (!show) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final results = _resultsKey.currentContext;
-      if (results == null || !results.mounted) return;
-      Scrollable.ensureVisible(results, duration: AppScope.of(context).prefs.reduceMotion ? Duration.zero : const Duration(milliseconds: 300), curve: Curves.easeOut);
-    });
+    if (show) _showResults();
+  }
+
+  /// Brings the results (or a link's preview) into view.
+  void _showResults() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final results = _resultsKey.currentContext;
+        if (results == null || !results.mounted) return;
+        Scrollable.ensureVisible(results, duration: AppScope.of(context).prefs.reduceMotion ? Duration.zero : const Duration(milliseconds: 300), curve: Curves.easeOut);
+      });
+
+  /// A pasted or shared link being looked up; null while searching.
+  LinkState? _link;
+
+  Future<void> _lookUp(String url) async {
+    if (_link is LinkLoading) return;
+    setState(() => _link = LinkLoading());
+    try {
+      final found = await lookUp(url: url);
+      if (mounted) setState(() => _link = LinkFound(found, found.preview()));
+    } catch (e) {
+      if (mounted) setState(() => _link = LinkFailed(errorText(e)));
+    }
+  }
+
+  /// A link shared from another app: fill it in and look it up right away.
+  void lookUpShared(String url) {
+    _words.text = url;
+    _find();
+  }
+
+  /// Back to searching: the link leaves the box, earlier results show again.
+  void _clearLink() => setState(() {
+        _link = null;
+        _words.clear();
+      });
+
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (text == null || text.isEmpty) return;
+    _words.text = text;
+    _find();
   }
 
   /// The next page of one site (the first if it has none yet), for the current search.
@@ -317,7 +360,7 @@ class _FindPageState extends State<FindPage> {
     final loading = _results.any((r) => r.loading);
     Widget label(String text) => Padding(
         padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted)));
-    Widget field(TextEditingController c, String hint, [String? icon]) => TextField(
+    Widget field(TextEditingController c, String hint, [String? icon, Widget? suffix]) => TextField(
           controller: c,
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _find(),
@@ -325,6 +368,7 @@ class _FindPageState extends State<FindPage> {
           decoration: InputDecoration(
             hintText: hint,
             prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: t.muted)),
+            suffixIcon: suffix,
           ),
         );
     // Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
@@ -389,9 +433,10 @@ class _FindPageState extends State<FindPage> {
       children: [
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
-        Text('Search several fanfiction sites at once. Fill in as much or as little as you like.', style: TextStyle(fontSize: 15, color: t.muted)),
+        Text('Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad and more.', style: TextStyle(fontSize: 15, color: t.muted)),
         const SizedBox(height: 20),
-        field(_words, 'Words, e.g. time travel', Ic.search),
+        field(_words, 'Search, or paste a link', Ic.search,
+            IconButton(onPressed: _link is LinkLoading ? null : _paste, tooltip: 'Paste', icon: AppIcon(Ic.clipboard, size: 20, color: t.muted))),
         label('Websites'),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final s in _sites) FilterChip(label: Text(s.name), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
@@ -443,7 +488,11 @@ class _FindPageState extends State<FindPage> {
         ),
         // One child, so it exists to scroll to as soon as a search starts.
         Column(key: _resultsKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_results.length > 1)
+          // A link's preview takes the results' place until it is added or cleared.
+          if (_link case final link?)
+            Padding(padding: const EdgeInsets.only(top: 20), child: LinkLookupView(state: link, onClear: _clearLink))
+          else ...[
+            if (_results.length > 1)
             Padding(
               padding: const EdgeInsets.only(top: 20),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
@@ -460,7 +509,8 @@ class _FindPageState extends State<FindPage> {
                     ),
               ]),
             ),
-          ..._resultsList(),
+            ..._resultsList(),
+          ],
         ]),
       ],
     );

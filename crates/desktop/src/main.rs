@@ -31,8 +31,7 @@ use widgets::*;
 pub enum Page {
     Onboarding,
     Library,
-    Download,
-    /// Search AO3.
+    /// Search AO3 and Wattpad, or add a story by link.
     Find,
     Activity,
     Settings,
@@ -125,7 +124,7 @@ impl Fander {
         let lib_list = lib.setting("library_view").as_deref() == Some("list");
         let mut app = Self {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
-            download: DownloadState::new(cx),
+            download: DownloadState::new(),
             find: FindState::new(&lib, cx),
             settings: SettingsState::new(&prefs, &lib, cx),
             onboarding: OnboardingState::new(cx),
@@ -183,10 +182,14 @@ impl Fander {
         if let Ok(page) = std::env::var("FANDER_DEV_PAGE") {
             match page.as_str() {
                 "library" => app.page = Page::Library,
-                "download" => app.page = Page::Download,
                 "find" => app.page = Page::Find,
                 "search" | "search-open" => app.dev_search(page == "search-open", cx),
                 "search-tags" => app.dev_tags(cx),
+                "find-link" => {
+                    app.page = Page::Find;
+                    app.find.words.update(cx, |i, cx| i.set_text("www.wattpad.com/story/81573543-text-me", cx));
+                    app.submit_find(cx);
+                }
                 "settings" => app.page = Page::Settings,
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {
@@ -196,7 +199,7 @@ impl Fander {
                 "onboarding" => app.page = Page::Onboarding,
                 "opening" => app.opening = Some("Harry Potter and the Methods of Rationality".into()),
                 "lookup" => {
-                    app.page = Page::Download;
+                    app.page = Page::Find;
                     app.download.lookup = pages::download::Lookup::Loading;
                 }
                 "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" => {
@@ -457,7 +460,6 @@ impl Fander {
                     .flex_col()
                     .gap_1()
                     .child(nav("nav-lib", icon::LIBRARY, icon::LIBRARY_FILL, "Library", Page::Library, self, cx))
-                    .child(nav("nav-dl", icon::DOWNLOAD, icon::DOWNLOAD_FILL, "Add story", Page::Download, self, cx))
                     .child(nav("nav-find", icon::SEARCH, icon::SEARCH, "Find stories", Page::Find, self, cx))
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
                         if rail {
@@ -631,7 +633,6 @@ impl Render for Fander {
             self.render_onboarding(cx).into_any_element()
         } else {
             let page = match self.page {
-                Page::Download => self.render_download(cx).into_any_element(),
                 Page::Find => self.render_find(cx).into_any_element(),
                 Page::Activity => self.render_activity(cx).into_any_element(),
                 Page::Settings => self.render_settings(cx).into_any_element(),
@@ -640,7 +641,6 @@ impl Render for Fander {
                 _ => self.render_library(cx).into_any_element(),
             };
             let key: ElementId = match self.page {
-                Page::Download => "page-dl".into(),
                 Page::Find => "page-find".into(),
                 Page::Activity => "page-act".into(),
                 Page::Settings => "page-set".into(),

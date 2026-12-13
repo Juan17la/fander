@@ -65,6 +65,20 @@ pub fn detect(url: &str) -> Result<Site> {
     Ok(Site::FicHub)
 }
 
+/// The story link in what was typed or pasted into the search box, if it is one: a single word
+/// with a site and a path, "https://" added when missing. Anything else is a search.
+pub fn as_link(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || t.contains(char::is_whitespace) {
+        return None;
+    }
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return Some(t.to_string());
+    }
+    let (host, _) = t.split_once('/')?;
+    host.contains('.').then(|| format!("https://{t}"))
+}
+
 /// What the Download page shows before downloading.
 #[derive(Debug, Clone, Default)]
 pub struct StoryInfo {
@@ -842,6 +856,16 @@ fn ensure_zip(bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_in_the_search_box() {
+        assert_eq!(as_link(" https://archiveofourown.org/works/1 ").unwrap(), "https://archiveofourown.org/works/1");
+        assert_eq!(as_link("www.wattpad.com/story/7-x").unwrap(), "https://www.wattpad.com/story/7-x");
+        assert_eq!(as_link("fanfiction.net/s/5782108/1/").unwrap(), "https://fanfiction.net/s/5782108/1/");
+        for words in ["time travel", "Kakashi/Iruka", "", "slow-burn", "Mr. Robot/Elliot", "1/2"] {
+            assert_eq!(as_link(words), None, "{words}");
+        }
+    }
 
     #[test]
     fn detects_sites() {
