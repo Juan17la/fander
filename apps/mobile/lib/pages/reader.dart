@@ -69,15 +69,42 @@ class _ReaderPageState extends State<_Reader> {
   double _dragDx = 0; // Pages: horizontal drag so far, so a slow swipe turns the page too
   (int, Span)? _selected; // long-pressed sentence, highlighted while its menu is open
 
-  /// Bottom of the list hidden by the floating player bar (measured on a 360dp phone).
-  double get _playerSpace => _tts ? 145.0 : 0; // read-aloud off: the bar hides itself
+  /// Bottom of the list the read-aloud pill can cover (52dp pill, 16dp margin, a little air).
+  double get _playerSpace => _tts ? 80.0 : 0;
+
+  /// The top bars float over the text: toolbar and title strip.
+  static const _barsHeight = kToolbarHeight + 52;
   int _initialBlock = 0;
 
   _Narration? _nar;
   (int, NarrationItem)? _resume; // (chapter, item): where Play and voice/speed changes pick up again
-  Timer? _poll, _restart, _saveTimer, _barTimer;
-  bool _tts = false; // read-aloud starts off on every visit; the bar's Read aloud button turns it on for this one
-  bool _barHidden = false; // read-aloud off: progress bar hides after a few idle seconds, a tap brings it back
+  Timer? _poll, _restart, _saveTimer;
+  bool _tts = false; // read-aloud starts off on every visit; the top bar's headphones turn it on for this one
+
+  /// Top bars and the read-aloud pill: shown on open and on a tap, hidden after a few idle seconds or a scroll.
+  bool _chrome = true;
+  Timer? _chromeTimer;
+
+  void _showChrome() {
+    _chromeTimer?.cancel();
+    if (!_chrome) setState(() => _chrome = true);
+    _chromeTimer = Timer(const Duration(seconds: 4), _hideChrome);
+  }
+
+  void _hideChrome() {
+    _chromeTimer?.cancel();
+    if (mounted && _chrome) setState(() => _chrome = false);
+  }
+
+  /// Bumped on every setState, so the open read-aloud sheet follows the reader's state.
+  final _changed = ValueNotifier(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _changed.value++;
+  }
+
   (int, int) _saved = (-1, -1);
 
   // Reading time (desktop's `log_reading`): logged every 30 s while the page moved in the last
@@ -121,16 +148,8 @@ class _ReaderPageState extends State<_Reader> {
   void initState() {
     super.initState();
     _open();
-    _showBar();
+    _showChrome();
     _beatTimer = Timer.periodic(const Duration(seconds: 30), (_) => _logReading());
-  }
-
-  void _showBar() {
-    _barTimer?.cancel();
-    if (_barHidden) setState(() => _barHidden = false);
-    _barTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && !_tts) setState(() => _barHidden = true);
-    });
   }
 
   Future<void> _open() async {
@@ -227,6 +246,7 @@ class _ReaderPageState extends State<_Reader> {
 
   /// Pages layout: one screen forward/back, crossing into the next/previous chapter at the ends.
   void _pageTurn(int dir) {
+    _hideChrome();
     final pos = _positions.itemPositions.value;
     if (pos.isEmpty || _blocks.isEmpty) return;
     // Text shows above the floating player bar; one line repeats so the eye finds its place.
@@ -261,7 +281,14 @@ class _ReaderPageState extends State<_Reader> {
       setState(() => _narrateAfter = (block, from)); // `_trTick` starts it
       return;
     }
-    if (_narrateAfter != null) setState(() => _narrateAfter = null);
+    // Double-tap or "Read this" with read-aloud off: show the play button so it can be paused.
+    if (_narrateAfter != null || !_tts) {
+      setState(() {
+        _narrateAfter = null;
+        _tts = true;
+      });
+      _showChrome(); // so the new pill is seen
+    }
     if (!voiceModelInstalled()) {
       final ok = await _app.installVoices();
       if (!ok) {
@@ -607,7 +634,8 @@ class _ReaderPageState extends State<_Reader> {
     _poll?.cancel();
     _restart?.cancel();
     _saveTimer?.cancel();
-    _barTimer?.cancel();
+    _changed.dispose();
+    _chromeTimer?.cancel();
     _trPoll?.cancel();
     _beatTimer?.cancel();
     _logReading();
@@ -661,17 +689,15 @@ class _ReaderPageState extends State<_Reader> {
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     final p = _app.prefs;
-    final pageSurface = Color.lerp(t.pageBg, t.pageText, 0.08)!;
-    final title = _titles.isEmpty ? widget.entry.title : _titles[_chapter];
     final mark = _mark;
     final sel = _selected;
 
-    // 42dp wide (48 tall) so five actions still leave the chapter title readable on a phone.
-    Widget iconBtn(String icon, String tip, VoidCallback? onTap) => IconButton(
+    // 46dp wide (48 tall): back and six actions fit a 360dp phone.
+    Widget iconBtn(String icon, String tip, VoidCallback? onTap, {Color? color}) => IconButton(
           onPressed: onTap,
           tooltip: tip,
-          style: IconButton.styleFrom(minimumSize: const Size(42, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap, padding: EdgeInsets.zero),
-          icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
+          style: IconButton.styleFrom(minimumSize: const Size(46, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap, padding: EdgeInsets.zero),
+          icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : color ?? t.pageText),
         );
 
     final screen = MediaQuery.sizeOf(context);
@@ -686,7 +712,7 @@ class _ReaderPageState extends State<_Reader> {
                 physics: p.mode == ReadMode.pages ? const NeverScrollableScrollPhysics() : null,
                 initialScrollIndex: _initialBlock,
                 // The right page needs room to show the chapter's end, or nothing.
-                padding: EdgeInsets.fromLTRB(22, 12, 22, mirror ? _viewport : 180),
+                padding: EdgeInsets.fromLTRB(22, _barsHeight + 12, 22, mirror ? _viewport : 180),
                 itemCount: _blocks.length,
                 itemBuilder: (_, i) => Align(
                   alignment: Alignment.topCenter,
@@ -720,192 +746,312 @@ class _ReaderPageState extends State<_Reader> {
                     Expanded(child: list(mirror: true)),
                   ]);
 
+    // Fades (and slides, unless reduce motion is on) the bars away; while shown, any touch on them keeps them up.
+    Widget chrome(Widget child, {required bool top}) => IgnorePointer(
+          ignoring: !_chrome,
+          child: Listener(
+            onPointerDown: (_) => _showChrome(),
+            child: AnimatedOpacity(
+              opacity: _chrome ? 1 : 0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              child: AnimatedSlide(
+                offset: _chrome || p.reduceMotion ? Offset.zero : Offset(0, top ? -0.4 : 0.4),
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                child: child,
+              ),
+            ),
+          ),
+        );
+
     return Scaffold(
       backgroundColor: t.pageBg,
-      appBar: AppBar(
-        backgroundColor: t.pageBg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: t.pageText,
-        titleSpacing: 0,
-        leading: iconBtn(Ic.arrowLeft, 'Back', () => Navigator.pop(context)),
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(widget.entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: t.pageMuted)),
-          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: t.pageText)),
-        ]),
-        actions: [
-          iconBtn(Ic.caretLeft, 'Previous chapter', _book == null || _chapter == 0 ? null : () => _jumpToChapter(_chapter - 1)),
-          iconBtn(Ic.caretRight, 'Next chapter', _book == null || _chapter + 1 >= _titles.length ? null : () => _jumpToChapter(_chapter + 1)),
-          iconBtn(Ic.list, 'Contents', _titles.isEmpty ? null : () => _openSheet((_) => ContentsSheet(titles: _titles, current: _chapter, onPick: (c) {
-                Navigator.pop(context);
-                _jumpToChapter(c);
-              }))),
-          iconBtn(Ic.translate, _to == null ? 'Translate' : 'Translated into ${langName(_to!)}', _book == null ? null : _openTranslate),
-          iconBtn(Ic.textAa, 'Text & layout', () => _openSheet((_) => const TypographySheet())),
-        ],
-      ),
       body: Stack(children: [
         Positioned.fill(
-          child: GestureDetector(
-            onTap: _showBar, // a tap on the text (not the page-turn edges) shows the progress bar again
-            child: LayoutBuilder(builder: (context, c) {
-            _viewport = c.maxHeight;
-            if (p.mode != ReadMode.pages || _book == null) return body;
-            Widget edge(int dir) => Semantics(
-                  button: true,
-                  label: dir > 0 ? 'Next page' : 'Previous page',
-                  child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pageTurn(dir)),
-                );
-            return GestureDetector(
-              onHorizontalDragStart: (_) => _dragDx = 0,
-              onHorizontalDragUpdate: (d) => _dragDx += d.delta.dx,
-              onHorizontalDragEnd: (d) {
-                final v = d.primaryVelocity ?? 0;
-                // A flick, or a slow drag past 48dp; swipe left = next page.
-                if (v.abs() > 200 || _dragDx.abs() > 48) _pageTurn((v.abs() > 200 ? v : _dragDx) < 0 ? 1 : -1);
-              },
-              child: Stack(children: [
-                Positioned.fill(child: body),
-                Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(-1)),
-                Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(1)),
-              ]),
-            );
-          }),
+          child: SafeArea(
+            bottom: false,
+            // A tap on the text (not the page-turn edges) shows or hides the bars; scrolling hides them.
+            child: GestureDetector(
+              onTap: () => _chrome ? _hideChrome() : _showChrome(),
+              child: NotificationListener<UserScrollNotification>(
+                onNotification: (n) {
+                  if (n.direction != ScrollDirection.idle) _hideChrome();
+                  return false;
+                },
+                child: LayoutBuilder(builder: (context, c) {
+                  _viewport = c.maxHeight;
+                  if (p.mode != ReadMode.pages || _book == null) return body;
+                  Widget edge(int dir) => Semantics(
+                        button: true,
+                        label: dir > 0 ? 'Next page' : 'Previous page',
+                        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pageTurn(dir)),
+                      );
+                  return GestureDetector(
+                    onHorizontalDragStart: (_) => _dragDx = 0,
+                    onHorizontalDragUpdate: (d) => _dragDx += d.delta.dx,
+                    onHorizontalDragEnd: (d) {
+                      final v = d.primaryVelocity ?? 0;
+                      // A flick, or a slow drag past 48dp; swipe left = next page.
+                      if (v.abs() > 200 || _dragDx.abs() > 48) _pageTurn((v.abs() > 200 ? v : _dragDx) < 0 ? 1 : -1);
+                    },
+                    child: Stack(children: [
+                      Positioned.fill(child: body),
+                      Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(-1)),
+                      Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(1)),
+                    ]),
+                  );
+                }),
+              ),
+            ),
           ),
         ),
-        if (_book != null && (_tts || !_barHidden))
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: MediaQuery.paddingOf(context).top + _barsHeight, // an AppBar with a bottom needs a bounded height
+          child: chrome(
+            top: true,
+            AppBar(
+              backgroundColor: t.pageBg,
+              surfaceTintColor: Colors.transparent,
+              foregroundColor: t.pageText,
+              leading: iconBtn(Ic.arrowLeft, 'Back', () => Navigator.pop(context)),
+              bottom: PreferredSize(preferredSize: const Size.fromHeight(52), child: _titleStrip(t)),
+              actions: [
+                iconBtn(Ic.caretLeft, 'Previous chapter', _book == null || _chapter == 0 ? null : () => _jumpToChapter(_chapter - 1)),
+                iconBtn(Ic.caretRight, 'Next chapter', _book == null || _chapter + 1 >= _titles.length ? null : () => _jumpToChapter(_chapter + 1)),
+                iconBtn(Ic.list, 'Contents', _titles.isEmpty ? null : () => _openSheet((_) => ContentsSheet(titles: _titles, current: _chapter, onPick: (c) {
+                      Navigator.pop(context);
+                      _jumpToChapter(c);
+                    }))),
+                // Settings > Read aloud off keeps the reader to just reading.
+                if (p.readAloud)
+                  _tts
+                      ? iconBtn(Ic.headphonesFill, 'Read aloud: voice, speed, turn off', _book == null ? null : _openPlayer, color: t.primary)
+                      : iconBtn(Ic.headphones, 'Read aloud', _book == null ? null : _startReading),
+                iconBtn(Ic.translate, _to == null ? 'Translate' : 'Translated into ${langName(_to!)}', _book == null ? null : _openTranslate),
+                iconBtn(Ic.textAa, 'Text & layout', () => _openSheet((_) => const TypographySheet())),
+              ],
+            ),
+          ),
+        ),
+        if (_book != null && _tts)
           Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: SafeArea(top: false, child: _playerBar(t, pageSurface)),
+            left: 0,
+            right: 0,
+            bottom: 16,
+            child: SafeArea(top: false, child: Center(child: chrome(top: false, _controls(t)))),
           ),
         if (_book != null && _to != null && !_trFinished) _translatingDialog(t),
       ]),
     );
   }
 
-  Widget _playerBar(Palette t, Color surface) {
+  /// Under the top row: story title, chapter, where in the book, and a thin progress line.
+  Widget _titleStrip(Palette t) {
+    final title = widget.entry.title;
+    final chapter = _titles.isEmpty ? '' : _titles[_chapter];
+    return ValueListenableBuilder(
+      valueListenable: _positions.itemPositions,
+      builder: (_, _, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 16, fontWeight: FontWeight.bold, color: t.pageText)),
+                // One-chapter books often repeat the story title as the chapter's.
+                Text(chapter.isEmpty || chapter == title ? 'Chapter ${_chapter + 1}' : chapter,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.pageMuted)),
+              ]),
+            ),
+            if (_titles.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Text(
+                '${_chapter + 1} of ${_titles.length} · ${(_progress * 100).round()}%',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.pageMuted, fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ],
+          ]),
+        ),
+        LinearProgressIndicator(
+          value: _book == null ? 0 : _progress,
+          minHeight: 2,
+          color: t.primary,
+          backgroundColor: Color.lerp(t.pageBg, t.pageText, 0.1),
+        ),
+      ]),
+    );
+  }
+
+  /// Headphones while read-aloud is off: turn it on for this visit and start from the top of the page.
+  void _startReading() {
+    setState(() => _tts = true);
+    _showChrome();
+    _togglePlay();
+  }
+
+  /// Read-aloud pill, only while read-aloud is on: voice, sentence back, play/pause, sentence on, stop, speed.
+  Widget _controls(Palette t) {
     final n = _nar;
-    // Also while read-aloud waits for the translation.
     final active = n != null || _restart != null || _narrateAfter != null;
     final preparing = (n != null && !n.speaking && !n.paused) || _restart != null || _narrateAfter != null;
     final speaking = n != null && n.speaking && !n.paused;
+    final installing = _app.installing;
     final v = voices()[_voice];
     final (va, vb) = coverColors(v.name);
-    final progress = _progress;
-    final installing = _app.installing;
     final speed = _app.prefs.speed;
-
-    Widget control(String icon, String tip, VoidCallback onTap, {bool visible = true}) => Opacity(
-          opacity: visible ? 1 : 0.38,
-          child: IconButton(onPressed: visible ? onTap : null, tooltip: tip, visualDensity: VisualDensity.compact, icon: AppIcon(icon, size: 22, color: t.pageText)),
+    Widget btn(String icon, String tip, VoidCallback? onTap) => IconButton(
+          onPressed: onTap,
+          tooltip: tip,
+          style: IconButton.styleFrom(minimumSize: const Size(44, 44), tapTargetSize: MaterialTapTargetSize.shrinkWrap, padding: EdgeInsets.zero),
+          icon: AppIcon(icon, size: 20, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
         );
-
     return Material(
-      color: surface,
-      elevation: 6,
+      color: Color.lerp(t.pageBg, t.pageText, 0.1),
+      elevation: 3,
       shadowColor: const Color(0x55000000),
-      borderRadius: BorderRadius.circular(28),
+      shape: const StadiumBorder(),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Row(children: [
-              Expanded(
-                child: Text(
-                  installing != null ? 'Downloading voices… $installing%' : 'Chapter ${_chapter + 1} of ${_titles.length}',
-                  style: TextStyle(fontSize: 13, color: t.pageMuted),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Semantics(
+            button: true,
+            label: 'Voice: ${v.name}',
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _openSheet((_) => VoiceSheet(reading: _nar != null, onPick: _setVoice, onPreview: _previewVoice)),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: va,
+                  child: speaking ? AppIcon(Ic.waveform, size: 16, color: vb) : Text(v.name[0], style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: vb)),
                 ),
-              ),
-              Text('${(progress * 100).round()}%', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: t.pageText)),
-              // Read-aloud off: turn it on right here, without leaving the story.
-              if (!_tts) ...[
-                const SizedBox(width: 12),
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                  onPressed: () {
-                    setState(() => _tts = true);
-                    if (voiceModelInstalled()) unawaited(warmUp(voice: _voice));
-                  },
-                  icon: AppIcon(Ic.headphones, size: 18, color: t.onSecondaryContainer),
-                  label: const Text('Read aloud'),
-                ),
-              ],
-            ]),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: installing != null ? (installing == 0 ? null : installing / 100) : progress,
-                minHeight: 4,
-                color: t.primary,
-                backgroundColor: Color.lerp(surface, t.pageText, 0.12),
               ),
             ),
           ),
-          if (_tts) ...[
-            const SizedBox(height: 6),
-            Row(children: [
-            // Voice chip: initial (or live bars) in the voice's own colors.
-            Semantics(
-              button: true,
-              label: 'Voice: ${v.name}',
+          btn(Ic.skipBack, 'Previous sentence', n == null ? null : () => _step(-1)),
+          Semantics(
+            button: true,
+            label: installing != null ? 'Downloading voices, $installing%' : speaking ? 'Pause' : 'Play',
+            child: Material(
+              color: t.primaryContainer,
+              shape: const CircleBorder(),
               child: InkWell(
-                borderRadius: BorderRadius.circular(24),
-                onTap: () => _openSheet((_) => VoiceSheet(reading: _nar != null, onPick: _setVoice, onPreview: _previewVoice)),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: CircleAvatar(
-                    radius: 18,
-                    backgroundColor: va,
-                    child: speaking ? AppIcon(Ic.waveform, size: 20, color: vb) : Text(v.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb)),
+                customBorder: const CircleBorder(),
+                onTap: installing != null ? null : _togglePlay,
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Center(
+                    child: installing != null || preparing
+                        ? SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              value: installing == null || installing == 0 ? null : installing / 100,
+                              color: t.onPrimaryContainer,
+                            ),
+                          )
+                        : AppIcon(speaking ? Ic.pause : Ic.play, size: 22, color: t.onPrimaryContainer),
                   ),
                 ),
               ),
             ),
-            const Spacer(),
-            control(Ic.skipBack, 'Previous sentence', () => _step(-1), visible: active),
-            const SizedBox(width: 4),
-            Semantics(
-              button: true,
-              label: speaking ? 'Pause' : 'Read aloud',
-              child: Material(
-                color: t.primaryContainer,
-                borderRadius: BorderRadius.circular(18),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: installing != null ? null : _togglePlay,
-                  child: SizedBox.square(
-                    dimension: 56,
-                    child: Center(
-                      child: preparing
-                          ? SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2.5, color: t.onPrimaryContainer))
-                          : AppIcon(speaking ? Ic.pause : Ic.play, size: 24, color: t.onPrimaryContainer),
-                    ),
-                  ),
-                ),
-              ),
+          ),
+          btn(Ic.skipForward, 'Next sentence', n == null ? null : () => _step(1)),
+          btn(Ic.stop, 'Stop', active ? _stop : null),
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 10), shape: const StadiumBorder()),
+            onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
+            child: Text(
+              '${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×',
+              semanticsLabel: 'Speed ${speed.toStringAsFixed(2)}',
+              style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(width: 4),
-            control(Ic.skipForward, 'Next sentence', () => _step(1), visible: active),
-            const Spacer(),
-            if (active) control(Ic.stop, 'Stop', _stop),
-            TextButton(
-              style: TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 8)),
-              onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
-              child: Text('${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: TextStyle(color: t.pageText, fontWeight: FontWeight.bold)),
-            ),
-            ]),
-          ] else
-            const SizedBox(height: 4),
+          ),
         ]),
       ),
     );
   }
+
+  /// Read-aloud sheet (headphones while on): sentence controls, voice, speed, and turning it off.
+  void _openPlayer() => _openSheet((ctx) => ListenableBuilder(
+        listenable: _changed,
+        builder: (ctx, _) {
+          final t = Palette.of(ctx);
+          final n = _nar;
+          final active = n != null || _restart != null || _narrateAfter != null;
+          final speaking = n != null && n.speaking && !n.paused;
+          final v = voices()[_voice];
+          final (va, vb) = coverColors(v.name);
+          final speed = AppScope.of(ctx).prefs.speed;
+          final installing = _app.installing;
+          Widget control(String icon, String tip, VoidCallback? onTap) =>
+              IconButton(onPressed: onTap, tooltip: tip, iconSize: 28, icon: AppIcon(icon, size: 28, color: onTap == null ? t.muted.withValues(alpha: 0.5) : t.text));
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Expanded(child: Text('Read aloud', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.text))),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _stop();
+                      setState(() => _tts = false);
+                    },
+                    child: const Text('Turn off'),
+                  ),
+                ]),
+                if (installing != null)
+                  Padding(padding: const EdgeInsets.only(top: 4), child: Text('Downloading voices… $installing%', style: TextStyle(fontSize: 13, color: t.muted))),
+                const SizedBox(height: 12),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  control(Ic.skipBack, 'Previous sentence', n == null ? null : () => _step(-1)),
+                  const SizedBox(width: 16),
+                  Semantics(
+                    button: true,
+                    label: speaking ? 'Pause' : 'Play',
+                    child: Material(
+                      color: t.primaryContainer,
+                      borderRadius: BorderRadius.circular(20),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: installing != null ? null : _togglePlay,
+                        child: SizedBox.square(dimension: 64, child: Center(child: AppIcon(speaking ? Ic.pause : Ic.play, size: 28, color: t.onPrimaryContainer))),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  control(Ic.skipForward, 'Next sentence', n == null ? null : () => _step(1)),
+                  const SizedBox(width: 8),
+                  control(Ic.stop, 'Stop', active ? _stop : null),
+                ]),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openSheet((_) => VoiceSheet(reading: _nar != null, onPick: _setVoice, onPreview: _previewVoice));
+                  },
+                  leading: CircleAvatar(radius: 18, backgroundColor: va, child: Text(v.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb))),
+                  title: Text('Voice', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                  subtitle: Text('${v.name} · ${v.description}', style: TextStyle(fontSize: 13, color: t.muted)),
+                  trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
+                ),
+                Row(children: [
+                  Expanded(child: Text('Speed', style: TextStyle(fontWeight: FontWeight.w500, color: t.text))),
+                  Text('${speed.toStringAsFixed(2)}×', style: TextStyle(fontWeight: FontWeight.bold, color: t.primary)),
+                ]),
+                Slider(value: speed, min: 0.5, max: 2.0, divisions: 30, onChanged: _setSpeed),
+              ]),
+            ),
+          );
+        },
+      ));
 }
 
 /// Shown while the book is parsed (desktop's reader skeleton): "Opening <title>" over placeholder lines.

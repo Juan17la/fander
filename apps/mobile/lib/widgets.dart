@@ -14,7 +14,7 @@ abstract final class Ic {
   static const checkCircle = 'check-circle-fill', check = 'check', clipboard = 'clipboard-text';
   static const download = 'download-simple', downloadFill = 'download-simple-fill', mark = 'fander-mark';
   static const fileUp = 'file-arrow-up', folder = 'folder-open', gauge = 'gauge';
-  static const gear = 'gear-six', gearFill = 'gear-six-fill', headphones = 'headphones', info = 'info';
+  static const gear = 'gear-six', gearFill = 'gear-six-fill', headphones = 'headphones', headphonesFill = 'headphones-fill', info = 'info';
   static const link = 'link-simple', list = 'list-bullets', search = 'magnifying-glass', minus = 'minus';
   static const palette = 'palette', pause = 'pause-fill', play = 'play-fill', plus = 'plus';
   static const skipBack = 'skip-back-fill', skipForward = 'skip-forward-fill', sparkle = 'sparkle-fill';
