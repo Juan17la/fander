@@ -138,6 +138,7 @@ class FindPageState extends State<FindPage> {
     _started = DateTime.now();
   }
   final _resultsKey = GlobalKey();
+  final _scroll = ScrollController();
 
   @override
   void initState() {
@@ -151,6 +152,7 @@ class FindPageState extends State<FindPage> {
   @override
   void dispose() {
     _words.dispose();
+    _scroll.dispose();
     for (final b in _boxes) {
       b.wait?.cancel();
       b.text.dispose();
@@ -247,9 +249,15 @@ class FindPageState extends State<FindPage> {
 
   /// Brings the results (or a link's preview) into view.
   void _showResults() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final duration = AppScope.of(context).prefs.reduceMotion ? Duration.zero : const Duration(milliseconds: 300);
         final results = _resultsKey.currentContext;
-        if (results == null || !results.mounted) return;
-        Scrollable.ensureVisible(results, duration: AppScope.of(context).prefs.reduceMotion ? Duration.zero : const Duration(milliseconds: 300), curve: Curves.easeOut);
+        if (results != null && results.mounted) {
+          Scrollable.ensureVisible(results, duration: duration, curve: Curves.easeOut);
+        } else if (_scroll.hasClients) {
+          // Not built yet (the list builds only what is near the screen, e.g. with More filters open): it is last, so go to the end.
+          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: duration, curve: Curves.easeOut);
+        }
       });
 
   /// A pasted or shared link being looked up; null while searching.
@@ -428,6 +436,7 @@ class FindPageState extends State<FindPage> {
     // Tablets: a readable column instead of edge-to-edge cards.
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
     return ListView(
+      controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(side, 16, side, 32),
       children: [
