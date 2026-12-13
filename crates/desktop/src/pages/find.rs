@@ -848,7 +848,8 @@ impl Fander {
             .children(notes)
             .children(cards)
             .when(loading, |d| d.children((0..if shown.is_empty() { 3usize } else { 1 }).map(|i| skeleton(("find-sk", i), relative(1.).into(), 200., 20., &t))))
-            .when(done && shown.is_empty(), |d| d.child(div().text_size(px(14.)).text_color(t.muted).child("No works match. Try fewer filters or other words.")))
+            // With everything on a page hidden by the user's filters there can still be more to load.
+            .when(done && shown.is_empty() && more.is_empty(), |d| d.child(div().text_size(px(14.)).text_color(t.muted).child("No works match. Try fewer filters or other words.")))
             .when(hidden > 0, |d| d.child(div().text_size(px(13.)).text_color(t.muted).child(format!("{hidden} hidden by your filters (left-out tags, length, rating or hidden authors and words)."))))
             .when(!loading && !more.is_empty(), |d| {
                 d.child(div().flex().justify_center().child(outlined_button("find-more", None, "Load more", &t).on_click(cx.listener(move |this, _, _, cx| {

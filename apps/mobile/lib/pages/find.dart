@@ -524,7 +524,7 @@ class FindPageState extends State<FindPage> {
         tagBox(_boxes[1]),
         ExpansionTile(
           title: const Text('More filters'),
-          subtitle: Text('Characters, tags, rating, order', style: TextStyle(fontSize: 13, color: t.muted)),
+          subtitle: Text('Characters, tags, rating, order, leave out, language, length, hide', style: TextStyle(fontSize: 13, color: t.muted)),
           tilePadding: EdgeInsets.zero,
           shape: const Border(),
           maintainState: true,
@@ -658,7 +658,8 @@ class FindPageState extends State<FindPage> {
         ),
       if (loading)
         const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
-      else if (shown.isEmpty && searched.isNotEmpty && searched.every((r) => r.error == null))
+      // With everything on a page hidden by the user's filters there can still be more to load.
+      else if (shown.isEmpty && more.isEmpty && searched.isNotEmpty && searched.every((r) => r.error == null))
         Padding(
           padding: const EdgeInsets.only(top: 12),
           child: Text('No works match. Try fewer filters or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
