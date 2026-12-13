@@ -1,4 +1,5 @@
-// Settings: profile, appearance, reading, languages, read aloud, sources, storage, about.
+// Settings in tabs: General (profile, appearance), Reading (reading, languages), Read aloud,
+// Accounts (AO3), Sync & storage, About.
 // Port of crates/desktop/src/pages/settings.rs; same settings keys, so both apps agree on library.db.
 
 import 'package:material_ui/material_ui.dart';
@@ -150,147 +151,196 @@ class _SettingsPageState extends State<SettingsPage> {
           SizedBox(width: 240, child: field(primary ? _primaryHex : _secondaryHex, '#RRGGBB', () => _applyHex(primary), label: 'Apply')),
         ]);
 
-    return ListView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-      children: [
-        const LargeTitle('Settings', subtitle: 'Everything stays on this phone.'),
-        _Section('Profile', Ic.user, [
-          _Block(children: [
-            const _RowText('Name', 'Used to greet you.'),
-            const SizedBox(height: 10),
-            field(_name, 'Your name', _saveName),
-          ]),
-        ]),
-        _Section('Appearance', Ic.palette, [
-          _Block(children: [
-            const _RowText('Theme', "System follows your phone's light or dark mode."),
-            const SizedBox(height: 10),
-            SegmentedButton<AppTheme>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: AppTheme.system, label: Text('System')),
-                ButtonSegment(value: AppTheme.light, label: Text('Light')),
-                ButtonSegment(value: AppTheme.dark, label: Text('Dark')),
-              ],
-              selected: {p.appTheme},
-              onSelectionChanged: (s) => app.updatePrefs((p) => p.appTheme = s.first),
-            ),
-          ]),
-          swatchGroup('Primary color', true),
-          swatchGroup('Secondary color', false),
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: Text('Reduce motion', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
-            subtitle: Text('Keeps fades and loading indicators, removes sliding and bouncing.', style: TextStyle(fontSize: 13, color: t.muted)),
-            value: p.reduceMotion,
-            onChanged: (v) => app.updatePrefs((p) => p.reduceMotion = v),
-          ),
-        ]),
-        const _Section('Reading', Ic.textAa, [
-          Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 20), child: TypographyControls()),
-        ]),
-        const _Section('Languages', Ic.translate, [LanguageList()]),
-        _Section('Read aloud', Ic.waveform, [
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: Text('Read aloud', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
-            subtitle: Text('Show the play button, voices and speed. Off keeps the reader to just reading.', style: TextStyle(fontSize: 13, color: t.muted)),
-            value: p.readAloud,
-            onChanged: (v) => app.updatePrefs((p) => p.readAloud = v),
-          ),
-          if (p.readAloud) ...[
-          _Block(children: [
-            Row(children: [
-              Expanded(child: _RowText('Offline voices', modelStatus)),
-              const SizedBox(width: 12),
-              if (installed)
-                FilledButton.tonal(onPressed: _removeVoices, child: const Text('Remove'))
-              else if (app.installing == null)
-                FilledButton(onPressed: app.installVoices, child: const Text('Download')),
-            ]),
-            if (!installed && app.installing != null) ...[
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(value: app.installing == 0 ? null : app.installing! / 100, minHeight: 6, color: t.primary, backgroundColor: t.surfaceHi),
-              ),
-            ],
-          ]),
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            onTap: _openVoices,
-            leading: CircleAvatar(radius: 18, backgroundColor: va, child: Text(voice.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb))),
-            title: Text('Voice', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
-            subtitle: Text('${voice.name} · ${voice.description}', style: TextStyle(fontSize: 13, color: t.muted)),
-            trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
-          ),
-          _Block(children: [
-            _RowText('Speed', '${p.speed.toStringAsFixed(2)}×'),
-            Slider(value: p.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => app.updatePrefs((p) => p.speed = (v * 20).round() / 20)),
-          ]),
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: Text('Continue to the next chapter', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
-            subtitle: Text('Keep reading aloud when a chapter ends.', style: TextStyle(fontSize: 13, color: t.muted)),
-            value: p.autoContinue,
-            onChanged: (v) => app.updatePrefs((p) => p.autoContinue = v),
-          ),
+    // One tab per area, each scrolling on its own; pills, like the nav bar's selected item.
+    Widget tab(List<Widget> sections) => ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+          children: sections,
+        );
+    return DefaultTabController(
+      length: 6,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, 12), child: LargeTitle('Settings', subtitle: 'Everything stays on this phone.')),
+        TabBar(
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          padding: const EdgeInsets.symmetric(horizontal: 16), // + 4 label padding: pills line up with the cards
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+          dividerColor: Colors.transparent,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicator: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(999)),
+          labelColor: t.onSecondaryContainer,
+          unselectedLabelColor: t.muted,
+          labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          splashBorderRadius: BorderRadius.circular(999),
+          tabs: [
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('General'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Reading'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Read aloud'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Accounts'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Sync & storage'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('About'))),
           ],
-        ]),
-        _Section('Sources', Ic.link, [
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Ao3AccountPage())),
-            title: Text('AO3 account', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
-            subtitle: Text(
-              app.ao3 ? 'Logged in as ${app.ao3User.isEmpty ? 'a pasted session' : app.ao3User}' : 'Not logged in. Log in to also find works AO3 shows only to members.',
-              style: TextStyle(fontSize: 13, color: t.muted),
-            ),
-            trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
-          ),
-        ]),
-        const _Section('Sync with computer', Ic.refresh, [_SyncBlock()]),
-        _Section('Storage', Ic.folder, [
-          _Block(children: [
-            _RowText('Library folder', '${dataDir()}  ·  ${app.books.length} ${app.books.length == 1 ? 'story' : 'stories'}'),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: TabBarView(children: [
+            tab([
+                _Section('Profile', Ic.user, [
+                  _Block(children: [
+                    const _RowText('Name', 'Used to greet you.'),
+                    const SizedBox(height: 10),
+                    field(_name, 'Your name', _saveName),
+                  ]),
+                ]),
+                _Section('Appearance', Ic.palette, [
+                  _Block(children: [
+                    const _RowText('Theme', "System follows your phone's light or dark mode."),
+                    const SizedBox(height: 10),
+                    SegmentedButton<AppTheme>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: AppTheme.system, label: Text('System')),
+                        ButtonSegment(value: AppTheme.light, label: Text('Light')),
+                        ButtonSegment(value: AppTheme.dark, label: Text('Dark')),
+                      ],
+                      selected: {p.appTheme},
+                      onSelectionChanged: (s) => app.updatePrefs((p) => p.appTheme = s.first),
+                    ),
+                  ]),
+                  swatchGroup('Primary color', true),
+                  swatchGroup('Secondary color', false),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    title: Text('Reduce motion', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                    subtitle: Text('Keeps fades and loading indicators, removes sliding and bouncing.', style: TextStyle(fontSize: 13, color: t.muted)),
+                    value: p.reduceMotion,
+                    onChanged: (v) => app.updatePrefs((p) => p.reduceMotion = v),
+                  ),
+                ]),
+            ]),
+            tab([
+                const _Section('Reading', Ic.textAa, [
+                  Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 20), child: TypographyControls()),
+                ]),
+                const _Section('Languages', Ic.translate, [LanguageList()]),
+            ]),
+            tab([
+                _Section(null, Ic.waveform, [
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    title: Text('Read aloud', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                    subtitle: Text('Show the play button, voices and speed. Off keeps the reader to just reading.', style: TextStyle(fontSize: 13, color: t.muted)),
+                    value: p.readAloud,
+                    onChanged: (v) => app.updatePrefs((p) => p.readAloud = v),
+                  ),
+                  if (p.readAloud) ...[
+                  _Block(children: [
+                    Row(children: [
+                      Expanded(child: _RowText('Offline voices', modelStatus)),
+                      const SizedBox(width: 12),
+                      if (installed)
+                        FilledButton.tonal(onPressed: _removeVoices, child: const Text('Remove'))
+                      else if (app.installing == null)
+                        FilledButton(onPressed: app.installVoices, child: const Text('Download')),
+                    ]),
+                    if (!installed && app.installing != null) ...[
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(value: app.installing == 0 ? null : app.installing! / 100, minHeight: 6, color: t.primary, backgroundColor: t.surfaceHi),
+                      ),
+                    ],
+                  ]),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    onTap: _openVoices,
+                    leading: CircleAvatar(radius: 18, backgroundColor: va, child: Text(voice.name[0], style: TextStyle(fontWeight: FontWeight.bold, color: vb))),
+                    title: Text('Voice', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                    subtitle: Text('${voice.name} · ${voice.description}', style: TextStyle(fontSize: 13, color: t.muted)),
+                    trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
+                  ),
+                  _Block(children: [
+                    _RowText('Speed', '${p.speed.toStringAsFixed(2)}×'),
+                    Slider(value: p.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => app.updatePrefs((p) => p.speed = (v * 20).round() / 20)),
+                  ]),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    title: Text('Continue to the next chapter', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                    subtitle: Text('Keep reading aloud when a chapter ends.', style: TextStyle(fontSize: 13, color: t.muted)),
+                    value: p.autoContinue,
+                    onChanged: (v) => app.updatePrefs((p) => p.autoContinue = v),
+                  ),
+                  ],
+                ]),
+            ]),
+            tab([
+                _Section(null, Ic.link, [
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Ao3AccountPage())),
+                    title: Text('AO3 account', style: TextStyle(fontWeight: FontWeight.w500, color: t.text)),
+                    subtitle: Text(
+                      app.ao3 ? 'Logged in as ${app.ao3User.isEmpty ? 'a pasted session' : app.ao3User}' : 'Not logged in. Log in to also find works AO3 shows only to members.',
+                      style: TextStyle(fontSize: 13, color: t.muted),
+                    ),
+                    trailing: AppIcon(Ic.caretRight, size: 18, color: t.muted),
+                  ),
+                ]),
+            ]),
+            tab([
+                const _Section('Sync with computer', Ic.refresh, [_SyncBlock()]),
+                _Section('Storage', Ic.folder, [
+                  _Block(children: [
+                    _RowText('Library folder', '${dataDir()}  ·  ${app.books.length} ${app.books.length == 1 ? 'story' : 'stories'}'),
+                  ]),
+                ]),
+            ]),
+            tab([
+                _Section(null, Ic.info, [
+                  _Block(children: [
+                    Text('Fander ${appVersion()}', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. '
+                      'Downloads: AO3 directly, other sites through FicHub.\n'
+                      'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
+                      style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
+                    ),
+                  ]),
+                ]),
+            ]),
           ]),
-        ]),
-        _Section('About', Ic.info, [
-          _Block(children: [
-            Text('Fander ${appVersion()}', style: TextStyle(fontWeight: FontWeight.w600, color: t.text)),
-            const SizedBox(height: 4),
-            Text(
-              'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. '
-              'Downloads: AO3 directly, other sites through FicHub.\n'
-              'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
-              style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
-            ),
-          ]),
-        ]),
-      ],
+        ),
+      ]),
     );
   }
 }
 
 /// Heading with icon, then a card whose rows are separated by dividers (desktop `section`).
+/// No title for a tab's only section: the tab already names it.
 class _Section extends StatelessWidget {
   const _Section(this.title, this.icon, this.rows);
-  final String title, icon;
+  final String? title;
+  final String icon;
   final List<Widget> rows;
 
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
+    final title = this.title;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 28, 4, 12),
-        child: Row(children: [
-          AppIcon(icon, size: 20, color: t.primary),
-          const SizedBox(width: 8),
-          Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
-        ]),
-      ),
+      if (title == null)
+        const SizedBox(height: 16)
+      else
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 20, 4, 12),
+          child: Row(children: [
+            AppIcon(icon, size: 20, color: t.primary),
+            const SizedBox(width: 8),
+            Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+          ]),
+        ),
       Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
