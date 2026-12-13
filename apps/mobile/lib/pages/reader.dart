@@ -59,6 +59,12 @@ class _ReaderPageState extends State<_Reader> {
   var _scroll = ItemScrollController();
   var _positions = ItemPositionsListener.create();
   var _scrollBy = ScrollOffsetController();
+  // Two-page view (Pages on a wide landscape screen): the right page is a second list that
+  // follows the left one, starting where it ends.
+  var _mirror = ItemScrollController();
+  var _mirrorPositions = ItemPositionsListener.create();
+  bool _twoUp = false;
+  bool _syncQueued = false;
   double _viewport = 600; // list height, for the Pages step
   double _dragDx = 0; // Pages: horizontal drag so far, so a slow swipe turns the page too
   (int, Span)? _selected; // long-pressed sentence, highlighted while its menu is open
@@ -163,9 +169,30 @@ class _ReaderPageState extends State<_Reader> {
       _initialBlock = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
       _scroll = ItemScrollController();
       _scrollBy = ScrollOffsetController();
-      _positions = ItemPositionsListener.create()..itemPositions.addListener(_scheduleSave);
+      _positions = ItemPositionsListener.create()
+        ..itemPositions.addListener(_scheduleSave)
+        ..itemPositions.addListener(_syncMirror);
+      _mirror = ItemScrollController();
+      _mirrorPositions = ItemPositionsListener.create();
     });
     if (_to != null) _translate(chapter); // after the original is set, so the translation replaces it
+  }
+
+  double get _line => _app.prefs.fontSize * _app.prefs.lineHeight;
+
+  /// Two-page view: moves the right page to start one line above where the left page ends.
+  void _syncMirror() {
+    if (!_twoUp || _syncQueued) return;
+    _syncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncQueued = false;
+      if (!mounted || !_twoUp || !_mirror.isAttached) return;
+      final top = _viewport - _playerSpace - _line; // left-page pixel the right page starts at
+      final pos = _positions.itemPositions.value.toList()..sort((a, b) => a.index.compareTo(b.index));
+      if (pos.isEmpty) return;
+      final at = pos.where((p) => p.itemTrailingEdge * _viewport > top).firstOrNull ?? pos.last;
+      _mirror.jumpTo(index: at.index, alignment: (at.itemLeadingEdge * _viewport - top) / _viewport);
+    });
   }
 
   int get _topBlock {
@@ -203,11 +230,12 @@ class _ReaderPageState extends State<_Reader> {
     final pos = _positions.itemPositions.value;
     if (pos.isEmpty || _blocks.isEmpty) return;
     // Text shows above the floating player bar; one line repeats so the eye finds its place.
-    final line = _app.prefs.fontSize * _app.prefs.lineHeight;
-    final step = (_viewport - _playerSpace - line).clamp(100.0, double.infinity);
+    final line = _line;
+    final step = (_viewport - _playerSpace - line).clamp(100.0, double.infinity) * (_twoUp ? 2 : 1);
     final duration = _app.prefs.reduceMotion ? const Duration(milliseconds: 1) : const Duration(milliseconds: 260);
     if (dir > 0) {
-      final atEnd = pos.any((p) => p.index == _blocks.length - 1 && p.itemTrailingEdge * _viewport <= _viewport - _playerSpace);
+      bool ends(Iterable<ItemPosition> pos) => pos.any((p) => p.index == _blocks.length - 1 && p.itemTrailingEdge * _viewport <= _viewport - _playerSpace);
+      final atEnd = ends(pos) || (_twoUp && ends(_mirrorPositions.itemPositions.value));
       if (atEnd) {
         if (_chapter + 1 < _titles.length) _jumpToChapter(_chapter + 1);
         return;
@@ -297,7 +325,8 @@ class _ReaderPageState extends State<_Reader> {
   void _reveal(int block, {int? after}) {
     if (after == block || !_scroll.isAttached) return;
     final bottom = 1 - _playerSpace / _viewport; // the player bar covers the rest
-    final pos = _positions.itemPositions.value;
+    // Both pages count in the two-page view.
+    final pos = [..._positions.itemPositions.value, if (_twoUp) ..._mirrorPositions.itemPositions.value];
     if (after != null && !pos.any((p) => p.index == after && p.itemLeadingEdge < bottom && p.itemTrailingEdge > 0)) return;
     if (pos.any((p) => p.index == block && p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= bottom)) return;
     if (_app.prefs.reduceMotion) {
@@ -645,19 +674,19 @@ class _ReaderPageState extends State<_Reader> {
           icon: AppIcon(icon, color: onTap == null ? t.pageMuted.withValues(alpha: 0.5) : t.pageText),
         );
 
-    final body = _error != null
-        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
-        : _book == null
-            ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
-            : ScrollablePositionedList.builder(
-                key: ValueKey(_chapter),
-                itemScrollController: _scroll,
-                itemPositionsListener: _positions,
-                scrollOffsetController: _scrollBy,
+    final screen = MediaQuery.sizeOf(context);
+    _twoUp = p.mode == ReadMode.pages && screen.width >= 840 && screen.width > screen.height;
+    if (_twoUp) _syncMirror();
+    Widget list({bool mirror = false}) => ScrollablePositionedList.builder(
+                key: ValueKey((_chapter, mirror)),
+                itemScrollController: mirror ? _mirror : _scroll,
+                itemPositionsListener: mirror ? _mirrorPositions : _positions,
+                scrollOffsetController: mirror ? null : _scrollBy,
                 // Pages: no free scrolling; swipes and edge taps turn the page instead.
                 physics: p.mode == ReadMode.pages ? const NeverScrollableScrollPhysics() : null,
                 initialScrollIndex: _initialBlock,
-                padding: const EdgeInsets.fromLTRB(22, 12, 22, 180),
+                // The right page needs room to show the chapter's end, or nothing.
+                padding: EdgeInsets.fromLTRB(22, 12, 22, mirror ? _viewport : 180),
                 itemCount: _blocks.length,
                 itemBuilder: (_, i) => Align(
                   alignment: Alignment.topCenter,
@@ -679,6 +708,17 @@ class _ReaderPageState extends State<_Reader> {
                   ),
                 ),
               );
+    final body = _error != null
+        ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
+        : _book == null
+            ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
+            : !_twoUp
+                ? list()
+                : Row(children: [
+                    Expanded(child: list()),
+                    Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 32), color: t.pageMuted.withValues(alpha: 0.25)),
+                    Expanded(child: list(mirror: true)),
+                  ]);
 
     return Scaffold(
       backgroundColor: t.pageBg,
