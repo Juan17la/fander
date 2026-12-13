@@ -285,15 +285,149 @@ impl Search {
         self.text().is_empty()
     }
 
-    /// Every field in one line, for sites with a single search box.
+    /// Every field in one line, for sites with a single search box. AO3 tag names are cut to
+    /// their plain part: Wattpad finds 201,635 for "Harry Potter", 60,771 for "Harry Potter - J. K. Rowling".
     fn text(&self) -> String {
-        [&self.words, &self.fandom, &self.relationship, &self.characters, &self.tags]
-            .iter()
-            .flat_map(|f| f.split([',', '/', '&']))
-            .flat_map(str::split_whitespace)
+        let tags = [&self.fandom, &self.relationship, &self.characters, &self.tags].into_iter().flat_map(|f| f.split(',')).map(plain_tag);
+        std::iter::once(self.words.clone())
+            .chain(tags)
+            .flat_map(|f| f.split(['/', '&']).flat_map(str::split_whitespace).map(String::from).collect::<Vec<_>>())
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// An AO3 tag name without what only tells tags apart: "Harry Potter - J. K. Rowling",
+/// "Naruto (Anime & Manga)" and "僕のヒーローアカデミア | My Hero Academia" lose the author, the
+/// parentheses and all but the last name. Each person in a ship is cut on their own.
+fn plain_tag(name: &str) -> String {
+    let mut bare = String::new();
+    let mut depth = 0;
+    for c in name.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if depth == 0 => bare.push(c),
+            _ => {}
+        }
+    }
+    bare.split(['/', '&'])
+        .map(|part| part.rsplit(" | ").next().unwrap_or(part))
+        .map(|part| part.split(" - ").next().unwrap_or(part))
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The kinds of AO3 tag a search can pick from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagKind {
+    Fandom,
+    Relationship,
+    Character,
+    Freeform,
+}
+
+/// AO3's own tag names for `term`, best first. Only these find every work: AO3 matches tag names
+/// exactly, so a typed "Harry Potter x Draco Malfoy" found 5 works where the tag
+/// "Draco Malfoy/Harry Potter" has 78,244. With `fandoms` (comma-separated), relationships and
+/// characters come from those fandoms only. Answers are kept on disk (see `known_tags`).
+pub fn suggest_tags(kind: TagKind, term: &str, fandoms: &str) -> Result<Vec<String>> {
+    let term = term.trim();
+    if term.chars().count() < 2 {
+        return Ok(vec![]);
+    }
+    let url = suggest_url(kind, fandoms) + &encode(term);
+    if let Some((_, names, _)) = known().iter().find(|(u, ..)| *u == url) {
+        return Ok(names.clone());
+    }
+    // One try, no retries: AO3 can take 10-50 s when busy, and more requests only slow it further.
+    let mut resp = agent()
+        .get(&url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(45)))
+        .build()
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Timeout(_) => anyhow!("AO3 is taking too long, it may be busy."),
+            e => anyhow!("Couldn't reach AO3 ({e})."),
+        })?;
+    if resp.status() != 200 {
+        bail!("AO3 is busy (HTTP {}).", resp.status().as_u16());
+    }
+    let names = parse_suggestions(&resp.body_mut().read_to_string()?)?;
+    let mut known = known();
+    if known.len() >= 2000 {
+        known.remove(0);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    known.push((url, names.clone(), now));
+    let _ = std::fs::write(known_file(), serde_json::to_vec(&*known).unwrap_or_default());
+    Ok(names)
+}
+
+/// Instant suggestions from earlier answers, while `suggest_tags` asks AO3: names of the same
+/// kind (and fandoms) that contain every word of `term`.
+pub fn known_tags(kind: TagKind, term: &str, fandoms: &str) -> Vec<String> {
+    let term = term.trim();
+    if term.chars().count() < 2 {
+        return vec![];
+    }
+    let url = suggest_url(kind, fandoms);
+    match_known(&known(), &url, term)
+}
+
+fn match_known(known: &[(String, Vec<String>, u64)], prefix: &str, term: &str) -> Vec<String> {
+    let words: Vec<String> = term.to_lowercase().split_whitespace().map(String::from).collect();
+    let mut out: Vec<String> = vec![];
+    for name in known.iter().filter(|(u, ..)| u.starts_with(prefix)).flat_map(|(_, names, _)| names) {
+        let lower = name.to_lowercase();
+        if words.iter().all(|w| lower.contains(w.as_str())) && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    // Shortest first: "Naruto" before "Naruto: Shippuden" when both match.
+    out.sort_by_key(|n| n.len());
+    out.truncate(15);
+    out
+}
+
+/// The autocomplete address up to the term, which is appended encoded.
+fn suggest_url(kind: TagKind, fandoms: &str) -> String {
+    let in_fandom = |what: &str| format!("{what}_in_fandom?fandom={}&term=", encode(fandoms));
+    let path = match kind {
+        TagKind::Fandom => "fandom?term=".into(),
+        TagKind::Freeform => "freeform?term=".into(),
+        _ if fandoms.trim().is_empty() => format!("{}?term=", if kind == TagKind::Relationship { "relationship" } else { "character" }),
+        TagKind::Relationship => in_fandom("relationship"),
+        TagKind::Character => in_fandom("character"),
+    };
+    format!("{}/autocomplete/{path}", AO3.home)
+}
+
+/// AO3's answers by address, with when they came (seconds); older than 30 days are asked again.
+fn known() -> std::sync::MutexGuard<'static, Vec<(String, Vec<String>, u64)>> {
+    static KNOWN: std::sync::OnceLock<Mutex<Vec<(String, Vec<String>, u64)>>> = std::sync::OnceLock::new();
+    KNOWN
+        .get_or_init(|| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let mut saved: Vec<(String, Vec<String>, u64)> = std::fs::read(known_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            saved.retain(|(.., at)| now.saturating_sub(*at) < 30 * 24 * 3600);
+            Mutex::new(saved)
+        })
+        .lock()
+        .unwrap()
+}
+
+fn known_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("tag_suggestions.json")
+}
+
+fn parse_suggestions(json: &str) -> Result<Vec<String>> {
+    let json: serde_json::Value = serde_json::from_str(json).context("AO3 sent something that is not a tag list")?;
+    Ok(json.as_array().into_iter().flatten().filter_map(|t| Some(t["name"].as_str()?.to_string())).collect())
 }
 
 /// Where a search can look.
@@ -703,6 +837,61 @@ mod tests {
         assert_eq!(i.download_url, "https://fichub.net/cache/epub/x.epub");
         assert_eq!(i.format(), "epub");
         assert!(parse_fichub(&serde_json::json!({"err":1,"msg":"nope"})).is_err());
+    }
+
+    #[test]
+    fn tags_for_single_box_sites() {
+        assert_eq!(plain_tag("Harry Potter - J. K. Rowling"), "Harry Potter");
+        assert_eq!(plain_tag("Naruto (Anime & Manga)"), "Naruto");
+        assert_eq!(plain_tag("僕のヒーローアカデミア | Boku no Hero Academia | My Hero Academia"), "My Hero Academia");
+        assert_eq!(plain_tag("Draco Malfoy/Original Female Character(s)"), "Draco Malfoy Original Female Character");
+        assert_eq!(plain_tag("Hatake Kakashi/Maito Gai | Might Guy"), "Hatake Kakashi Might Guy");
+        assert_eq!(plain_tag("Dai-nana-han | Team 7 & Hatake Kakashi"), "Team 7 Hatake Kakashi");
+        assert_eq!(plain_tag("Spider-Man - All Media Types"), "Spider-Man");
+        let q = Search { words: "time - travel".into(), fandom: "Harry Potter - J. K. Rowling".into(), relationship: "Draco Malfoy/Harry Potter, Hermione Granger & Ron Weasley".into(), ..Default::default() };
+        // The user's own words stay as typed.
+        assert_eq!(q.text(), "time - travel Harry Potter Draco Malfoy Harry Potter Hermione Granger Ron Weasley");
+        let json = r#"[{"id":"Draco Malfoy/Harry Potter","name":"Draco Malfoy/Harry Potter"},{"id":"x","name":"Draco Malfoy & Harry Potter"}]"#;
+        assert_eq!(parse_suggestions(json).unwrap(), ["Draco Malfoy/Harry Potter", "Draco Malfoy & Harry Potter"]);
+        assert!(parse_suggestions("<html>busy</html>").is_err());
+        assert!(suggest_tags(TagKind::Fandom, " h ", "").unwrap().is_empty());
+        assert!(suggest_url(TagKind::Relationship, "").ends_with("/autocomplete/relationship?term="));
+        assert!(suggest_url(TagKind::Character, "Naruto, Boruto").ends_with("/autocomplete/character_in_fandom?fandom=Naruto%2C%20Boruto&term="));
+        assert!(suggest_url(TagKind::Fandom, "Naruto").ends_with("/autocomplete/fandom?term="));
+        let prefix = suggest_url(TagKind::Fandom, "");
+        let known = vec![
+            (prefix.clone() + "nar", vec!["Naruto: Shippuden".to_string(), "Naruto".to_string(), "Boruto".to_string()], 0),
+            (prefix.clone() + "naruto%20s", vec!["Naruto: Shippuden".to_string()], 0),
+            (suggest_url(TagKind::Character, "") + "nar", vec!["Uzumaki Naruto".to_string()], 0),
+        ];
+        assert_eq!(match_known(&known, &prefix, "NARUTO"), ["Naruto", "Naruto: Shippuden"]);
+        assert_eq!(match_known(&known, &prefix, "shipp naru"), ["Naruto: Shippuden"]);
+    }
+
+    /// AO3's suggestions, live, and that searching a picked one finds what the tag holds:
+    /// `cargo test -p fander-core live_tags -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_tags() {
+        let t = Instant::now();
+        let fandom = suggest_tags(TagKind::Fandom, "harry potter", "").unwrap();
+        println!("fandoms in {:?}: {:?}", t.elapsed(), &fandom[..fandom.len().min(3)]);
+        assert!(fandom.iter().any(|f| f == "Harry Potter - J. K. Rowling"));
+        let t = Instant::now();
+        let ships = suggest_tags(TagKind::Relationship, "draco", "Harry Potter - J. K. Rowling").unwrap();
+        println!("ships in fandom in {:?}: {:?}", t.elapsed(), &ships[..ships.len().min(3)]);
+        assert!(ships.iter().any(|s| s == "Draco Malfoy/Harry Potter"));
+        let t = Instant::now();
+        assert_eq!(suggest_tags(TagKind::Relationship, "draco", "Harry Potter - J. K. Rowling").unwrap(), ships);
+        assert!(t.elapsed() < Duration::from_millis(5), "second ask comes from memory");
+        let chars = suggest_tags(TagKind::Character, "hermione", "Harry Potter - J. K. Rowling, Harry Potter (Movies)").unwrap();
+        println!("characters in two fandoms: {:?}", &chars[..chars.len().min(3)]);
+        assert!(chars.iter().any(|c| c == "Hermione Granger"));
+        let picked = Search { relationship: "Draco Malfoy/Harry Potter".into(), ..Default::default() };
+        let typed = Search { relationship: "Harry Potter x Draco Malfoy".into(), ..Default::default() };
+        let (picked, typed) = (search(SearchSite::Ao3, &picked, 1, None).unwrap().total, search(SearchSite::Ao3, &typed, 1, None).unwrap().total);
+        println!("AO3: picked tag finds {picked}, typed ship finds {typed}");
+        assert!(picked > 50_000 && typed < 100);
     }
 
     #[test]

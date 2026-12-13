@@ -2,6 +2,8 @@
 // every site go into one mixed list as they arrive, each card saying where it came from.
 // Port of crates/desktop/src/pages/find.rs; results download through Activity like Add story.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +20,26 @@ const _sitesSetting = 'search_sites';
 
 /// Answers this quick are interleaved with each other; later ones go below what is being read.
 const _settle = Duration(seconds: 3);
+
+/// Pause in typing before asking AO3.
+const _typingPause = Duration(milliseconds: 350);
+
+/// A tag box: the user types, AO3 suggests its own tag names, picked ones become chips. Only
+/// picked names go into a search, since AO3 matches tag names exactly.
+class _TagBox {
+  _TagBox(this.kind, this.label, this.hint);
+  final String kind, label, hint;
+  final text = TextEditingController();
+  final picked = <String>[];
+  var suggestions = <String>[];
+
+  /// Waiting for AO3's answer to what is typed.
+  bool busy = false;
+
+  /// AO3 didn't answer: what is typed may then be added as it is.
+  String? failed;
+  Timer? wait;
+}
 
 /// One site's part of the current search.
 class _SiteResults {
@@ -37,9 +59,15 @@ class FindPage extends StatefulWidget {
 }
 
 class _FindPageState extends State<FindPage> {
-  final _words = TextEditingController(), _fandom = TextEditingController(), _relationship = TextEditingController();
-  final _characters = TextEditingController(), _tags = TextEditingController();
-  late final _texts = [_words, _fandom, _relationship, _characters, _tags];
+  final _words = TextEditingController();
+
+  /// Fandom, relationship, characters, tags.
+  final _boxes = [
+    _TagBox('fandom', 'Fandom', 'Type to pick, e.g. Naruto'),
+    _TagBox('relationship', 'Relationship', 'Type to pick, e.g. Kakashi/Iruka'),
+    _TagBox('character', 'Characters', 'Type to pick, e.g. Tenten'),
+    _TagBox('freeform', 'Tags', 'Type to pick, e.g. Slow Burn'),
+  ];
   String _rating = '', _sort = '_score';
   bool _complete = false;
   final _sites = searchSites();
@@ -103,21 +131,84 @@ class _FindPageState extends State<FindPage> {
 
   @override
   void dispose() {
-    for (final c in _texts) {
-      c.dispose();
+    _words.dispose();
+    for (final b in _boxes) {
+      b.wait?.cancel();
+      b.text.dispose();
     }
     super.dispose();
   }
 
   void _say(String message) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 
+  /// Suggestions for what is typed in `b`: earlier answers at once, AO3's own once the typing pauses.
+  void _ask(_TagBox b) {
+    final term = b.text.text;
+    final fandoms = _boxes[0].picked.join(', ');
+    b.wait?.cancel();
+    setState(() {
+      b.suggestions = knownTags(kind: b.kind, term: term, fandoms: fandoms);
+      b.failed = null;
+      b.busy = term.trim().length >= 2;
+    });
+    if (!b.busy) return;
+    b.wait = Timer(_typingPause, () async {
+      try {
+        final names = await suggestTags(kind: b.kind, term: term, fandoms: fandoms);
+        if (mounted && b.text.text == term) setState(() => b.suggestions = names);
+      } catch (e) {
+        if (mounted && b.text.text == term) setState(() => b.failed = errorText(e));
+      } finally {
+        if (mounted && b.text.text == term) setState(() => b.busy = false);
+      }
+    });
+  }
+
+  void _pick(_TagBox b, String name) {
+    b.wait?.cancel();
+    setState(() {
+      if (!b.picked.contains(name)) b.picked.add(name);
+      b.text.clear();
+      b
+        ..suggestions = []
+        ..busy = false
+        ..failed = null;
+    });
+    if (_query != null) _find(show: false);
+  }
+
+  void _unpick(_TagBox b, String name) => _set(() => b.picked.remove(name));
+
+  /// Turns what is typed in `b` into a chip: the suggestion it names (with `first`, the first
+  /// one), or the text itself when AO3 can't be asked. Returns what to do instead, if it can't.
+  String? _takeTyped(_TagBox b, {bool first = false}) {
+    final typed = b.text.text.trim();
+    if (typed.isEmpty) return null;
+    final same = b.suggestions.where((n) => n.toLowerCase() == typed.toLowerCase()).followedBy(first ? b.suggestions.take(1) : []);
+    if (same.isNotEmpty) {
+      _pick(b, same.first);
+    } else if (b.failed != null) {
+      _pick(b, typed);
+    } else if (b.busy) {
+      return 'Waiting for AO3\'s suggestions for "$typed".';
+    } else {
+      final what = b.label.toLowerCase().replaceAll(RegExp(r's$'), '');
+      return 'Pick a $what from the suggestions, or clear "$typed".';
+    }
+    return null;
+  }
+
   /// Starts a new search on every chosen site at once; `show` brings the results into view.
   void _find({bool show = true}) {
-    if (_texts.every((c) => c.text.trim().isEmpty)) return _say('Type some words, a fandom, a relationship or a tag first.');
+    for (final b in _boxes) {
+      if (_takeTyped(b) case final msg?) return _say(msg);
+    }
+    if (_words.text.trim().isEmpty && _boxes.every((b) => b.picked.isEmpty)) return _say('Type some words, or pick a fandom, a relationship or a tag first.');
     FocusScope.of(context).unfocus();
+    String picked(int i) => _boxes[i].picked.join(', ');
     setState(() {
       _query = SearchQuery(
-          words: _words.text, fandom: _fandom.text, relationship: _relationship.text, characters: _characters.text, tags: _tags.text,
+          words: _words.text, fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
           rating: _rating, completeOnly: _complete, sort: _sort);
       _results = [for (final s in _sites) if (_chosen.contains(s.name)) _SiteResults(s)];
       _merged = [];
@@ -219,6 +310,56 @@ class _FindPageState extends State<FindPage> {
             prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: t.muted)),
           ),
         );
+    // Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
+    Widget tagBox(_TagBox b) {
+      final typed = b.text.text.trim();
+      final status = b.busy
+          ? 'Asking AO3…'
+          : b.failed != null
+              ? '${b.failed} Tap to try again, or press Done to use "$typed" as typed.'
+              : b.suggestions.isEmpty
+                  ? 'AO3 has no tag like that. Try fewer letters or another spelling.'
+                  : null;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (b.picked.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final name in b.picked) InputChip(label: Text(name), onDeleted: () => _unpick(b, name), deleteButtonTooltipMessage: 'Remove $name'),
+            ]),
+          ),
+        TextField(
+          controller: b.text,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => _ask(b),
+          // Scrolls the box up far enough that the suggestions below it clear the keyboard.
+          scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 320),
+          onSubmitted: (_) {
+            if (b.text.text.trim().isEmpty) return _find();
+            if (_takeTyped(b, first: true) case final msg?) _say(msg);
+          },
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+          decoration: InputDecoration(
+            hintText: b.hint,
+            suffixIcon: b.busy ? const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
+          ),
+        ),
+        if (typed.length >= 2)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.outline)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final name in b.suggestions.take(8)) ListTile(dense: true, title: Text(name), onTap: () => _pick(b, name)),
+              if (status != null)
+                InkWell(
+                  onTap: b.failed == null ? null : () => _ask(b),
+                  child: Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), child: Text(status, style: TextStyle(fontSize: 13, color: t.muted))),
+                ),
+            ]),
+          ),
+      ]);
+    }
     Widget choices(List<(String, String)> items, String selected, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
           for (final (label, value) in items) ChoiceChip(label: Text(label), selected: selected == value, onSelected: (_) => _set(() => pick(value))),
         ]);
@@ -239,9 +380,9 @@ class _FindPageState extends State<FindPage> {
           for (final s in _sites) FilterChip(label: Text(s.name), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
         ]),
         label('Fandom'),
-        field(_fandom, 'e.g. Naruto'),
+        tagBox(_boxes[0]),
         label('Relationship'),
-        field(_relationship, 'e.g. Hatake Kakashi/Umino Iruka'),
+        tagBox(_boxes[1]),
         ExpansionTile(
           title: const Text('More filters'),
           subtitle: Text('Characters, tags, rating, order', style: TextStyle(fontSize: 13, color: t.muted)),
@@ -251,9 +392,9 @@ class _FindPageState extends State<FindPage> {
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
           children: [
             label('Characters'),
-            field(_characters, 'e.g. Hatake Kakashi, Tenten'),
+            tagBox(_boxes[2]),
             label('Tags'),
-            field(_tags, 'e.g. Fluff, Slow Burn'),
+            tagBox(_boxes[3]),
             label('Rating'),
             choices(_ratings, _rating, (v) => _rating = v),
             label('Sort by'),

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -65,6 +65,29 @@ Future<SearchResults> searchSite({
 /// The same search on the site itself, for the browser.
 String searchUrl({required String site, required SearchQuery query}) =>
     RustLib.instance.api.crateApiFanderSearchUrl(site: site, query: query);
+
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character" or "freeform").
+/// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
+Future<List<String>> suggestTags({
+  required String kind,
+  required String term,
+  required String fandoms,
+}) => RustLib.instance.api.crateApiFanderSuggestTags(
+  kind: kind,
+  term: term,
+  fandoms: fandoms,
+);
+
+/// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
+List<String> knownTags({
+  required String kind,
+  required String term,
+  required String fandoms,
+}) => RustLib.instance.api.crateApiFanderKnownTags(
+  kind: kind,
+  term: term,
+  fandoms: fandoms,
+);
 
 /// Syncs both ways with the computer showing `code` in Settings > Sync with your phone.
 /// `address` is optional (found over Wi-Fi when empty). `keep`: "" merges both libraries,

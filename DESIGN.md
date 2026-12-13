@@ -360,6 +360,7 @@ Every site's results go into one list, each card wearing its site badge. Sites t
 - **Pill (search):** 48px, `surface-hi` fill, 20px leading icon, Figtree 15px.
 - **Outlined:** 48px, 12px radius, 1px `outline`.
 - **Focus:** border becomes 2px `primary`; the leading icon turns `primary`. Selection is `primary` at 35%.
+- **Tag picker (Find):** picked tags sit above an outlined field as 32px chips, 8px radius, `secondary-container` with a 16px close icon (Android: `InputChip`). Two or more typed letters open a `surface` list below the field with a 1px `outline` border: up to 8 AO3 tag names (14px rows, hover 6% text tint), then one `muted` 13px status line ("Asking AO3…" with a spinner, no match, or AO3 busy). Enter picks the matching or first name. Only picked tags are searched, since AO3 matches tag names exactly.
 
 ### Navigation
 Drawer items are 48px pills with 22px icons and 14px labels. Selected: `secondary-container` fill, bold label, Phosphor fill icon. Unselected: `muted`, 6% `text` hover layer. The mark (30px, `primary`) and wordmark (22px bold) head the drawer, a 13px greeting below.

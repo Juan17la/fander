@@ -3,7 +3,7 @@
 //! Text offsets sent to Dart are UTF-16 code units (what Dart strings index by), not bytes.
 
 use crate::frb_generated::StreamSink;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use fander_core::{book, library, paths, source, translate, tts};
 use flutter_rust_bridge::frb;
 use std::path::PathBuf;
@@ -220,6 +220,29 @@ pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<Search
 #[frb(sync)]
 pub fn search_url(site: String, query: SearchQuery) -> Result<String> {
     Ok(site_named(&site)?.url(&to_search(query)))
+}
+
+fn tag_kind(kind: &str) -> Result<source::TagKind> {
+    use source::TagKind::*;
+    Ok(match kind {
+        "fandom" => Fandom,
+        "relationship" => Relationship,
+        "character" => Character,
+        "freeform" => Freeform,
+        _ => bail!("unknown tag kind {kind}"),
+    })
+}
+
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character" or "freeform").
+/// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
+pub fn suggest_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    source::suggest_tags(tag_kind(&kind)?, &term, &fandoms)
+}
+
+/// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
+#[frb(sync)]
+pub fn known_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    Ok(source::known_tags(tag_kind(&kind)?, &term, &fandoms))
 }
 
 impl Lookup {

@@ -186,6 +186,7 @@ impl Fander {
                 "download" => app.page = Page::Download,
                 "find" => app.page = Page::Find,
                 "search" | "search-open" => app.dev_search(page == "search-open", cx),
+                "search-tags" => app.dev_tags(cx),
                 "settings" => app.page = Page::Settings,
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {

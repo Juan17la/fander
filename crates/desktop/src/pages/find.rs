@@ -3,13 +3,13 @@
 //! are added through the usual background download (Activity).
 
 use crate::assets::icon;
-use crate::input::{Submit, TextInput};
+use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
 use crate::pages::details::details_view;
 use crate::pages::library::story_card;
-use crate::Fander;
+use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
-use fander_core::source::{self, RATINGS, Search, SearchSite, StoryInfo};
+use fander_core::source::{self, RATINGS, Search, SearchSite, StoryInfo, TagKind};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
@@ -17,10 +17,8 @@ use std::time::{Duration, Instant};
 
 pub struct FindState {
     words: Entity<TextInput>,
-    fandom: Entity<TextInput>,
-    relationship: Entity<TextInput>,
-    characters: Entity<TextInput>,
-    tags: Entity<TextInput>,
+    /// Fandom, relationship, character and tag pickers, in `TAG_FIELDS` order.
+    tags: Vec<TagField>,
     rating: &'static str,
     complete: bool,
     sort: &'static str,
@@ -46,6 +44,29 @@ pub struct FindState {
     scroll: ScrollHandle,
 }
 
+/// A tag box: the user types, AO3 suggests its own tag names, picked ones become chips. Only
+/// picked names go into a search, since AO3 matches tag names exactly.
+struct TagField {
+    kind: TagKind,
+    label: &'static str,
+    input: Entity<TextInput>,
+    picked: Vec<String>,
+    suggestions: Vec<String>,
+    /// Waiting for AO3's answer to what is typed.
+    busy: bool,
+    /// AO3 didn't answer: what is typed may then be added as it is.
+    failed: Option<String>,
+}
+
+const TAG_FIELDS: [(TagKind, &str, &str); 4] = [
+    (TagKind::Fandom, "Fandom", "Type to pick, e.g. Naruto"),
+    (TagKind::Relationship, "Relationship", "Type to pick, e.g. Kakashi/Iruka"),
+    (TagKind::Character, "Characters", "Type to pick, e.g. Tenten"),
+    (TagKind::Freeform, "Tags", "Type to pick, e.g. Slow Burn"),
+];
+/// Pause in typing before asking AO3.
+const TYPING_PAUSE: Duration = Duration::from_millis(350);
+
 struct SiteResults {
     site: SearchSite,
     works: Vec<StoryInfo>,
@@ -70,14 +91,21 @@ impl FindState {
             cx.subscribe(&input, |this, _, _: &Submit, cx| this.submit_find(cx)).detach();
             input
         };
+        let tags = TAG_FIELDS
+            .into_iter()
+            .enumerate()
+            .map(|(k, (kind, label, hint))| {
+                let input = cx.new(|cx| TextInput::new(hint, cx));
+                cx.subscribe(&input, move |this, _, _: &Submit, cx| this.enter_tag(k, cx)).detach();
+                cx.subscribe(&input, move |this, _, _: &Changed, cx| this.ask_tags(k, cx)).detach();
+                TagField { kind, label, input, picked: vec![], suggestions: vec![], busy: false, failed: None }
+            })
+            .collect();
         let saved = lib.setting(SITES_SETTING).unwrap_or_default();
         let sites: Vec<_> = SearchSite::ALL.into_iter().filter(|s| saved.split(',').any(|n| n == s.name())).collect();
         Self {
             words: field("Words to look for, e.g. time travel", Some(icon::SEARCH), cx),
-            fandom: field("e.g. Naruto", None, cx),
-            relationship: field("e.g. Hatake Kakashi/Umino Iruka", None, cx),
-            characters: field("e.g. Hatake Kakashi, Tenten", None, cx),
-            tags: field("e.g. Fluff, Slow Burn", None, cx),
+            tags,
             rating: "",
             complete: false,
             sort: "_score",
@@ -158,7 +186,7 @@ impl Fander {
     #[cfg(debug_assertions)]
     pub(crate) fn dev_search(&mut self, open: bool, cx: &mut Context<Self>) {
         self.page = crate::Page::Find;
-        self.find.fandom.update(cx, |i, cx| i.set_text("Naruto", cx));
+        self.find.tags[0].picked = vec!["Naruto".into()];
         self.submit_find(cx);
         if open {
             cx.spawn(async move |this, cx| {
@@ -174,15 +202,123 @@ impl Fander {
         }
     }
 
+    /// Suggestions for what is typed in tag box `k`: earlier answers at once, AO3's own once the
+    /// typing pauses.
+    fn ask_tags(&mut self, k: usize, cx: &mut Context<Self>) {
+        let fandoms = self.find.tags[0].picked.join(", ");
+        let f = &mut self.find.tags[k];
+        let (kind, term) = (f.kind, f.input.read(cx).text());
+        f.suggestions = source::known_tags(kind, &term, &fandoms);
+        f.failed = None;
+        f.busy = term.trim().chars().count() >= 2;
+        cx.notify();
+        if !f.busy {
+            return;
+        }
+        let input = f.input.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            // Still typing: the newer keystroke asks instead.
+            if cx.read_entity(&input, |i, _| i.text()).ok().as_ref() != Some(&term) {
+                return;
+            }
+            let asked = term.clone();
+            let res = cx.background_executor().spawn(async move { source::suggest_tags(kind, &asked, &fandoms) }).await;
+            this.update(cx, |this, cx| {
+                let f = &mut this.find.tags[k];
+                if f.input.read(cx).text() != term {
+                    return;
+                }
+                f.busy = false;
+                match res {
+                    Ok(names) => f.suggestions = names,
+                    Err(e) => f.failed = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn pick_tag(&mut self, k: usize, name: String, cx: &mut Context<Self>) {
+        let f = &mut self.find.tags[k];
+        if !f.picked.contains(&name) {
+            f.picked.push(name);
+        }
+        f.input.update(cx, |i, cx| i.set_text("", cx));
+        (f.suggestions, f.busy, f.failed) = (vec![], false, None);
+        self.redo_find(cx);
+    }
+
+    fn unpick_tag(&mut self, k: usize, name: &str, cx: &mut Context<Self>) {
+        self.find.tags[k].picked.retain(|n| n != name);
+        self.redo_find(cx);
+    }
+
+    /// Filters apply straight away once there is a search to redo.
+    fn redo_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.query.is_some() {
+            self.find(cx);
+        }
+        cx.notify();
+    }
+
+    /// Enter in a tag box: picks the suggestion matching what is typed (or the first); with
+    /// nothing typed, searches.
+    fn enter_tag(&mut self, k: usize, cx: &mut Context<Self>) {
+        if self.find.tags[k].input.read(cx).text().trim().is_empty() {
+            return self.submit_find(cx);
+        }
+        if let Err(msg) = self.take_typed(k, true, cx) {
+            self.notify_user(&msg, false, cx);
+        }
+    }
+
+    /// Turns what is typed in tag box `k` into a chip: the suggestion it names (with `first`, the
+    /// first one), or the text itself when AO3 can't be asked. Err says what to do instead.
+    fn take_typed(&mut self, k: usize, first: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        let f = &self.find.tags[k];
+        let typed = f.input.read(cx).text().trim().to_string();
+        if typed.is_empty() {
+            return Ok(());
+        }
+        let same = f.suggestions.iter().find(|n| n.eq_ignore_ascii_case(&typed)).or(f.suggestions.first().filter(|_| first));
+        let name = match (same, &f.failed) {
+            (Some(n), _) => n.clone(),
+            (None, Some(_)) => typed,
+            (None, None) if f.busy => return Err(format!("Waiting for AO3's suggestions for \"{typed}\".")),
+            (None, None) => return Err(format!("Pick a {} from the suggestions, or clear \"{typed}\".", f.label.to_lowercase().trim_end_matches('s'))),
+        };
+        self.pick_tag(k, name, cx);
+        Ok(())
+    }
+
+    /// Dev-only (FANDER_DEV_PAGE=search-tags): Naruto picked and "kakashi" typed in Relationship,
+    /// to see AO3's suggestions.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_tags(&mut self, cx: &mut Context<Self>) {
+        self.page = crate::Page::Find;
+        self.find.tags[0].picked = vec!["Naruto".into()];
+        self.find.tags[1].input.update(cx, |i, cx| i.set_text("kakashi", cx));
+        self.ask_tags(1, cx);
+    }
+
     /// Starts a new search on every chosen site at once.
     fn find(&mut self, cx: &mut Context<Self>) {
+        for k in 0..self.find.tags.len() {
+            if let Err(msg) = self.take_typed(k, false, cx) {
+                return self.notify_user(&msg, false, cx);
+            }
+        }
         let f = &mut self.find;
+        let picked = |k: usize| f.tags[k].picked.join(", ");
         let q = Search {
             words: f.words.read(cx).text(),
-            fandom: f.fandom.read(cx).text(),
-            relationship: f.relationship.read(cx).text(),
-            characters: f.characters.read(cx).text(),
-            tags: f.tags.read(cx).text(),
+            fandom: picked(0),
+            relationship: picked(1),
+            characters: picked(2),
+            tags: picked(3),
             rating: f.rating.into(),
             complete_only: f.complete,
             sort: f.sort.into(),
@@ -285,11 +421,7 @@ impl Fander {
             Rc::new(move |_, cx| {
                 weak.update(cx, |this, cx| {
                     set(&mut this.find);
-                    // Filters apply straight away once there is a search to redo.
-                    if this.find.query.is_some() {
-                        this.find(cx);
-                    }
-                    cx.notify();
+                    this.redo_find(cx);
                 })
                 .ok();
             })
@@ -302,7 +434,7 @@ impl Fander {
             .collect();
         let sorts = SORTS.iter().map(|&(label, col)| (label.into(), f.sort == col, pick(Rc::new(move |f| f.sort = col)))).collect();
         let labeled = |label: &'static str, control: AnyElement| div().flex().flex_col().gap_2().child(group_label(label, &t)).child(control);
-        let field = |label: &'static str, input: &Entity<TextInput>| labeled(label, input.clone().into_any_element()).flex_1().min_w_0();
+        let field = |k: usize, cx: &mut Context<Self>| labeled(TAG_FIELDS[k].1, self.tag_field(k, cx).into_any_element()).flex_1().min_w_0();
 
         let form = card(&t)
             .p_6()
@@ -334,8 +466,8 @@ impl Fander {
                     }))
                     .into_any_element(),
             ))
-            .child(div().flex().gap_4().child(field("Fandom", &f.fandom)).child(field("Relationship", &f.relationship)))
-            .child(div().flex().gap_4().child(field("Characters", &f.characters)).child(field("Tags", &f.tags)))
+            .child(div().flex().items_start().gap_4().child(field(0, cx)).child(field(1, cx)))
+            .child(div().flex().items_start().gap_4().child(field(2, cx)).child(field(3, cx)))
             .child(
                 div()
                     .flex()
@@ -353,10 +485,7 @@ impl Fander {
                             .text_size(px(14.))
                             .child(switch("find-complete", f.complete, &t).on_click(cx.listener(|this, _, _, cx| {
                                 this.find.complete = !this.find.complete;
-                                if this.find.query.is_some() {
-                                    this.find(cx);
-                                }
-                                cx.notify();
+                                this.redo_find(cx);
                             })))
                             .child("Complete only"),
                     ),
@@ -396,6 +525,81 @@ impl Fander {
             .child(div().flex().justify_center().px_10().pt_10().child(column().child(head).child(form)))
             .child(div().flex().justify_center().px_10().pt_6().pb_16().child(column().children(tabs).child(results)))
             .into_any_element()
+    }
+
+    /// Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
+    fn tag_field(&self, k: usize, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let f = &self.find.tags[k];
+        let typed = f.input.read(cx).text();
+        let chips = f.picked.iter().enumerate().map(|(i, name)| {
+            let name = name.clone();
+            div()
+                .id(("find-tag-chip", k * 1000 + i))
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(32.))
+                .pl_3()
+                .pr_2()
+                .rounded(px(8.))
+                .bg(t.secondary_container)
+                .text_color(t.on_secondary_container)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(name.clone())
+                .child(icon(icon::CLOSE, 16., t.on_secondary_container))
+                .on_click(cx.listener(move |this, _, _, cx| this.unpick_tag(k, &name, cx)))
+        });
+        let open = !typed.trim().is_empty() && (f.busy || f.failed.is_some() || !f.suggestions.is_empty() || typed.trim().chars().count() >= 2);
+        let hover = alpha(t.text, 0.06);
+        let rows = f.suggestions.iter().take(8).enumerate().map(|(i, name)| {
+            let name = name.clone();
+            div()
+                .id(("find-tag-sug", k * 1000 + i))
+                .px_4()
+                .py_2()
+                .text_size(px(14.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(name.clone())
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_tag(k, name.clone(), cx)))
+        });
+        let status = if f.busy {
+            Some(div().flex().items_center().gap_2().child(spinner(("find-tag-spin", k), 14., t.muted, &t)).child("Asking AO3…").into_any_element())
+        } else if let Some(err) = &f.failed {
+            Some(
+                div()
+                    .id(("find-tag-retry", k))
+                    .cursor_pointer()
+                    .child(format!("{err} Click to try again, or press Enter to use \"{}\" as typed.", typed.trim()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.ask_tags(k, cx)))
+                    .into_any_element(),
+            )
+        } else if f.suggestions.is_empty() {
+            Some(div().child("AO3 has no tag like that. Try fewer letters or another spelling.").into_any_element())
+        } else {
+            None
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(!f.picked.is_empty(), |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
+            .child(f.input.clone())
+            .when(open, |d| {
+                d.child(
+                    card(&t)
+                        .py_1()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(t.outline)
+                        .children(rows)
+                        .children(status.map(|s| div().px_4().py_2().text_size(px(13.)).text_color(t.muted).child(s))),
+                )
+            })
     }
 
     /// Notes for sites that can't be searched here or failed, then the mixed results.

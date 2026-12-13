@@ -40,6 +40,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct Submit;
+/// The user edited the text (not `set_text`).
+pub struct Changed;
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -59,6 +61,7 @@ pub struct TextInput {
 }
 
 impl EventEmitter<Submit> for TextInput {}
+impl EventEmitter<Changed> for TextInput {}
 
 impl TextInput {
     pub fn new(placeholder: &str, cx: &mut Context<Self>) -> Self {
@@ -366,6 +369,7 @@ impl EntityInputHandler for TextInput {
         self.content = (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.marked_range.take();
+        cx.emit(Changed);
         cx.notify();
     }
 
