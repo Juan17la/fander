@@ -3,6 +3,7 @@
 name = "rust_lib_fander"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [lib]
 crate-type = ["lib", "cdylib"]
