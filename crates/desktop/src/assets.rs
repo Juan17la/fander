@@ -34,6 +34,7 @@ icons! {
     STOP = "stop-fill",
     CHEVRON_LEFT = "caret-left",
     CHEVRON_RIGHT = "caret-right",
+    CHEVRON_DOWN = "caret-down",
     BACK = "arrow-left",
     CONTENTS = "list-bullets",
     TYPE = "text-aa",
@@ -63,6 +64,10 @@ icons! {
     VOLUME = "speaker-high",
     WAVE = "waveform",
     HEADPHONES = "headphones",
+    HEADPHONES_FILL = "headphones-fill",
+    HEART = "heart",
+    EYE = "eye",
+    FILTER = "funnel-simple",
     TRANSLATE = "translate",
     ACTIVITY = "pulse",
 }

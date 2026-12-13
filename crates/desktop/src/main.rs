@@ -39,6 +39,8 @@ pub enum Page {
     Stats,
     /// About one story: summary, tags, stats.
     Details(i64),
+    /// The AO3 account: log in, or who is logged in and Log out.
+    Ao3,
 }
 
 /// In-app confirmation dialog (replaces the OS prompt so it matches the app).
@@ -192,6 +194,8 @@ impl Fander {
                     app.submit_find(cx);
                 }
                 "settings" => app.page = Page::Settings,
+                "ao3" => app.page = Page::Ao3,
+                "author" => app.open_author(fander_core::source::SearchSite::Wattpad, "Mendokusai_xxx".into(), cx),
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {
                     let y = app.lib.lock().unwrap().this_year().unwrap_or_default();
@@ -203,7 +207,7 @@ impl Fander {
                     app.page = Page::Find;
                     app.download.lookup = pages::download::Lookup::Loading;
                 }
-                "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" => {
+                "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" | "read-aloud" => {
                     app.page = Page::Library;
                     if let Some(b) = app.books.first() {
                         let id = b.id;
@@ -213,10 +217,11 @@ impl Fander {
                             "voices" => Some(pages::reader::Panel::Voices),
                             "contents" => Some(pages::reader::Panel::Contents),
                             "translate" => Some(pages::reader::Panel::Translate),
+                            "read-aloud" => Some(pages::reader::Panel::ReadAloud),
                             _ => None,
                         };
                         #[cfg(debug_assertions)]
-                        if page == "narrating" {
+                        if page == "narrating" || page == "read-aloud" {
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(Duration::from_millis(900)).await;
                                 this.update(cx, |this, cx| this.dev_fake_narration(cx)).ok();
@@ -426,7 +431,7 @@ impl Fander {
         let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
         let nav = |id, ic, ic_sel, label: &'static str, page: Page, this: &Self, cx: &mut Context<Self>| {
-            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_)));
+            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))) || (page == Page::Settings && this.page == Page::Ao3);
             let item = if rail {
                 nav_item(id, ic, ic_sel, "", selected, &t).w(px(56.)).px_0().gap_0().justify_center().tooltip(move |_, cx| cx.new(|_| pages::library::Tip(label)).into())
             } else {
@@ -639,6 +644,7 @@ impl Render for Fander {
                 Page::Settings => self.render_settings(cx).into_any_element(),
                 Page::Stats => self.render_stats(cx).into_any_element(),
                 Page::Details(id) => self.render_details(id, cx).into_any_element(),
+                Page::Ao3 => self.render_ao3(cx).into_any_element(),
                 _ => self.render_library(cx).into_any_element(),
             };
             let key: ElementId = match self.page {
@@ -647,6 +653,7 @@ impl Render for Fander {
                 Page::Settings => "page-set".into(),
                 Page::Stats => ("page-stats", self.stats.year as usize).into(),
                 Page::Details(id) => ("page-info", id as usize).into(),
+                Page::Ao3 => "page-ao3".into(),
                 _ => "page-lib".into(),
             };
             div()

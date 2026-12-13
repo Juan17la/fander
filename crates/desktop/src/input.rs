@@ -86,6 +86,16 @@ impl TextInput {
         self
     }
 
+    /// Shows or hides what is typed (a password's eye button).
+    pub fn set_masked(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.masked = on;
+        cx.notify();
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
     pub fn pill(mut self) -> Self {
         self.pill = true;
         self

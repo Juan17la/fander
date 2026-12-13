@@ -2,7 +2,7 @@
 //! Library stories add read / update / delete; search results add "Add to library".
 
 use crate::assets::icon;
-use crate::pages::library::{cover_label, split_tags, status_badge};
+use crate::pages::library::{badges, cover_label, split_tags};
 use crate::theme::Theme;
 use crate::widgets::*;
 use crate::{Fander, Page};
@@ -12,7 +12,8 @@ use gpui::*;
 
 /// The page itself. `reading` is (chapter, progress) for a library story; `back` and `actions`
 /// come from the caller.
-pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String>, back: impl IntoElement, actions: impl IntoElement, t: &Theme) -> Stateful<Div> {
+/// `author` replaces the plain "by …" line (search results link it to the author's page).
+pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, t: &Theme) -> Stateful<Div> {
     let t = *t;
     let stat = |ic: &'static str, text: String| div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text);
     let section = |title: &'static str, body: Div| div().flex().flex_col().gap_3().child(section_heading(title, &t)).child(body);
@@ -31,12 +32,10 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .when(!m.site.is_empty(), |d| d.child(badge(m.site.clone(), t.primary_container, t.on_primary_container)))
-                    .children(status_badge(&m.status, &t))
-                    .when(!m.rating.is_empty(), |d| d.child(chip(m.rating.clone(), &t))),
+                    .children(badges(m, &t)),
             )
             .child(div().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(m.title.clone()))
-            .child(div().text_size(px(15.)).text_color(t.muted).child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }))
+            .child(author.unwrap_or_else(|| div().text_size(px(15.)).text_color(t.muted).child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }).into_any_element()))
             .child(
                 div()
                     .flex()
@@ -106,6 +105,7 @@ impl Fander {
                 )
             })
             .child(text_button("info-delete", Some(icon::TRASH), "Delete", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_books(vec![id], cx))));
-        details_view(m, Some((b.chapter, b.progress)), b.source_url.clone(), back, actions, &t).into_any_element()
+        let author = self.author_links(&m.site, &m.author, 15., "info-author", cx);
+        details_view(m, Some((b.chapter, b.progress)), b.source_url.clone(), back, actions, author, &t).into_any_element()
     }
 }

@@ -22,6 +22,8 @@ pub enum Panel {
     Voices,
     Speed,
     Translate,
+    /// The top bar's headphones while reading aloud: sentence controls, speed, voice, Turn off.
+    ReadAloud,
 }
 
 pub struct Reader {
@@ -47,7 +49,9 @@ pub struct Reader {
     restart_at: Option<Instant>,
     /// For detecting a double-click on a sentence: (block, sentence, when).
     last_click: Option<(usize, usize, Instant)>,
-    /// Read-aloud off: the progress bar hides once the mouse has been still until this moment.
+    /// Read-aloud is on for this visit (the top bar's headphones): the control pill shows.
+    tts: bool,
+    /// The top bars and the pill hide once the mouse has been still until this moment.
     bar_until: Instant,
     bar_hidden: bool,
     pub panel: Panel,
@@ -60,8 +64,8 @@ pub struct Reader {
 const BEAT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
-/// How long the progress bar stays after the mouse stops (read-aloud off only).
-const BAR_IDLE: Duration = Duration::from_secs(3);
+/// How long the top bars and the read-aloud pill stay after the mouse stops.
+const BAR_IDLE: Duration = Duration::from_secs(4);
 
 struct Translation {
     to: &'static str,
@@ -147,6 +151,7 @@ impl Fander {
                         resume: None,
                         restart_at: None,
                         last_click: None,
+                        tts: false,
                         bar_until: Instant::now() + BAR_IDLE,
                         bar_hidden: false,
                         panel: Panel::None,
@@ -241,6 +246,7 @@ impl Fander {
     /// is being translated, from the moment it's done.
     fn narrate_from(&mut self, block: usize, from: usize, cx: &mut Context<Self>) {
         let Some(r) = self.reader.as_mut() else { return };
+        r.tts = true; // a double-click or Space starts it too: show the pill so it can be paused
         if r.translation.as_ref().is_some_and(|tr| tr.chapter != r.chapter || !tr.finished) {
             r.narrate_after = Some((block, from)); // `tick_translation` starts it
             return cx.notify();
@@ -286,7 +292,22 @@ impl Fander {
         }
     }
 
-    /// Mouse moved over the reader: bring the progress bar back for a few seconds.
+    /// Top bar headphones while read-aloud is off: on for this visit, reading from the top of the page.
+    fn start_reading(&mut self, cx: &mut Context<Self>) {
+        self.show_bar(cx);
+        self.toggle_play(cx);
+    }
+
+    /// The read-aloud sheet's Turn off: stops, and the pill goes until the headphones are pressed again.
+    fn stop_reading(&mut self, cx: &mut Context<Self>) {
+        self.stop_narration(cx);
+        if let Some(r) = self.reader.as_mut() {
+            r.tts = false;
+            r.panel = Panel::None;
+        }
+    }
+
+    /// Mouse moved over the reader: bring the top bars and the pill back for a few seconds.
     fn show_bar(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.reader.as_mut() else { return };
         r.bar_until = Instant::now() + BAR_IDLE;
@@ -528,7 +549,8 @@ impl Fander {
         self.log_reading(false);
         let auto_continue = self.prefs.auto_continue;
         let Some(r) = self.reader.as_mut() else { return };
-        if !r.bar_hidden && Instant::now() >= r.bar_until {
+        // Not while a sheet or the speed popover is open: they were opened from the bars.
+        if !r.bar_hidden && r.panel == Panel::None && Instant::now() >= r.bar_until {
             r.bar_hidden = true;
             cx.notify();
         }
@@ -679,35 +701,79 @@ impl Fander {
         let ch = &r.doc.chapters[r.chapter];
         let pages = self.prefs.mode == ReadMode::Pages;
 
+        let read_aloud = self.prefs.read_aloud;
         let top = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
+            .gap_1()
             .h(px(56.))
             .px_3()
-            .border_b_1()
-            .border_color(t.border)
             .child(icon_button("r-back", icon::BACK, &t).on_click(cx.listener(|this, _, _, cx| this.close_book(cx))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(div().text_size(px(11.)).text_color(t.muted).truncate().child(r.title.clone()))
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(ch.title.clone())),
-            )
+            .child(div().flex_1())
             .child(icon_button("r-prev", icon::CHEVRON_LEFT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(-1, cx))))
             .child(icon_button("r-next", icon::CHEVRON_RIGHT, &t).on_click(cx.listener(|this, _, _, cx| this.change_chapter(1, cx))))
             .child(icon_button("r-toc", icon::CONTENTS, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Contents, cx))))
+            // Settings > Read aloud off keeps the reader to just reading.
+            .when(read_aloud, |d| {
+                d.child(if r.tts {
+                    // Filled and in the primary color while on, as Phosphor's active state.
+                    div()
+                        .id("r-tts")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(40.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(alpha(t.primary, 0.16))
+                        .child(icon(icon::HEADPHONES_FILL, 20., t.primary))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::ReadAloud, cx)))
+                } else {
+                    icon_button("r-tts", icon::HEADPHONES, &t).on_click(cx.listener(|this, _, _, cx| this.start_reading(cx)))
+                })
+            })
             .child(
                 icon_button("r-translate", icon::TRANSLATE, &t)
                     .when(r.translation.is_some(), |b| b.bg(alpha(t.primary, 0.16)))
                     .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Translate, cx))),
             )
             .child(icon_button("r-type", icon::TYPE, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Typography, cx))));
+
+        // Under the icons: story, chapter, where in the book, and a thin progress line.
+        let progress = r.progress();
+        let chapter_label = if ch.title.is_empty() || ch.title == r.title { format!("Chapter {}", r.chapter + 1) } else { ch.title.clone() };
+        let strip = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_4()
+                    .px_6()
+                    .pb_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().font_family("PT Serif").text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
+                            .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(chapter_label)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.muted)
+                            .child(format!("{} of {} · {}%", r.chapter + 1, r.doc.chapters.len(), (progress * 100.).round())),
+                    ),
+            )
+            .child(progress_bar(progress as f32, t.primary, alpha(t.text, 0.1), 2.));
 
         let body = list(r.list.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full();
 
@@ -730,8 +796,10 @@ impl Fander {
         };
 
         let panel = r.panel;
-        // The bar gets out of the way when the mouse rests, unless it is reading aloud (its controls are then in use).
-        let bar = r.narration.is_some() || panel == Panel::Speed || !r.bar_hidden;
+        // The bars and the pill get out of the way when the mouse rests; they stay in place (only
+        // fading), so the text never moves under the reader.
+        let shown = !r.bar_hidden || panel != Panel::None;
+        let tts = r.tts && read_aloud;
         div()
             .relative()
             .size_full()
@@ -740,24 +808,26 @@ impl Fander {
             .bg(t.bg)
             .text_color(t.text)
             .on_mouse_move(cx.listener(|this, _, _, cx| this.show_bar(cx)))
-            .child(top)
+            .child(div().flex().flex_col().flex_none().when(!shown, |d| d.opacity(0.)).child(top).child(strip))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .pt_8()
-                    .pb(px(if self.prefs.read_aloud { 112. } else { 24. }))
+                    .pt_6()
+                    .pb(px(if tts { 88. } else { 24. }))
                     .child(body)
                     .when(pages, |d| d.child(zone("zone-l", true, cx)).child(zone("zone-r", false, cx))),
             )
-            .when(bar, |d| d.child(self.player_bar(&t, cx)))
+            .when(tts && shown, |d| d.child(self.player_pill(&t, cx)))
             .when(panel == Panel::Speed, |d| d.child(self.speed_popover(&t, cx)))
-            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices | Panel::Translate), |d| d.child(self.side_sheet(panel, &t, cx)))
+            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices | Panel::Translate | Panel::ReadAloud), |d| d.child(self.side_sheet(panel, &t, cx)))
             .children(self.translating_dialog(&t, cx))
     }
 
-    fn player_bar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Read-aloud pill, only while read-aloud is on: voice, sentence back, play/pause, sentence on,
+    /// stop, speed. Wide and thin, centered at the bottom.
+    fn player_pill(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let r = self.reader.as_ref().unwrap();
         let n = r.narration.as_ref();
         let paused = n.is_some_and(|n| n.paused);
@@ -766,137 +836,139 @@ impl Fander {
         let speaking = n.is_some_and(|n| n.speaking && !n.paused);
         let active = n.is_some() || r.restart_at.is_some() || r.narrate_after.is_some();
         let installing = *self.installing.lock().unwrap();
-        let (name, desc) = tts::voice_label(self.reading_voice());
+        let name = tts::voice_label(self.reading_voice()).0;
         let (va, vb) = cover_colors(&name);
-        let progress = r.progress();
         let t = *t;
 
-        // Play/pause FAB; a spinner rides on it while the voice prepares the first sentence.
         let play = div()
             .id("r-play")
-            .size(px(56.))
-            .rounded(px(18.))
+            .size(px(44.))
+            .rounded_full()
             .flex()
             .items_center()
             .justify_center()
             .bg(t.primary_container)
-            .shadow_md()
             .cursor_pointer()
             .hover(move |s| s.bg(crate::theme::mix(t.primary_container, t.on_primary_container, 0.08)))
-            .map(|d| {
-                if preparing {
-                    d.child(spinner("r-play-spin", 24., t.on_primary_container, &t))
-                } else {
-                    d.child(icon(if speaking { icon::PAUSE } else { icon::PLAY }, 24., t.on_primary_container))
-                }
+            .map(|d| match installing {
+                Some(_) => d.child(spinner("r-play-spin", 20., t.on_primary_container, &t)),
+                None if preparing => d.child(spinner("r-play-spin", 20., t.on_primary_container, &t)),
+                None => d.child(icon(if speaking { icon::PAUSE } else { icon::PLAY }, 22., t.on_primary_container)),
             })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
+            .when(installing.is_none(), |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))));
 
-        let chip_btn = |id: &'static str| {
-            let hover = alpha(t.text, 0.06);
-            div().id(id).flex().items_center().gap_2().h(px(48.)).pl_1().pr_3().rounded_full().cursor_pointer().hover(move |s| s.bg(hover))
-        };
-
-        div().absolute().bottom(px(20.)).left_0().right_0().flex().justify_center().px_6().child(
+        let hover = alpha(t.text, 0.06);
+        div().absolute().bottom(px(20.)).left_0().right_0().flex().justify_center().child(
             div()
                 .flex()
                 .items_center()
-                .gap_4()
-                .w_full()
-                .max_w(px(880.))
-                .px_5()
-                .py_3()
-                .rounded(px(28.))
+                .gap_1()
+                .p_1()
+                .rounded_full()
                 .bg(t.surface_hi)
                 .shadow_lg()
                 .occlude()
                 .child(
                     div()
-                        .w(px(190.))
-                        .flex_none()
+                        .id("r-voice")
+                        .size(px(44.))
+                        .rounded_full()
                         .flex()
-                        .flex_col()
-                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
                         .child(
                             div()
+                                .size(px(32.))
+                                .rounded_full()
                                 .flex()
-                                .justify_between()
+                                .items_center()
+                                .justify_center()
+                                .bg(va)
                                 .text_size(px(13.))
-                                .child(div().text_color(t.muted).child(format!("Chapter {} of {}", r.chapter + 1, r.doc.chapters.len())))
-                                .child(div().font_weight(FontWeight::BOLD).child(format!("{}%", (progress * 100.).round()))),
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(vb)
+                                .map(|d| if speaking || paused { d.child(waveform("r-wave", speaking, vb, &t)) } else { d.child(name.chars().next().unwrap_or('?').to_string()) }),
                         )
-                        .child(progress_bar(progress as f32, t.primary, t.surface_top, 4.)),
+                        .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Voices, cx))),
                 )
-                // Read-aloud off: the bar is reading progress plus a way to turn read-aloud on in place.
-                .when(!self.prefs.read_aloud, |d| {
-                    d.child(div().flex_1()).child(
-                        tonal_button("r-tts-on", Some(icon::HEADPHONES), "Read aloud", &t).on_click(cx.listener(|this, _, _, cx| this.set_read_aloud(true, cx))),
-                    )
-                })
-                .when(self.prefs.read_aloud, |d| d.child(div().flex_1())
+                .child(icon_button("r-sprev", icon::PREV, &t).when(n.is_none(), |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(-1, cx))))
+                .child(play)
+                .child(icon_button("r-snext", icon::NEXT, &t).when(n.is_none(), |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(1, cx))))
+                .child(icon_button("r-stop", icon::STOP, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.stop_narration(cx))))
                 .child(
                     div()
+                        .id("r-speed")
+                        .h(px(44.))
+                        .px_3()
+                        .rounded_full()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(icon_button("r-sprev", icon::PREV, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(-1, cx))))
-                        .child(play)
-                        .child(icon_button("r-snext", icon::NEXT, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(1, cx))))
-                        .child(
-                            icon_button("r-stop", icon::STOP, &t)
-                                .when(!active, |b| b.opacity(0.))
-                                .on_click(cx.listener(|this, _, _, cx| this.stop_narration(cx))),
-                        ),
-                )
-                .child(div().flex_1())
-                .child(match installing {
-                    Some(pct) => div()
-                        .w(px(220.))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .text_size(px(13.))
-                        .child(div().text_color(t.muted).child(format!("Downloading voices… {pct}%")))
-                        .child(if pct == 0 { progress_indeterminate("r-dl", &t).into_any_element() } else { progress_bar(pct as f32 / 100., t.primary, t.surface_top, 4.).into_any_element() })
-                        .into_any_element(),
-                    None => div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            chip_btn("r-voice")
-                                .child(
-                                    div()
-                                        .size(px(36.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(va)
-                                        .text_size(px(14.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(vb)
-                                        .map(|d| if speaking || paused { d.child(waveform("r-wave", speaking, vb, &t)) } else { d.child(name.chars().next().unwrap_or('?').to_string()) }),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(name.clone()))
-                                        .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Voices, cx))),
-                        )
-                        .child(
-                            chip_btn("r-speed")
-                                .pl_3()
-                                .child(icon(icon::SPEED, 18., t.muted))
-                                .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(format!("{:.2}×", self.prefs.speed).replace(".00×", ".0×")))
-                                .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Speed, cx))),
-                        )
-                        .into_any_element(),
-                })),
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(format!("{:.2}×", self.prefs.speed).replace(".00×", ".0×"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Speed, cx))),
+                ),
         )
+    }
+
+    /// The headphones' sheet while reading aloud: the controls bigger, speed, then the voices.
+    fn read_aloud_sheet(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = self.reader.as_ref().unwrap();
+        let n = r.narration.as_ref();
+        let speaking = n.is_some_and(|n| n.speaking && !n.paused);
+        let active = n.is_some() || r.restart_at.is_some() || r.narrate_after.is_some();
+        let installing = *self.installing.lock().unwrap();
+        let speed = self.prefs.speed;
+        let weak = cx.entity().downgrade();
+        let set: Rc<dyn Fn(f32, &mut Window, &mut App)> = Rc::new(move |v, _, cx| {
+            weak.update(cx, |this, cx| this.set_speed(v, cx)).ok();
+        });
+        let t = *t;
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .pb_6()
+            .when_some(installing, |d, pct| d.child(div().text_size(px(13.)).text_color(t.muted).child(format!("Downloading voices… {pct}%"))))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(icon_button("ra-prev", icon::PREV, &t).when(n.is_none(), |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(-1, cx))))
+                    .child(
+                        div()
+                            .id("ra-play")
+                            .size(px(64.))
+                            .rounded(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.primary_container)
+                            .cursor_pointer()
+                            .child(icon(if speaking { icon::PAUSE } else { icon::PLAY }, 28., t.on_primary_container))
+                            .when(installing.is_none(), |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))),
+                    )
+                    .child(icon_button("ra-next", icon::NEXT, &t).when(n.is_none(), |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.step_sentence(1, cx))))
+                    .child(icon_button("ra-stop", icon::STOP, &t).when(!active, |b| b.opacity(0.38)).on_click(cx.listener(|this, _, _, cx| this.stop_narration(cx)))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Speed"))
+                    .child(div().text_color(t.primary).font_weight(FontWeight::BOLD).child(format!("{speed:.2}×"))),
+            )
+            .child(slider("ra-speed", speed, 0.5..2.0, 0.05, 340., &t, set))
+            .child(outlined_button("ra-off", None, "Turn off read aloud", &t).on_click(cx.listener(|this, _, _, cx| this.stop_reading(cx))))
+            .child(div().pt_2().font_weight(FontWeight::SEMIBOLD).child("Voice"))
+            .child(div().mx(px(-24.)).child(self.voice_list(&t, cx)))
     }
 
     fn speed_popover(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -907,8 +979,9 @@ impl Fander {
             weak.update(cx, |this, cx| this.set_speed(v, cx)).ok();
         });
         let rise = if t.reduce_motion { 0. } else { 12. };
-        div().absolute().bottom(px(112.)).left_0().right_0().flex().justify_center().px_6().child(
-            div().w_full().max_w(px(880.)).flex().justify_end().child(
+        // Above the pill, under its speed button.
+        div().absolute().bottom(px(84.)).left_0().right_0().flex().justify_center().px_6().child(
+            div().w_full().max_w(px(560.)).flex().justify_end().child(
                 div()
                     .id("speed-pop")
                     .w(px(340.))
@@ -953,6 +1026,7 @@ impl Fander {
             Panel::Contents => ("Contents", self.contents(t, cx).into_any_element(), "sheet-toc"),
             Panel::Voices => ("Voice", self.voice_list(t, cx).into_any_element(), "sheet-voice"),
             Panel::Translate => ("Translate", self.translate_list(t, cx).into_any_element(), "sheet-tr"),
+            Panel::ReadAloud => ("Read aloud", self.read_aloud_sheet(t, cx).into_any_element(), "sheet-ra"),
             _ => ("Text & layout", self.typography(t, cx).into_any_element(), "sheet-type"),
         };
         let slide = if t.reduce_motion { 0. } else { 48. };
@@ -996,6 +1070,7 @@ impl Fander {
         let ch = &r.doc.chapters[r.chapter];
         let map: Vec<_> = ch.blocks.iter().enumerate().skip(top).flat_map(|(bi, b)| b.sentences().into_iter().map(move |s| (bi, s))).take(40).collect();
         r.narration = Some(Narration { job: u64::MAX, chapter: r.chapter, map, current: Some(3), paused: false, speaking: true });
+        r.tts = true;
         cx.notify();
     }
 

@@ -29,6 +29,47 @@ pub fn split_tags(tags: &[String]) -> (Vec<&String>, Vec<&String>) {
     (tags[..n].iter().collect(), tags[n..].iter().collect())
 }
 
+/// "AO3" is what readers call it; other site names are short already.
+pub fn short_site(site: &str) -> &str {
+    if site == "Archive of Our Own" { "AO3" } else { site }
+}
+
+/// AO3's ratings in a word ("Teen And Up Audiences" -> "Teen"); other sites' as they are.
+pub fn short_rating(rating: &str) -> &str {
+    match rating {
+        "General Audiences" => "General",
+        "Teen And Up Audiences" => "Teen",
+        "Not Rated" => "Not rated",
+        r => r,
+    }
+}
+
+/// "2016-03-16" as "16 Mar 2016"; anything else as it is.
+pub fn day_label(ymd: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let parts: Vec<&str> = ymd.split('-').collect();
+    match parts[..] {
+        [y, m, d] => match (y.parse::<u32>(), m.parse::<usize>(), d.parse::<u32>()) {
+            (Ok(y), Ok(m @ 1..=12), Ok(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
+            _ => ymd.to_string(),
+        },
+        _ => ymd.to_string(),
+    }
+}
+
+/// Site, status and rating, one pill family.
+pub fn badges(m: &Meta, t: &Theme) -> Vec<Div> {
+    let mut out = vec![];
+    if !m.site.is_empty() {
+        out.push(badge(short_site(&m.site).to_string(), t.primary_container, t.on_primary_container));
+    }
+    out.extend(status_badge(&m.status, t));
+    if !m.rating.is_empty() {
+        out.push(badge(short_rating(&m.rating).to_string(), t.surface_hi, t.muted));
+    }
+    out
+}
+
 pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
     match status {
         "" => None,
@@ -69,9 +110,7 @@ pub fn story_card(m: &Meta, progress: Option<f32>, more: Vec<String>, actions: A
                                 .gap_2()
                                 .flex_1()
                                 .min_w_0()
-                                .when(!m.site.is_empty(), |d| d.child(badge(m.site.clone(), t.primary_container, t.on_primary_container)))
-                                .children(status_badge(&m.status, t))
-                                .when(!m.rating.is_empty(), |d| d.child(chip(m.rating.clone(), t))),
+                                .children(badges(m, t)),
                         )
                         .child(actions),
                 )
