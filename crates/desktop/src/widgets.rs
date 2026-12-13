@@ -538,15 +538,7 @@ pub fn runs(styles: &[(Range<usize>, Style)], mark: Option<Range<usize>>, mark_b
         .collect()
 }
 
-/// "12.3k", "1.2M".
-pub fn compact(n: i64) -> String {
-    match n {
-        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
-        n if n >= 10_000 => format!("{}k", n / 1000),
-        n if n >= 1_000 => format!("{:.1}k", n as f64 / 1e3),
-        n => n.to_string(),
-    }
-}
+pub use fander_core::compact;
 
 #[cfg(test)]
 mod tests {

@@ -140,6 +140,12 @@ pub struct StoryPreview {
     pub words: i64,
     pub chapters: String,
     pub status: String,
+    /// Kudos or votes, hits or reads, and the last update ("YYYY-MM-DD"); 0 or empty if unknown.
+    pub likes: i64,
+    pub reads: i64,
+    pub updated: String,
+    /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+    pub facts: Vec<String>,
     /// Id of the copy already in the library, if any (downloading updates it).
     pub existing_id: Option<i64>,
 }
@@ -161,6 +167,10 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
         words: i.words as i64,
         chapters: i.chapters.clone(),
         status: i.status.clone(),
+        likes: i.likes as i64,
+        reads: i.reads as i64,
+        updated: i.updated.clone(),
+        facts: i.facts(),
         existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
     }
 }
@@ -170,14 +180,10 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
 /// A website that can be searched.
 pub struct SiteInfo {
     pub name: String,
-    /// What to expect from it, in one sentence.
-    pub note: String,
-    /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
-    pub in_app: bool,
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
-/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
+/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
 pub struct SearchQuery {
     pub words: String,
     pub fandom: String,
@@ -198,7 +204,13 @@ pub struct SearchResults {
 
 #[frb(sync)]
 pub fn search_sites() -> Vec<SiteInfo> {
-    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into(), note: s.note().into(), in_app: s.in_app() }).collect()
+    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into() }).collect()
+}
+
+/// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
+#[frb(sync)]
+pub fn search_sorts() -> Vec<(String, String)> {
+    source::SORTS.iter().map(|(l, c)| (l.to_string(), c.to_string())).collect()
 }
 
 fn site_named(name: &str) -> Result<source::SearchSite> {

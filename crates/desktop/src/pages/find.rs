@@ -9,7 +9,7 @@ use crate::pages::details::details_view;
 use crate::pages::library::story_card;
 use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
-use fander_core::source::{self, RATINGS, Search, SearchSite, StoryInfo, TagKind};
+use fander_core::source::{self, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
@@ -127,15 +127,26 @@ impl FindState {
 impl FindState {
     /// Puts a site's newly arrived works (`range` of its list) into the mixed list.
     fn place(&mut self, site: SearchSite, range: std::ops::Range<usize>) {
-        if self.started.elapsed() < SETTLE {
+        let start = if self.started.elapsed() < SETTLE {
             // Round-robin, so each site's best matches come first and the sites mix.
             self.group.push((site, range));
             self.merged.truncate(self.fixed);
             self.merged.extend(round_robin(&self.group));
+            self.fixed
         } else {
             self.group.clear();
+            let start = self.merged.len();
             self.merged.extend(range.map(|i| (site, i)));
             self.fixed = self.merged.len();
+            start
+        };
+        // Sorted by a number: the new answers among themselves (only AO3 sorts on its side).
+        let Some(sort) = self.query.as_ref().map(|q| q.sort.clone()) else { return };
+        let key = |(s, i): &(SearchSite, usize)| self.results.iter().find(|r| r.site == *s).and_then(|r| r.works.get(*i)?.sort_key(&sort));
+        let mut tail: Vec<_> = self.merged[start..].iter().map(|e| (key(e), *e)).collect();
+        if tail.iter().any(|(k, _)| k.is_some()) {
+            tail.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
+            self.merged.splice(start.., tail.into_iter().map(|(_, e)| e));
         }
     }
 
@@ -170,7 +181,6 @@ fn meta_of(w: &StoryInfo) -> Meta {
     }
 }
 
-const SORTS: [(&str, &str); 4] = [("Best match", "_score"), ("Kudos", "kudos_count"), ("Updated", "revised_at"), ("Words", "word_count")];
 
 impl Fander {
     /// Search pressed: starts it and brings the results into view.
@@ -346,7 +356,7 @@ impl Fander {
         });
         let r = &mut f.results[i];
         cx.notify();
-        if r.loading || !site.in_app() {
+        if r.loading {
             return;
         }
         r.loading = true;
@@ -360,21 +370,24 @@ impl Fander {
                 let Some(i) = f.results.iter().position(|r| r.site == site).filter(|_| f.round == round) else { return };
                 let mut r = f.results.remove(i);
                 r.loading = false;
+                let start = r.works.len();
                 match res {
                     Ok(found) => {
                         r.page = page;
                         r.total = found.total;
                         r.has_more = found.has_more;
-                        let start = r.works.len();
                         r.works.extend(found.works);
-                        f.place(site, start..r.works.len());
                     }
                     Err(e) => r.error = Some(format!("{e:#}")),
                 }
+                let arrived = start..r.works.len();
                 let quick = f.started.elapsed() < SETTLE;
-                let below = |r: &SiteResults| r.loading || !r.site.in_app() || (quick && r.site as usize > site as usize);
+                let below = |r: &SiteResults| r.loading || (quick && r.site as usize > site as usize);
                 let i = if page > 1 { i } else { f.results.iter().position(below).unwrap_or(f.results.len()) };
                 f.results.insert(i, r);
+                if !arrived.is_empty() {
+                    f.place(site, arrived);
+                }
                 cx.notify();
             })
             .ok();
@@ -475,7 +488,11 @@ impl Fander {
                     .items_end()
                     .gap_5()
                     .child(labeled("Rating", segmented("find-rating", ratings, &t).into_any_element()))
-                    .child(labeled("Sort by", segmented("find-sort", sorts, &t).into_any_element()))
+                    .child(
+                        labeled("Sort by", segmented("find-sort", sorts, &t).into_any_element()).when(f.sort != "_score" && f.sites.contains(&SearchSite::Wattpad), |d| {
+                            d.child(div().text_size(px(13.)).text_color(t.muted).child("Wattpad can't sort, so its results are sorted among those loaded."))
+                        }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -497,7 +514,7 @@ impl Fander {
                 this.find.only = None;
                 cx.notify();
             }));
-            let of = f.results.iter().enumerate().filter(|(_, r)| r.site.in_app()).map(|(i, r)| {
+            let of = f.results.iter().enumerate().map(|(i, r)| {
                 let site = r.site;
                 let label = if r.page == 0 { site.name().to_string() } else { format!("{} · {}", site.name(), compact(r.total as i64)) };
                 toggle_chip(("find-tab", site as usize), label, f.only == Some(site), &t)
@@ -602,7 +619,7 @@ impl Fander {
             })
     }
 
-    /// Notes for sites that can't be searched here or failed, then the mixed results.
+    /// Sites that failed, then the mixed results.
     fn results_list(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let f = &self.find;
@@ -610,18 +627,6 @@ impl Fander {
         let notes = f.results.iter().filter(|r| mine(r.site)).filter_map(|r| {
             let site = r.site;
             let id = site as usize;
-            if !site.in_app() {
-                let url = f.query.as_ref().map(|q| site.url(q)).unwrap_or_default();
-                return Some(
-                    card(&t)
-                        .p_5()
-                        .flex()
-                        .items_center()
-                        .gap_5()
-                        .child(div().flex_1().min_w_0().child(section_heading(site.name(), &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(site.note())))
-                        .child(outlined_button(("find-open", id), Some(icon::LINK), "Search in browser", &t).on_click(move |_, _, cx| cx.open_url(&url))),
-                );
-            }
             let msg = r.error.clone()?;
             Some(
                 div()
@@ -643,7 +648,7 @@ impl Fander {
             .filter_map(|(s, i)| f.results.iter().find(|r| r.site == *s)?.works.get(*i))
             .map(|w| self.result_card(w, cx).into_any_element())
             .collect();
-        let searched = f.results.iter().filter(|r| mine(r.site) && r.site.in_app());
+        let searched = f.results.iter().filter(|r| mine(r.site));
         let loading = searched.clone().any(|r| r.loading);
         let more: Vec<SearchSite> = searched.clone().filter(|r| r.has_more && r.error.is_none()).map(|r| r.site).collect();
         let done = !loading && searched.clone().count() > 0 && searched.clone().all(|r| r.error.is_none());
@@ -692,7 +697,7 @@ impl Fander {
         let t = self.theme;
         let hover = t.outline;
         let open = w.clone();
-        story_card(&meta_of(w), None, self.add_button(w, cx).into_any_element(), &t)
+        story_card(&meta_of(w), None, w.facts(), self.add_button(w, cx).into_any_element(), &t)
             .id(SharedString::from(format!("find-card-{}", w.url)))
             .cursor_pointer()
             .border_2()

@@ -51,6 +51,10 @@ Future<Lookup> lookUp({required String url}) =>
 List<SiteInfo> searchSites() =>
     RustLib.instance.api.crateApiFanderSearchSites();
 
+/// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
+List<(String, String)> searchSorts() =>
+    RustLib.instance.api.crateApiFanderSearchSorts();
+
 /// One page (1-based) of results from the site with this name.
 Future<SearchResults> searchSite({
   required String site,
@@ -449,8 +453,8 @@ class NarrationItem {
           text == other.text;
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
-/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
+/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
 class SearchQuery {
   final String words;
   final String fandom;
@@ -527,25 +531,17 @@ class SearchResults {
 class SiteInfo {
   final String name;
 
-  /// What to expect from it, in one sentence.
-  final String note;
-
-  /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
-  final bool inApp;
-
-  const SiteInfo({required this.name, required this.note, required this.inApp});
+  const SiteInfo({required this.name});
 
   @override
-  int get hashCode => name.hashCode ^ note.hashCode ^ inApp.hashCode;
+  int get hashCode => name.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SiteInfo &&
           runtimeType == other.runtimeType &&
-          name == other.name &&
-          note == other.note &&
-          inApp == other.inApp;
+          name == other.name;
 }
 
 /// One card of Rewind / "Your reading" (see fander_core::stats::Slide).
@@ -687,6 +683,14 @@ class StoryPreview {
   final String chapters;
   final String status;
 
+  /// Kudos or votes, hits or reads, and the last update ("YYYY-MM-DD"); 0 or empty if unknown.
+  final PlatformInt64 likes;
+  final PlatformInt64 reads;
+  final String updated;
+
+  /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+  final List<String> facts;
+
   /// Id of the copy already in the library, if any (downloading updates it).
   final PlatformInt64? existingId;
 
@@ -702,6 +706,10 @@ class StoryPreview {
     required this.words,
     required this.chapters,
     required this.status,
+    required this.likes,
+    required this.reads,
+    required this.updated,
+    required this.facts,
     this.existingId,
   });
 
@@ -718,6 +726,10 @@ class StoryPreview {
       words.hashCode ^
       chapters.hashCode ^
       status.hashCode ^
+      likes.hashCode ^
+      reads.hashCode ^
+      updated.hashCode ^
+      facts.hashCode ^
       existingId.hashCode;
 
   @override
@@ -736,6 +748,10 @@ class StoryPreview {
           words == other.words &&
           chapters == other.chapters &&
           status == other.status &&
+          likes == other.likes &&
+          reads == other.reads &&
+          updated == other.updated &&
+          facts == other.facts &&
           existingId == other.existingId;
 }
 

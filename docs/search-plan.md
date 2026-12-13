@@ -158,6 +158,11 @@ Suggestions older than 30 days are refreshed in the background. The saved last `
 
 1. **AO3 tag pickers** (biggest win, fixes the 5-vs-78,244 gap). **Built on `feature/ao3-tag-pickers`:** core `suggest_tags` (one try, 20 s deadline) and `known_tags` (instant matches from earlier answers), cached for 30 days in `tag_suggestions.json` in the data folder instead of a SQLite table (simpler, same effect). Wattpad gets the plain part of AO3 names (`plain_tag`). Pickers with chips on desktop and mobile; typed text that isn't picked blocks the search with a hint, unless AO3 failed, then it's used as typed. FFI: `suggest_tags`, `known_tags`. On 2026-12-12 AO3 took 8 to 50 s or sent 429 for suggestions after a day of testing, so the cache matters.
 2. **Universal `Query` + translators.** AO3 fast path, Wattpad ship expansion, stats fields (`kudos`, `hits`, `votes`, `reads`, `updated`) on `StoryInfo`, `Sort`. Remove SquidgeWorld from search.
+   **Built (2026-12-12), smaller than planned:** `Search` keeps its comma-separated fields (AO3 tag names never contain commas), so no new `Query` type yet; phase 5's filters will need it.
+   - Search sites are AO3 and Wattpad; FanFiction.net and SquidgeWorld links still download.
+   - `StoryInfo` has `likes`, `reads`, `updated`, `facts()` and `sort_key()`. `SORTS` lists Best match, Popular, Most read, Updated and Longest. Each arriving batch is sorted among itself.
+   - AO3 fast path: a lone tag with no other filters uses `/tags/<tag>/works` (next link is `li.next a` there).
+   - **Wattpad ships, measured:** full names lose most stories (Kakashi/Iruka: 122 vs 1,088 for "kakashi iruka"; Sasuke/Naruto: 6,159 vs 27,360). AO3 synonyms aren't needed. Wattpad gets one name per person, and which name is chosen by asking Wattpad for each combination (up to 8, in parallel, about 0.5 s, kept for the session). Single-name counts mislead ("hatake" 50,247 > "kakashi" 19,179) while whole queries don't ("naruto kakashi" 15,059 > "naruto hatake" 5,591).
 3. **Merge Add story + Find** on desktop (`download.rs` into `find.rs`, one nav entry) and mobile (`add_story.dart` into `find.dart`, one tab).
 4. **Fandom-first flow**: popular relationships and characters per fandom, per-site filter visibility.
 5. **Savior-style exclusions**, language, word range, crossovers, "hidden by filters" count.

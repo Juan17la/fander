@@ -38,11 +38,12 @@ pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
 }
 
 /// Wide card with everything a story can say at a glance: library list rows and search results.
-/// `actions` sits at the top right.
-pub fn story_card(m: &Meta, progress: Option<f32>, actions: AnyElement, t: &Theme) -> Div {
+/// `actions` sits at the top right; `more` facts (a search result's kudos, hits…) follow words and chapters.
+pub fn story_card(m: &Meta, progress: Option<f32>, more: Vec<String>, actions: AnyElement, t: &Theme) -> Div {
     let (rels, tags) = split_tags(&m.tags);
     let mut facts = vec![format!("{} words", compact(m.words)), format!("{} {}", m.chapters, if m.chapters == 1 { "chapter" } else { "chapters" })];
     facts.extend(progress.map(|p| percent_label(p as f64)));
+    facts.extend(more);
     let more = tags.len().saturating_sub(10);
     card(t)
         .p_5()
@@ -422,7 +423,7 @@ impl Fander {
                 .into_any_element()
         };
         let hover = t.outline;
-        story_card(&b.meta, Some(b.progress as f32), actions, &t)
+        story_card(&b.meta, Some(b.progress as f32), vec![], actions, &t)
             .id(("row", ix))
             .cursor_pointer()
             .border_2()

@@ -83,6 +83,12 @@ pub struct StoryInfo {
     pub chapters: String,
     /// "Complete" or "In progress" (empty if unknown).
     pub status: String,
+    /// Kudos (AO3) or votes (Wattpad); 0 if unknown.
+    pub likes: u64,
+    /// Hits (AO3) or reads (Wattpad); 0 if unknown.
+    pub reads: u64,
+    /// Last update, "YYYY-MM-DD" (empty if unknown).
+    pub updated: String,
     /// FicHub's EPUB. Empty for the other sites: their stories are saved as HTML.
     download_url: String,
 }
@@ -134,6 +140,50 @@ impl StoryInfo {
     /// File type `download` returns: "epub" from FicHub, "html" from the other sites.
     pub fn format(&self) -> &'static str {
         if self.download_url.is_empty() { "html" } else { "epub" }
+    }
+
+    /// Popularity and freshness in the site's own words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+    pub fn facts(&self) -> Vec<String> {
+        let (likes, reads) = if self.site == "Wattpad" { ("votes", "reads") } else { ("kudos", "hits") };
+        let mut out = vec![];
+        if self.likes > 0 {
+            out.push(format!("{} {likes}", crate::compact(self.likes as i64)));
+        }
+        if self.reads > 0 {
+            out.push(format!("{} {reads}", crate::compact(self.reads as i64)));
+        }
+        if !self.updated.is_empty() {
+            out.push(format!("Updated {}", self.updated));
+        }
+        out
+    }
+
+    /// Where `sort` (one of `SORTS`) puts this work, highest first; None for best match.
+    pub fn sort_key(&self, sort: &str) -> Option<u64> {
+        match sort {
+            "kudos_count" => Some(self.likes),
+            "hits" => Some(self.reads),
+            "word_count" => Some(self.words),
+            "revised_at" => Some(self.updated.replace('-', "").parse().unwrap_or(0)),
+            _ => None,
+        }
+    }
+}
+
+/// How results can be ordered: label and AO3 sort column. AO3 sorts all its results; Wattpad
+/// only by best match, so the other orders sort what has been loaded.
+pub const SORTS: [(&str, &str); 5] = [("Best match", "_score"), ("Popular", "kudos_count"), ("Most read", "hits"), ("Updated", "revised_at"), ("Longest", "word_count")];
+
+/// "12 Dec 2026" (AO3 listings) as "2026-12-12"; anything else stays as it is.
+fn iso_date(date: &str) -> String {
+    let parts: Vec<&str> = date.split_whitespace().collect();
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    match parts[..] {
+        [d, m, y] => match (d.parse::<u32>(), months.iter().position(|x| *x == m)) {
+            (Ok(d), Some(m)) => format!("{y}-{:02}-{d:02}", m + 1),
+            _ => date.to_string(),
+        },
+        _ => date.to_string(),
     }
 }
 
@@ -189,6 +239,9 @@ fn parse_otw_story(page: &str) -> StoryInfo {
                 let stats = clean(dd);
                 let after = |label: &str| stats.split_once(label).and_then(|(_, v)| v.split_whitespace().next()).unwrap_or("").to_string();
                 info.words = after("Words:").replace(',', "").parse().unwrap_or(0);
+                info.likes = after("Kudos:").replace(',', "").parse().unwrap_or(0);
+                info.reads = after("Hits:").replace(',', "").parse().unwrap_or(0);
+                info.updated = ["Updated:", "Completed:", "Published:"].iter().map(|l| after(l)).find(|d| !d.is_empty()).unwrap_or_default();
                 info.chapters = after("Chapters:");
                 info.status = status_of(&info.chapters).into();
             }
@@ -213,7 +266,7 @@ fn wattpad_story(id: u64) -> Result<serde_json::Value> {
     Ok(serde_json::from_str(&page(&url, None, "\"parts\"")?)?)
 }
 
-const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled";
+const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled,voteCount,readCount,lastPublishedPart(createDate)";
 
 fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
     let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
@@ -231,6 +284,9 @@ fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
         words: s["length"].as_u64().unwrap_or(0) / 6,
         chapters: s["numParts"].as_u64().or(s["parts"].as_array().map(|p| p.len() as u64)).unwrap_or(0).to_string(),
         status: if s["completed"] == true { "Complete" } else { "In progress" }.into(),
+        likes: s["voteCount"].as_u64().unwrap_or(0),
+        reads: s["readCount"].as_u64().unwrap_or(0),
+        updated: text(&s["lastPublishedPart"]["createDate"]).chars().take(10).collect(),
         download_url: String::new(),
     }
 }
@@ -282,25 +338,83 @@ pub struct Search {
 
 impl Search {
     pub fn is_empty(&self) -> bool {
-        self.text().is_empty()
+        [&self.words, &self.fandom, &self.relationship, &self.characters, &self.tags].iter().all(|f| f.trim().is_empty())
     }
+}
 
-    /// Every field in one line, for sites with a single search box. AO3 tag names are cut to
-    /// their plain part: Wattpad finds 201,635 for "Harry Potter", 60,771 for "Harry Potter - J. K. Rowling".
-    fn text(&self) -> String {
-        let tags = [&self.fandom, &self.relationship, &self.characters, &self.tags].into_iter().flat_map(|f| f.split(',')).map(plain_tag);
-        std::iter::once(self.words.clone())
-            .chain(tags)
-            .flat_map(|f| f.split(['/', '&']).flat_map(str::split_whitespace).map(String::from).collect::<Vec<_>>())
-            .collect::<Vec<_>>()
-            .join(" ")
+/// What Wattpad is asked (one box, every word must match): the user's words, the plain names of
+/// fandoms and tags, and one name per person in relationships and characters. Wattpad stories use
+/// first names: Kakashi/Iruka finds 1,088 as "kakashi iruka", 122 as "Hatake Kakashi Umino Iruka".
+/// Which name is the first one isn't known ("Draco Malfoy", "Hatake Kakashi"), so with `probe`
+/// each choice is tried and the one Wattpad finds most for wins (726 for "hatake umino"); without,
+/// an earlier winner or everyone's first name. Winners are kept until the app closes.
+fn wattpad_words(q: &Search, probe: bool) -> String {
+    static CHOSEN: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let tags = |f: &String| f.split(',').map(str::to_string).collect::<Vec<_>>();
+    let mut base: Vec<String> = q.words.split_whitespace().map(String::from).collect();
+    base.extend([&q.fandom, &q.tags].into_iter().flat_map(tags).map(|t| plain_tag(&t)));
+    let people: Vec<Vec<String>> = [&q.relationship, &q.characters]
+        .into_iter()
+        .flat_map(tags)
+        .flat_map(|t| plain_parts(&t))
+        // "Original Female Character(s)" stands for nobody in particular.
+        .filter(|p| !p.starts_with("Original "))
+        .map(|p| p.split_whitespace().filter(|n| n.chars().count() > 1 && !n.ends_with('.')).map(String::from).collect::<Vec<_>>())
+        .filter(|names| !names.is_empty())
+        .collect();
+    let key = format!("{base:?}{people:?}");
+    if let Some((_, words)) = CHOSEN.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        return words.clone();
     }
+    let line = |pick: &[usize]| distinct(base.iter().cloned().chain(people.iter().zip(pick).map(|(names, i)| names[*i].clone())));
+    let first = line(&vec![0; people.len()]);
+    // Every choice of names, up to 8 (a ship of two plus one character).
+    let mut picks: Vec<Vec<usize>> = vec![vec![]];
+    for names in &people {
+        picks = picks.into_iter().flat_map(|p| (0..names.len()).map(move |i| [p.clone(), vec![i]].concat())).collect();
+    }
+    if !probe || picks.len() < 2 || picks.len() > 8 {
+        return first;
+    }
+    let lines: Vec<String> = picks.iter().map(|p| line(p)).collect();
+    let totals: Vec<u64> = std::thread::scope(|s| {
+        let asks: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                s.spawn(move || {
+                    let url = format!("https://www.wattpad.com/v4/search/stories?query={}&limit=1&fields=total", encode(l));
+                    get(&agent(), &url, None).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()?["total"].as_u64()).unwrap_or(0)
+                })
+            })
+            .collect();
+        asks.into_iter().map(|a| a.join().unwrap_or(0)).collect()
+    });
+    // Ties (or no answers) keep the first names.
+    let best = (0..lines.len()).rev().max_by_key(|i| totals[*i]).map_or(first, |i| lines[i].clone());
+    CHOSEN.lock().unwrap().push((key, best.clone()));
+    best
+}
+
+/// Words joined once each, ignoring case.
+fn distinct(words: impl Iterator<Item = String>) -> String {
+    let mut seen: Vec<String> = vec![];
+    for w in words.collect::<Vec<_>>().iter().flat_map(|w| w.split_whitespace()) {
+        if !seen.iter().any(|s| s.eq_ignore_ascii_case(w)) {
+            seen.push(w.to_string());
+        }
+    }
+    seen.join(" ")
 }
 
 /// An AO3 tag name without what only tells tags apart: "Harry Potter - J. K. Rowling",
 /// "Naruto (Anime & Manga)" and "僕のヒーローアカデミア | My Hero Academia" lose the author, the
-/// parentheses and all but the last name. Each person in a ship is cut on their own.
+/// parentheses and all but the last name.
 fn plain_tag(name: &str) -> String {
+    plain_parts(name).join(" ")
+}
+
+/// `plain_tag` for each person in a ship ("A/B", "A & B") on their own.
+fn plain_parts(name: &str) -> Vec<String> {
     let mut bare = String::new();
     let mut depth = 0;
     for c in name.chars() {
@@ -314,9 +428,9 @@ fn plain_tag(name: &str) -> String {
     bare.split(['/', '&'])
         .map(|part| part.rsplit(" | ").next().unwrap_or(part))
         .map(|part| part.split(" - ").next().unwrap_or(part))
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 /// The kinds of AO3 tag a search can pick from.
@@ -430,49 +544,28 @@ fn parse_suggestions(json: &str) -> Result<Vec<String>> {
     Ok(json.as_array().into_iter().flatten().filter_map(|t| Some(t["name"].as_str()?.to_string())).collect())
 }
 
-/// Where a search can look.
+/// Where a search can look. FanFiction.net refuses apps (Cloudflare), so its stories are added by link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchSite {
     Ao3,
-    SquidgeWorld,
     Wattpad,
-    FanFiction,
 }
 
 impl SearchSite {
-    pub const ALL: [Self; 4] = [Self::Ao3, Self::SquidgeWorld, Self::Wattpad, Self::FanFiction];
+    pub const ALL: [Self; 2] = [Self::Ao3, Self::Wattpad];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Ao3 => AO3.name,
-            Self::SquidgeWorld => SQUIDGE.name,
             Self::Wattpad => "Wattpad",
-            Self::FanFiction => "FanFiction.net",
         }
-    }
-
-    /// What to expect from this site, in one sentence.
-    pub fn note(self) -> &'static str {
-        match self {
-            Self::Ao3 => "The largest archive. It can be slow when busy: if so, open the search in your browser.",
-            Self::SquidgeWorld => "A smaller archive with the same filters as AO3.",
-            Self::Wattpad => "Wattpad searches all your words at once and only sorts by best match.",
-            Self::FanFiction => "FanFiction.net only allows searching in a browser. Open it there, then add the story's link to Fander.",
-        }
-    }
-
-    /// False when the site refuses apps: offer `url` in the browser instead of `search`.
-    pub fn in_app(self) -> bool {
-        self != Self::FanFiction
     }
 
     /// The same search on the site itself, for the browser.
     pub fn url(self, q: &Search) -> String {
         match self {
             Self::Ao3 => otw_search_url(&AO3, q, 1),
-            Self::SquidgeWorld => otw_search_url(&SQUIDGE, q, 1),
-            Self::Wattpad => format!("https://www.wattpad.com/search/{}", encode(&q.text())),
-            Self::FanFiction => format!("https://www.fanfiction.net/search/?type=story&ready=1&keywords={}", encode(&q.text())),
+            Self::Wattpad => format!("https://www.wattpad.com/search/{}", encode(&wattpad_words(q, false))),
         }
     }
 }
@@ -488,13 +581,25 @@ pub struct SearchPage {
 
 /// Searches one site, 20 to 25 works per page (`page` is 1-based). Usually about a second each; AO3 can take much longer when busy.
 pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&str>) -> Result<SearchPage> {
-    let otw = |otw: &Otw| Ok(parse_otw_search(otw, &page(&otw_search_url(otw, q, page_no), ao3_cookie, "works-search region")?));
     match site {
-        SearchSite::Ao3 => otw(&AO3),
-        SearchSite::SquidgeWorld => otw(&SQUIDGE),
+        // A lone tag's own page is cached by AO3: 0.16 s where the same search took 7.8 s.
+        SearchSite::Ao3 => Ok(parse_otw_search(&AO3, &match ao3_tag_page(q, page_no) {
+            Some(url) => page(&url, ao3_cookie, " Works in ")?,
+            None => page(&otw_search_url(&AO3, q, page_no), ao3_cookie, "works-search region")?,
+        })),
         SearchSite::Wattpad => parse_wattpad_search(&page(&wattpad_search_url(q, page_no), None, "\"stories\"")?, &q.rating),
-        SearchSite::FanFiction => bail!("{}", site.note()),
     }
+}
+
+/// The address of the tag's own page of works when the search is a single tag and nothing else
+/// (its default order, newest update first, is the same as "Updated").
+fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
+    let tags: Vec<&str> = [&q.fandom, &q.relationship, &q.characters, &q.tags].into_iter().flat_map(|f| f.split(',')).map(str::trim).filter(|t| !t.is_empty()).collect();
+    let plain = q.words.trim().is_empty() && q.rating.is_empty() && !q.complete_only && matches!(q.sort.as_str(), "" | "_score" | "revised_at");
+    let [tag] = tags[..] else { return None };
+    // AO3's own escaping of tag names in addresses.
+    let name = tag.replace('/', "*s*").replace('&', "*a*").replace('.', "*d*").replace('?', "*q*").replace('#', "*h*");
+    plain.then(|| format!("{}/tags/{}/works?view_adult=true&page={}", AO3.home, encode(&name), page.max(1)))
 }
 
 fn encode(v: &str) -> String {
@@ -559,25 +664,32 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
                 tags,
                 rating: w.select(&sel("span.rating")).next().and_then(|e| e.value().attr("title")).unwrap_or("").into(),
                 words: one("dd.words").replace([',', ' '], "").parse().unwrap_or(0),
+                likes: one("dd.kudos").replace(',', "").parse().unwrap_or(0),
+                reads: one("dd.hits").replace(',', "").parse().unwrap_or(0),
+                updated: iso_date(&one("p.datetime")),
                 status: status_of(&chapters).into(),
                 chapters,
                 download_url: String::new(),
             })
         })
         .collect();
+    // "52,232 Found" on searches, "1 - 20 of 78,244 Works in …" on tag pages.
+    let count = |h: &str| -> Option<u64> { h.split_whitespace().next()?.replace(',', "").parse().ok() };
     let total = doc
         .select(&sel("h3.heading"))
         .map(clean)
         .find(|h| h.contains("Found"))
-        .and_then(|h| h.split_whitespace().next()?.replace(',', "").parse().ok())
+        .and_then(|h| count(&h))
+        .or_else(|| doc.select(&sel("h2.heading")).map(clean).find_map(|h| count(h.split_once(" of ")?.1)))
         .unwrap_or(0);
-    SearchPage { works, total, has_more: doc.select(&sel("a[rel=next]")).next().is_some() }
+    // Searches mark the link rel="next", tag pages only by its list item.
+    SearchPage { works, total, has_more: doc.select(&sel("a[rel=next], li.next a")).next().is_some() }
 }
 
 fn wattpad_search_url(q: &Search, page: u32) -> String {
     format!(
         "https://www.wattpad.com/v4/search/stories?query={}&mature=1{}&limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
-        encode(&q.text()),
+        encode(&wattpad_words(q, true)),
         if q.complete_only { "&filter=complete" } else { "" },
         (page.max(1) - 1) * 20
     )
@@ -631,6 +743,7 @@ fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
         chapters: m["chapters"].as_u64().map(|c| c.to_string()).unwrap_or_default(),
         status: status.into(),
         download_url: format!("https://fichub.net{path}"),
+        ..Default::default()
     })
 }
 
@@ -774,7 +887,7 @@ mod tests {
 
     #[test]
     fn reads_wattpad_stories() {
-        let story = |extra: &str| format!(r#"{{"id":"7","title":"Ninja & Co","user":{{"name":"ann"}},"description":"Hi.\n \n\nVote!","completed":true,"numParts":2,"length":600,"tags":["naruto"]{extra}}}"#);
+        let story = |extra: &str| format!(r#"{{"id":"7","title":"Ninja & Co","user":{{"name":"ann"}},"description":"Hi.\n \n\nVote!","completed":true,"numParts":2,"length":600,"tags":["naruto"],"voteCount":12,"readCount":3400,"lastPublishedPart":{{"createDate":"2024-04-10 16:00:30"}}{extra}}}"#);
         let json = format!(r#"{{"total":3,"nextUrl":"x","stories":[{},{},{}]}}"#, story(r#","mature":false"#), story(r#","mature":true"#), story(r#","isPaywalled":true"#));
         assert_eq!(parse_wattpad_search(&json, "").unwrap().works.len(), 2);
         assert_eq!(parse_wattpad_search(&json, "Teen").unwrap().works[0].rating, "");
@@ -783,6 +896,7 @@ mod tests {
         let w = &r.works[0];
         assert_eq!(w.summary, "Hi.\n\nVote!");
         assert_eq!((w.url.as_str(), w.rating.as_str(), w.status.as_str()), ("https://www.wattpad.com/story/7", "Mature", "Complete"));
+        assert_eq!(w.facts(), ["12 votes", "3.4k reads", "Updated 2024-04-10"]);
 
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
         for (name, text) in [("11", "<p>One.</p>"), ("12", "<p>Two.</p>")] {
@@ -805,7 +919,7 @@ mod tests {
     #[ignore]
     fn live_search() {
         let q = Search { fandom: "Naruto".into(), characters: "Hatake Kakashi".into(), rating: "Teen".into(), ..Default::default() };
-        for site in SearchSite::ALL.into_iter().filter(|s| s.in_app()) {
+        for site in SearchSite::ALL {
             let t = Instant::now();
             let r = search(site, &q, 1, None);
             println!("{}: {:?} in {:?}", site.name(), r.as_ref().map(|r| (r.total, r.works.len())), t.elapsed());
@@ -848,9 +962,15 @@ mod tests {
         assert_eq!(plain_tag("Hatake Kakashi/Maito Gai | Might Guy"), "Hatake Kakashi Might Guy");
         assert_eq!(plain_tag("Dai-nana-han | Team 7 & Hatake Kakashi"), "Team 7 Hatake Kakashi");
         assert_eq!(plain_tag("Spider-Man - All Media Types"), "Spider-Man");
-        let q = Search { words: "time - travel".into(), fandom: "Harry Potter - J. K. Rowling".into(), relationship: "Draco Malfoy/Harry Potter, Hermione Granger & Ron Weasley".into(), ..Default::default() };
-        // The user's own words stay as typed.
-        assert_eq!(q.text(), "time - travel Harry Potter Draco Malfoy Harry Potter Hermione Granger Ron Weasley");
+        let q = Search {
+            words: "time - travel".into(),
+            fandom: "Harry Potter - J. K. Rowling".into(),
+            relationship: "Draco Malfoy/Harry Potter, Hermione Granger & Ron Weasley, Hatake Kakashi/Original Female Character(s)".into(),
+            ..Default::default()
+        };
+        // The user's own words stay as typed; one name per person, each word once.
+        assert_eq!(wattpad_words(&q, false), "time - travel Harry Potter Draco Hermione Ron Hatake");
+        assert!(!q.is_empty() && Search::default().is_empty());
         let json = r#"[{"id":"Draco Malfoy/Harry Potter","name":"Draco Malfoy/Harry Potter"},{"id":"x","name":"Draco Malfoy & Harry Potter"}]"#;
         assert_eq!(parse_suggestions(json).unwrap(), ["Draco Malfoy/Harry Potter", "Draco Malfoy & Harry Potter"]);
         assert!(parse_suggestions("<html>busy</html>").is_err());
@@ -894,6 +1014,46 @@ mod tests {
         assert!(picked > 50_000 && typed < 100);
     }
 
+    /// A ship on both sites, live: `cargo test -p fander-core live_ship -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_ship() {
+        let q = Search { relationship: "Hatake Kakashi/Umino Iruka".into(), ..Default::default() };
+        let t = Instant::now();
+        let w = search(SearchSite::Wattpad, &q, 1, None).unwrap();
+        println!("Wattpad: {} as {:?} in {:?}", w.total, wattpad_words(&q, false), t.elapsed());
+        assert!(w.total > 500, "first names find far more than full names (122)");
+        let t = Instant::now();
+        let a = search(SearchSite::Ao3, &q, 1, None).unwrap();
+        println!("AO3 tag page: {} in {:?}, first: {} ({:?})", a.total, t.elapsed(), a.works[0].title, a.works[0].facts());
+        assert!(a.total > 5000 && a.has_more && a.works[0].reads > 0);
+    }
+
+    #[test]
+    fn stats_dates_and_tag_pages() {
+        let blurb = r#"<html><body><h2 class="heading">1 - 20 of 78,244 Works in <a class="tag">Draco Malfoy/Harry Potter</a></h2>
+          <ol class="work index group"><li class="work blurb group" role="article"><div class="header module">
+            <h4 class="heading"><a href="/works/5">Fic</a> by <a rel="author" href="/users/a">a</a></h4><p class="datetime">03 Feb 2024</p></div>
+            <dl class="stats"><dd class="words">1,200</dd><dd class="chapters">2/2</dd><dd class="kudos"><a href="/k">3,456</a></dd><dd class="hits">78,901</dd></dl>
+          </li></ol><ol class="pagination actions"><li class="next"><a href="/tags/x/works?page=2">Next</a></li></ol></body></html>"#;
+        let r = parse_otw_search(&AO3, blurb);
+        assert_eq!((r.total, r.has_more), (78244, true));
+        let w = &r.works[0];
+        assert_eq!((w.likes, w.reads, w.updated.as_str()), (3456, 78901, "2024-02-03"));
+        assert_eq!(w.facts(), ["3.5k kudos", "78k hits", "Updated 2024-02-03"]);
+        assert_eq!((w.sort_key("kudos_count"), w.sort_key("revised_at"), w.sort_key("_score")), (Some(3456), Some(20240203), None));
+        assert_eq!(iso_date("not a date"), "not a date");
+
+        let one = Search { relationship: "Draco Malfoy/Harry Potter".into(), ..Default::default() };
+        assert_eq!(ao3_tag_page(&one, 2).unwrap(), "https://archiveofourown.org/tags/Draco%20Malfoy%2As%2AHarry%20Potter/works?view_adult=true&page=2");
+        assert!(ao3_tag_page(&Search { fandom: "Naruto".into(), sort: "revised_at".into(), ..Default::default() }, 1).is_some());
+        // Anything more than one tag goes through search.
+        assert!(ao3_tag_page(&Search { fandom: "Naruto".into(), ..one.clone() }, 1).is_none());
+        assert!(ao3_tag_page(&Search { complete_only: true, ..one.clone() }, 1).is_none());
+        assert!(ao3_tag_page(&Search { sort: "kudos_count".into(), ..one.clone() }, 1).is_none());
+        assert!(ao3_tag_page(&Search { words: "magic".into(), ..one }, 1).is_none());
+    }
+
     #[test]
     fn builds_and_parses_otw_search() {
         let q = Search {
@@ -910,7 +1070,7 @@ mod tests {
         assert!(url.contains("work_search%5Brelationship_names%5D=Hatake%20Kakashi%2FUmino%20Iruka"));
         assert!(url.contains("work_search%5Brating_ids%5D=11"));
         assert!(otw_search_url(&SQUIDGE, &q, 1).contains("work_search%5Brating_ids%5D=1063754177"));
-        assert!(SearchSite::FanFiction.url(&q).ends_with("keywords=kakashi%20sensei%20Hatake%20Kakashi%20Umino%20Iruka%20Fluff%20Slow%20Burn"));
+        assert!(SearchSite::Wattpad.url(&q).ends_with("/search/kakashi%20sensei%20Fluff%20Slow%20Burn%20Hatake%20Umino"));
         assert!(url.contains("work_search%5Bother_tag_names%5D=Fluff%2C%20Slow%20Burn"));
         assert!(url.contains("work_search%5Bcomplete%5D=T"));
         assert!(url.contains("work_search%5Bsort_column%5D=_score"));

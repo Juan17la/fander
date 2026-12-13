@@ -15,7 +15,7 @@ import '../widgets.dart';
 import 'details.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
-const _sorts = [('Best match', '_score'), ('Kudos', 'kudos_count'), ('Updated', 'revised_at'), ('Words', 'word_count')];
+final _sorts = searchSorts();
 const _sitesSetting = 'search_sites';
 
 /// Answers this quick are interleaved with each other; later ones go below what is being read.
@@ -105,12 +105,29 @@ class _FindPageState extends State<FindPage> {
           if (a + i < b) _merged.add((s, a + i));
         }
       }
+      start = _fixed;
     } else {
       _group = [];
+      final from = _merged.length;
       _merged.addAll([for (var i = start; i < end; i++) (r, i)]);
       _fixed = _merged.length;
+      start = from;
+    }
+    // Sorted by a number: the new answers among themselves (only AO3 sorts on its side).
+    if (_query?.sort case final sort? when _sortKey(r.works[0], sort) != null) {
+      final tail = _merged.sublist(start)..sort((a, b) => _sortKey(b.$1.works[b.$2], sort)!.compareTo(_sortKey(a.$1.works[a.$2], sort)!));
+      _merged.replaceRange(start, _merged.length, tail);
     }
   }
+
+  /// Mirrors `StoryInfo::sort_key` in core: where `sort` puts a work, highest first; null for best match.
+  static int? _sortKey(StoryPreview w, String sort) => switch (sort) {
+        'kudos_count' => w.likes,
+        'hits' => w.reads,
+        'word_count' => w.words,
+        'revised_at' => int.tryParse(w.updated.replaceAll('-', '')) ?? 0,
+        _ => null,
+      };
 
   /// Before asking for more: what is shown stays put, the next answers mix below it.
   void _settleShown() {
@@ -227,7 +244,7 @@ class _FindPageState extends State<FindPage> {
 
   /// The next page of one site (the first if it has none yet), for the current search.
   Future<void> _load(_SiteResults r) async {
-    if (r.loading || !r.site.inApp) return;
+    if (r.loading) return;
     setState(() {
       r.loading = true;
       r.error = null;
@@ -241,7 +258,7 @@ class _FindPageState extends State<FindPage> {
         ..total = found.total
         ..hasMore = found.hasMore
         ..works.addAll(found.works);
-      if (_results.contains(r)) _place(r, start, r.works.length);
+      if (_results.contains(r) && r.works.length > start) _place(r, start, r.works.length);
     } catch (e) {
       r.error = errorText(e);
     }
@@ -251,7 +268,7 @@ class _FindPageState extends State<FindPage> {
       if (page == 1 && _results.remove(r)) {
         final quick = DateTime.now().difference(_started) < _settle;
         int rank(_SiteResults r) => _sites.indexOf(r.site);
-        final i = _results.indexWhere((o) => o.loading || !o.site.inApp || (quick && rank(o) > rank(r)));
+        final i = _results.indexWhere((o) => o.loading || (quick && rank(o) > rank(r)));
         _results.insert(i < 0 ? _results.length : i, r);
       }
     });
@@ -399,6 +416,11 @@ class _FindPageState extends State<FindPage> {
             choices(_ratings, _rating, (v) => _rating = v),
             label('Sort by'),
             choices(_sorts, _sort, (v) => _sort = v),
+            if (_sort != '_score' && _chosen.contains('Wattpad'))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text("Wattpad can't sort, so its results are sorted among those loaded.", style: TextStyle(fontSize: 13, color: t.muted)),
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Complete only'),
@@ -427,7 +449,6 @@ class _FindPageState extends State<FindPage> {
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 ChoiceChip(label: const Text('All'), selected: _only == null, onSelected: (_) => setState(() => _only = null)),
                 for (final r in _results)
-                  if (r.site.inApp)
                     ChoiceChip(
                       label: Text(r.page > 0
                           ? '${r.site.name} · ${compact(r.total)}'
@@ -445,30 +466,17 @@ class _FindPageState extends State<FindPage> {
     );
   }
 
-  /// Notes for sites that can't be searched here or failed, then the mixed results.
+  /// Sites that failed, then the mixed results.
   List<Widget> _resultsList() {
     final t = Palette.of(context);
     bool mine(_SiteResults r) => _only == null || _only == r.site.name;
-    final searched = _results.where((r) => mine(r) && r.site.inApp).toList();
+    final searched = _results.where(mine).toList();
     final loading = searched.any((r) => r.loading);
     final more = searched.where((r) => r.hasMore && r.error == null).toList();
     final shown = _merged.where((e) => mine(e.$1)).toList();
     return [
       for (final r in _results.where(mine))
-        if (!r.site.inApp)
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(r.site.name, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
-              const SizedBox(height: 4),
-              Text(r.site.note, style: TextStyle(fontSize: 13, color: t.muted)),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(onPressed: () => _open(r.site), icon: AppIcon(Ic.link, size: 18, color: t.primary), label: const Text('Search in browser')),
-            ]),
-          )
-        else if (r.error case final msg?)
+        if (r.error case final msg?)
           Container(
             margin: const EdgeInsets.only(top: 12),
             padding: const EdgeInsets.all(20),
