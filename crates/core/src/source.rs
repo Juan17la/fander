@@ -346,13 +346,82 @@ pub struct Search {
     /// One of `RATINGS`; empty = any.
     pub rating: String,
     pub complete_only: bool,
-    /// AO3 sort column: "_score", "kudos_count", "revised_at", "word_count".
+    /// A column of `SORTS`.
     pub sort: String,
+    /// Tags of any kind to leave out (AO3 names, comma-separated).
+    pub exclude: String,
+    /// An AO3 code of `LANGUAGES`; empty = any (Wattpad then shows English, its default).
+    pub language: String,
+    /// A range of `LENGTHS` in AO3's syntax, e.g. "10000-50000"; empty = any.
+    pub length: String,
+    /// AO3 crossovers: "" included, "F" left out, "T" only.
+    pub crossover: String,
+    /// Authors to hide, and words that hide a work when its title or summary has them (comma-separated).
+    pub hide_authors: String,
+    pub hide_words: String,
 }
+
+/// Languages a search can ask for: label, AO3 code, Wattpad id (Português is Brazilian on AO3).
+pub const LANGUAGES: [(&str, &str, u32); 14] = [
+    ("English", "en", 1),
+    ("Español", "es", 5),
+    ("Português", "ptBR", 6),
+    ("Français", "fr", 2),
+    ("Deutsch", "de", 4),
+    ("Italiano", "it", 3),
+    ("Русский", "ru", 7),
+    ("Polski", "pl", 14),
+    ("Bahasa Indonesia", "id", 20),
+    ("Tiếng Việt", "vi", 19),
+    ("Türkçe", "tr", 23),
+    ("中文", "zh", 12),
+    ("日本語", "ja", 9),
+    // shortcut: named in English because the desktop's fonts can't compose Hangul (한국어 shows as loose letters).
+    ("Korean", "ko", 10),
+];
+
+/// Lengths a search can ask for: label and AO3 word-count range.
+pub const LENGTHS: [(&str, &str); 5] = [("Any", ""), ("Under 10k", "<10000"), ("10k–50k", "10000-50000"), ("50k–100k", "50000-100000"), ("Over 100k", ">100000")];
+
+/// AO3's crossover choices: label and value.
+pub const CROSSOVERS: [(&str, &str); 3] = [("Include", ""), ("Leave out", "F"), ("Only", "T")];
 
 impl Search {
     pub fn is_empty(&self) -> bool {
         [&self.words, &self.fandom, &self.relationship, &self.characters, &self.tags].iter().all(|f| f.trim().is_empty())
+    }
+
+    /// False for a work the user's own filters hide: hidden authors and words on every site, and on
+    /// Wattpad the filters it can't apply itself (left-out tags, length, rating).
+    fn keeps(&self, w: &StoryInfo, wattpad: bool) -> bool {
+        let list = |f: &str| f.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+        let authors = w.author.to_lowercase();
+        if list(&self.hide_authors).iter().any(|a| authors.split(", ").any(|x| x == a)) {
+            return false;
+        }
+        let text = format!("{} {}", w.title, w.summary).to_lowercase();
+        if list(&self.hide_words).iter().any(|word| text.contains(word.as_str())) {
+            return false;
+        }
+        if !wattpad {
+            return true;
+        }
+        // Wattpad tags are lowercase without spaces: "Major Character Death" is "majorcharacterdeath".
+        let tags: Vec<String> = w.tags.iter().map(|t| t.to_lowercase()).collect();
+        if list(&self.exclude).iter().any(|x| tags.contains(&plain_tag(x).replace(' ', ""))) {
+            return false;
+        }
+        let (min, max) = match self.length.as_str() {
+            "" => (0, u64::MAX),
+            l if l.starts_with('<') => (0, l[1..].parse().unwrap_or(u64::MAX).saturating_sub(1)),
+            l if l.starts_with('>') => (l[1..].parse::<u64>().unwrap_or(0) + 1, u64::MAX),
+            l => l.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((0, u64::MAX)),
+        };
+        if !(min..=max).contains(&w.words) {
+            return false;
+        }
+        // Wattpad only marks stories mature or not.
+        RATINGS.iter().position(|r| *r == self.rating).is_none_or(|i| (w.rating == "Mature") == (i >= 2))
     }
 }
 
@@ -454,6 +523,8 @@ pub enum TagKind {
     Relationship,
     Character,
     Freeform,
+    /// Any kind (for tags to leave out, which include AO3's warnings).
+    Any,
 }
 
 /// AO3's own tag names for `term`, best first. Only these find every work: AO3 matches tag names
@@ -614,6 +685,7 @@ fn suggest_url(kind: TagKind, fandoms: &str) -> String {
     let path = match kind {
         TagKind::Fandom => "fandom?term=".into(),
         TagKind::Freeform => "freeform?term=".into(),
+        TagKind::Any => "tag?term=".into(),
         _ if fandoms.trim().is_empty() => format!("{}?term=", if kind == TagKind::Relationship { "relationship" } else { "character" }),
         TagKind::Relationship => in_fandom("relationship"),
         TagKind::Character => in_fandom("character"),
@@ -677,25 +749,32 @@ pub struct SearchPage {
     pub works: Vec<StoryInfo>,
     pub total: u64,
     pub has_more: bool,
+    /// Works on this page the user's own filters hid (see `Search::keeps`).
+    pub hidden: u64,
 }
 
 /// Searches one site, 20 to 25 works per page (`page` is 1-based). Usually about a second each; AO3 can take much longer when busy.
 pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&str>) -> Result<SearchPage> {
-    match site {
+    let mut found = match site {
         // A lone tag's own page is cached by AO3: 0.16 s where the same search took 7.8 s.
-        SearchSite::Ao3 => Ok(parse_otw_search(&AO3, &match ao3_tag_page(q, page_no) {
+        SearchSite::Ao3 => parse_otw_search(&AO3, &match ao3_tag_page(q, page_no) {
             Some(url) => page(&url, ao3_cookie, " Works in ")?,
             None => page(&otw_search_url(&AO3, q, page_no), ao3_cookie, "works-search region")?,
-        })),
-        SearchSite::Wattpad => parse_wattpad_search(&page(&wattpad_search_url(q, page_no), None, "\"stories\"")?, &q.rating),
-    }
+        }),
+        SearchSite::Wattpad => parse_wattpad_search(&page(&wattpad_search_url(q, page_no), None, "\"stories\"")?)?,
+    };
+    let before = found.works.len();
+    found.works.retain(|w| q.keeps(w, site == SearchSite::Wattpad));
+    found.hidden = (before - found.works.len()) as u64;
+    Ok(found)
 }
 
 /// The address of the tag's own page of works when the search is a single tag and nothing else
 /// (its default order, newest update first, is the same as "Updated").
 fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
     let tags: Vec<&str> = [ao3_fandoms(q), &q.relationship, &q.characters, &q.tags].into_iter().flat_map(|f| f.split(',')).map(str::trim).filter(|t| !t.is_empty()).collect();
-    let plain = q.words.trim().is_empty() && q.rating.is_empty() && !q.complete_only && matches!(q.sort.as_str(), "" | "_score" | "revised_at");
+    let filtered = [&q.words, &q.rating, &q.exclude, &q.language, &q.length, &q.crossover].iter().any(|f| !f.trim().is_empty());
+    let plain = !filtered && !q.complete_only && matches!(q.sort.as_str(), "" | "_score" | "revised_at");
     let [tag] = tags[..] else { return None };
     // AO3's own escaping of tag names in addresses.
     let name = tag.replace('/', "*s*").replace('&', "*a*").replace('.', "*d*").replace('?', "*q*").replace('#', "*h*");
@@ -731,6 +810,10 @@ fn otw_search_url(site: &Otw, q: &Search, page: u32) -> String {
         ("character_names", &q.characters),
         ("other_tag_names", &q.tags),
         ("rating_ids", rating),
+        ("excluded_tag_names", &q.exclude),
+        ("language_id", &q.language),
+        ("word_count", &q.length),
+        ("crossover", &q.crossover),
         ("complete", if q.complete_only { "T" } else { "" }),
         ("sort_column", sort),
     ] {
@@ -791,31 +874,30 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
         .or_else(|| doc.select(&sel("h2.heading")).map(clean).find_map(|h| count(h.split_once(" of ")?.1)))
         .unwrap_or(0);
     // Searches mark the link rel="next", tag pages only by its list item.
-    SearchPage { works, total, has_more: doc.select(&sel("a[rel=next], li.next a")).next().is_some() }
+    SearchPage { works, total, has_more: doc.select(&sel("a[rel=next], li.next a")).next().is_some(), hidden: 0 }
 }
 
 fn wattpad_search_url(q: &Search, page: u32) -> String {
+    let language = LANGUAGES.iter().find(|l| l.1 == q.language).map_or(String::new(), |l| format!("&language={}", l.2));
     format!(
-        "https://www.wattpad.com/v4/search/stories?query={}&mature=1{}&limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
+        "https://www.wattpad.com/v4/search/stories?query={}&mature=1{}{language}&limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
         encode(&wattpad_words(q, true)),
         if q.complete_only { "&filter=complete" } else { "" },
         (page.max(1) - 1) * 20
     )
 }
 
-/// Wattpad only marks stories mature or not, so `rating` keeps one side or the other.
-fn parse_wattpad_search(json: &str, rating: &str) -> Result<SearchPage> {
+fn parse_wattpad_search(json: &str) -> Result<SearchPage> {
     let json: serde_json::Value = serde_json::from_str(json)?;
-    let mature = RATINGS.iter().position(|r| *r == rating).map(|i| i >= 2);
     let works = json["stories"]
         .as_array()
         .into_iter()
         .flatten()
         // Paid stories can't be downloaded whole.
-        .filter(|s| s["isPaywalled"] != true && mature.is_none_or(|m| (s["mature"] == true) == m))
+        .filter(|s| s["isPaywalled"] != true)
         .map(wattpad_info)
         .collect();
-    Ok(SearchPage { works, total: json["total"].as_u64().unwrap_or(0), has_more: json["nextUrl"].is_string() })
+    Ok(SearchPage { works, total: json["total"].as_u64().unwrap_or(0), has_more: json["nextUrl"].is_string(), hidden: 0 })
 }
 
 fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
@@ -1007,11 +1089,12 @@ mod tests {
     fn reads_wattpad_stories() {
         let story = |extra: &str| format!(r#"{{"id":"7","title":"Ninja & Co","user":{{"name":"ann"}},"description":"Hi.\n \n\nVote!","completed":true,"numParts":2,"length":600,"tags":["naruto"],"voteCount":12,"readCount":3400,"lastPublishedPart":{{"createDate":"2024-04-10 16:00:30"}}{extra}}}"#);
         let json = format!(r#"{{"total":3,"nextUrl":"x","stories":[{},{},{}]}}"#, story(r#","mature":false"#), story(r#","mature":true"#), story(r#","isPaywalled":true"#));
-        assert_eq!(parse_wattpad_search(&json, "").unwrap().works.len(), 2);
-        assert_eq!(parse_wattpad_search(&json, "Teen").unwrap().works[0].rating, "");
-        let r = parse_wattpad_search(&json, "Explicit").unwrap();
-        assert_eq!((r.total, r.has_more, r.works.len()), (3, true, 1));
-        let w = &r.works[0];
+        let r = parse_wattpad_search(&json).unwrap();
+        assert_eq!((r.total, r.has_more, r.works.len()), (3, true, 2), "paid stories left out");
+        // Wattpad only knows mature or not: a rating keeps one side.
+        let keeps = |rating: &str| r.works.iter().filter(|w| Search { rating: rating.into(), ..Default::default() }.keeps(w, true)).count();
+        assert_eq!((keeps(""), keeps("Teen"), keeps("Explicit")), (2, 1, 1));
+        let w = &r.works[1];
         assert_eq!(w.summary, "Hi.\n\nVote!");
         assert_eq!((w.url.as_str(), w.rating.as_str(), w.status.as_str()), ("https://www.wattpad.com/story/7", "Mature", "Complete"));
         assert_eq!(w.facts(), ["12 votes", "3.4k reads", "Updated 2024-04-10"]);
@@ -1145,6 +1228,39 @@ mod tests {
         let a = search(SearchSite::Ao3, &q, 1, None).unwrap();
         println!("AO3 tag page: {} in {:?}, first: {} ({:?})", a.total, t.elapsed(), a.works[0].title, a.works[0].facts());
         assert!(a.total > 5000 && a.has_more && a.works[0].reads > 0);
+    }
+
+    #[test]
+    fn filters_sites_cant_apply() {
+        let w = StoryInfo { title: "Ninja Days".into(), author: "Ann, Bo".into(), summary: "A tale of MPREG and more.".into(), tags: vec!["naruto".into(), "majorcharacterdeath".into()], words: 30_000, ..Default::default() };
+        let q = |f: fn(&mut Search)| {
+            let mut q = Search::default();
+            f(&mut q);
+            q
+        };
+        assert!(q(|_| {}).keeps(&w, true));
+        assert!(!q(|q| q.hide_authors = "zed, bo".into()).keeps(&w, false), "any co-author, any case");
+        assert!(q(|q| q.hide_authors = "B".into()).keeps(&w, false), "whole names only");
+        assert!(!q(|q| q.hide_words = "mpreg".into()).keeps(&w, false));
+        assert!(!q(|q| q.exclude = "Major Character Death".into()).keeps(&w, true));
+        assert!(q(|q| q.exclude = "Major Character Death".into()).keeps(&w, false), "AO3 leaves tags out itself");
+        assert!(q(|q| q.length = "10000-50000".into()).keeps(&w, true));
+        assert!(!q(|q| q.length = "<10000".into()).keeps(&w, true));
+        assert!(!q(|q| q.length = ">100000".into()).keeps(&w, true));
+        let url = otw_search_url(&AO3, &q(|q| {
+            q.tags = "Fluff".into();
+            q.exclude = "Major Character Death".into();
+            q.language = "es".into();
+            q.length = "10000-50000".into();
+            q.crossover = "F".into();
+        }), 1);
+        for part in ["excluded_tag_names%5D=Major%20Character%20Death", "language_id%5D=es", "word_count%5D=10000-50000", "crossover%5D=F"] {
+            assert!(url.contains(part), "{part}");
+        }
+        assert!(wattpad_search_url(&q(|q| q.language = "es".into()), 1).contains("&language=5&"));
+        assert!(!wattpad_search_url(&q(|_| {}), 1).contains("language="));
+        assert!(ao3_tag_page(&q(|q| { q.fandom = "Naruto".into(); q.language = "es".into() }), 1).is_none());
+        assert!(suggest_url(TagKind::Any, "Naruto").ends_with("/autocomplete/tag?term="));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::pages::details::details_view;
 use crate::pages::library::story_card;
 use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
-use fander_core::source::{self, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
+use fander_core::source::{self, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
@@ -24,6 +24,15 @@ pub struct FindState {
     rating: &'static str,
     complete: bool,
     sort: &'static str,
+    /// Phase-5 filters: an AO3 code of `LANGUAGES`, a range of `LENGTHS`, a value of `CROSSOVERS`.
+    language: &'static str,
+    length: &'static str,
+    crossover: &'static str,
+    /// Authors and summary words to hide, comma-separated (remembered between runs).
+    hide_authors: Entity<TextInput>,
+    hide_words: Entity<TextInput>,
+    /// "More filters" shown.
+    more: bool,
     /// Websites to search (remembered between runs).
     sites: Vec<SearchSite>,
     /// The search the results belong to; None before the first one.
@@ -60,12 +69,15 @@ struct TagField {
     failed: Option<String>,
 }
 
-const TAG_FIELDS: [(TagKind, &str, &str); 4] = [
+const TAG_FIELDS: [(TagKind, &str, &str); 5] = [
     (TagKind::Fandom, "Fandom", "Type to pick, e.g. Naruto"),
     (TagKind::Relationship, "Relationship", "Type to pick, e.g. Kakashi/Iruka"),
     (TagKind::Character, "Characters", "Type to pick, e.g. Tenten"),
     (TagKind::Freeform, "Tags", "Type to pick, e.g. Slow Burn"),
+    (TagKind::Any, "Leave out", "Tags to leave out, e.g. Major Character Death"),
 ];
+const HIDE_AUTHORS_SETTING: &str = "search_hide_authors";
+const HIDE_WORDS_SETTING: &str = "search_hide_words";
 /// Pause in typing before asking AO3.
 const TYPING_PAUSE: Duration = Duration::from_millis(350);
 
@@ -77,6 +89,8 @@ struct SiteResults {
     has_more: bool,
     loading: bool,
     error: Option<String>,
+    /// Works the user's own filters hid, over all loaded pages.
+    hidden: u64,
 }
 
 const SITES_SETTING: &str = "search_sites";
@@ -103,6 +117,18 @@ impl FindState {
                 TagField { kind, label, input, picked: vec![], suggestions: vec![], busy: false, failed: None }
             })
             .collect();
+        let remembered = |hint: &str, key: &str, cx: &mut Context<Fander>| {
+            let saved = lib.setting(key).unwrap_or_default();
+            let input = cx.new(|cx| {
+                let mut i = TextInput::new(hint, cx);
+                i.set_text(saved, cx);
+                i
+            });
+            cx.subscribe(&input, |this, _, _: &Submit, cx| this.submit_find(cx)).detach();
+            input
+        };
+        let hide_authors = remembered("Authors to hide, e.g. name1, name2", HIDE_AUTHORS_SETTING, cx);
+        let hide_words = remembered("Words that hide a story, e.g. mpreg, reader", HIDE_WORDS_SETTING, cx);
         let saved = lib.setting(SITES_SETTING).unwrap_or_default();
         let sites: Vec<_> = SearchSite::ALL.into_iter().filter(|s| saved.split(',').any(|n| n == s.name())).collect();
         Self {
@@ -112,6 +138,12 @@ impl FindState {
             rating: "",
             complete: false,
             sort: "_score",
+            language: "",
+            length: "",
+            crossover: "",
+            hide_authors,
+            hide_words,
+            more: false,
             sites: if sites.is_empty() { SearchSite::ALL.to_vec() } else { sites },
             query: None,
             round: 0,
@@ -336,7 +368,7 @@ impl Fander {
             (Some(n), _) => n.clone(),
             (None, Some(_)) => typed,
             (None, None) if f.busy => return Err(format!("Waiting for AO3's suggestions for \"{typed}\".")),
-            (None, None) => return Err(format!("Pick a {} from the suggestions, or clear \"{typed}\".", f.label.to_lowercase().trim_end_matches('s'))),
+            (None, None) => return Err(format!("{}: pick one of the suggestions, or clear \"{typed}\".", f.label)),
         };
         self.pick_tag(k, name, cx);
         Ok(())
@@ -351,6 +383,17 @@ impl Fander {
         self.load_popular(cx);
         self.find.tags[1].input.update(cx, |i, cx| i.set_text("kakashi", cx));
         self.ask_tags(1, cx);
+    }
+
+    /// Dev-only (FANDER_DEV_PAGE=find-filters): More filters open and scrolled into view.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_filters(&mut self, cx: &mut Context<Self>) {
+        self.page = crate::Page::Find;
+        self.find.more = true;
+        self.find.tags[0].picked = vec!["Naruto".into()];
+        self.find.language = "es";
+        self.find.scroll.set_offset(point(px(0.), px(-560.)));
+        cx.notify();
     }
 
     /// Starts a new search on every chosen site at once, or looks up a pasted link.
@@ -375,7 +418,19 @@ impl Fander {
             rating: f.rating.into(),
             complete_only: f.complete,
             sort: f.sort.into(),
+            exclude: picked(4),
+            language: f.language.into(),
+            length: f.length.into(),
+            crossover: f.crossover.into(),
+            hide_authors: f.hide_authors.read(cx).text(),
+            hide_words: f.hide_words.read(cx).text(),
         };
+        {
+            let lib = self.lib.lock().unwrap();
+            let _ = lib.set_setting(HIDE_AUTHORS_SETTING, &q.hide_authors);
+            let _ = lib.set_setting(HIDE_WORDS_SETTING, &q.hide_words);
+        }
+        let f = &mut self.find;
         if q.is_empty() {
             return self.notify_user("Type some words or paste a link, or pick a fandom, a relationship or a tag.", false, cx);
         }
@@ -394,7 +449,7 @@ impl Fander {
         let f = &mut self.find;
         let Some(q) = f.query.clone() else { return };
         let i = f.results.iter().position(|r| r.site == site).unwrap_or_else(|| {
-            f.results.push(SiteResults { site, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None });
+            f.results.push(SiteResults { site, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, hidden: 0 });
             f.results.len() - 1
         });
         let r = &mut f.results[i];
@@ -419,6 +474,7 @@ impl Fander {
                         r.page = page;
                         r.total = found.total;
                         r.has_more = found.has_more;
+                        r.hidden += found.hidden;
                         r.works.extend(found.works);
                     }
                     Err(e) => r.error = Some(format!("{e:#}")),
@@ -555,7 +611,47 @@ impl Fander {
                             })))
                             .child("Complete only"),
                     ),
-            );
+            )
+            .child(div().flex().child(
+                text_button("find-more-filters", None, if f.more { "Fewer filters" } else { "More filters: leave out, language, length, hide" }, &t)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.find.more = !this.find.more;
+                        cx.notify();
+                    })),
+            ))
+            .when(f.more, |d| {
+                let choices = |id: &'static str, items: &[(&'static str, &'static str)], on: &'static str, set: fn(&mut FindState, &'static str)| {
+                    div().flex().flex_wrap().gap_2().children(items.iter().enumerate().map(|(i, &(label, value))| {
+                        let set = pick(Rc::new(move |f| set(f, value)));
+                        toggle_chip((id, i), label, on == value, &t).on_click(move |_, w, cx| set(w, cx))
+                    }))
+                };
+                let languages: Vec<(&'static str, &'static str)> = std::iter::once(("Any", "")).chain(LANGUAGES.iter().map(|&(l, c, _)| (l, c))).collect();
+                let wattpad = f.sites.contains(&SearchSite::Wattpad);
+                d.child(div().flex().items_start().gap_4().child(field(4, cx)).child(div().flex_1().min_w_0()))
+                    .child(labeled(
+                        "Language",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(choices("find-lang", &languages, f.language, |f, v| f.language = v))
+                            .when(wattpad && f.language.is_empty(), |d| d.child(div().text_size(px(13.)).text_color(t.muted).child("Wattpad shows English stories unless you pick a language.")))
+                            .into_any_element(),
+                    ))
+                    .child(labeled("Length", choices("find-len", &LENGTHS, f.length, |f, v| f.length = v).into_any_element()))
+                    .when(f.sites.contains(&SearchSite::Ao3), |d| {
+                        d.child(labeled("Crossovers (AO3 only)", choices("find-cross", &CROSSOVERS, f.crossover, |f, v| f.crossover = v).into_any_element()))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_4()
+                            .child(labeled("Hide authors", f.hide_authors.clone().into_any_element()).flex_1().min_w_0())
+                            .child(labeled("Hide stories with these words", f.hide_words.clone().into_any_element()).flex_1().min_w_0()),
+                    )
+            });
 
         // Which site's results to look at; also shows who is still searching.
         let tabs = (f.results.len() > 1).then(|| {
@@ -744,6 +840,7 @@ impl Fander {
         let loading = searched.clone().any(|r| r.loading);
         let more: Vec<SearchSite> = searched.clone().filter(|r| r.has_more && r.error.is_none()).map(|r| r.site).collect();
         let done = !loading && searched.clone().count() > 0 && searched.clone().all(|r| r.error.is_none());
+        let hidden: u64 = searched.clone().map(|r| r.hidden).sum();
         div()
             .flex()
             .flex_col()
@@ -752,6 +849,7 @@ impl Fander {
             .children(cards)
             .when(loading, |d| d.children((0..if shown.is_empty() { 3usize } else { 1 }).map(|i| skeleton(("find-sk", i), relative(1.).into(), 200., 20., &t))))
             .when(done && shown.is_empty(), |d| d.child(div().text_size(px(14.)).text_color(t.muted).child("No works match. Try fewer filters or other words.")))
+            .when(hidden > 0, |d| d.child(div().text_size(px(13.)).text_color(t.muted).child(format!("{hidden} hidden by your filters (left-out tags, length, rating or hidden authors and words)."))))
             .when(!loading && !more.is_empty(), |d| {
                 d.child(div().flex().justify_center().child(outlined_button("find-more", None, "Load more", &t).on_click(cx.listener(move |this, _, _, cx| {
                     this.find.settle();

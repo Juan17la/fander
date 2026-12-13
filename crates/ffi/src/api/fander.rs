@@ -200,6 +200,14 @@ pub struct SearchQuery {
     pub rating: String,
     pub complete_only: bool,
     pub sort: String,
+    /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
+    /// `search_crossovers`; authors and summary words to hide (comma-separated).
+    pub exclude: String,
+    pub language: String,
+    pub length: String,
+    pub crossover: String,
+    pub hide_authors: String,
+    pub hide_words: String,
 }
 
 pub struct SearchResults {
@@ -207,11 +215,31 @@ pub struct SearchResults {
     pub works: Vec<StoryPreview>,
     pub total: i64,
     pub has_more: bool,
+    /// Works on this page the user's own filters hid.
+    pub hidden: i64,
 }
 
 #[frb(sync)]
 pub fn search_sites() -> Vec<SiteInfo> {
     source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into() }).collect()
+}
+
+/// Languages a search can ask for: (label, code).
+#[frb(sync)]
+pub fn search_languages() -> Vec<(String, String)> {
+    source::LANGUAGES.iter().map(|(l, c, _)| (l.to_string(), c.to_string())).collect()
+}
+
+/// Lengths a search can ask for: (label, range).
+#[frb(sync)]
+pub fn search_lengths() -> Vec<(String, String)> {
+    source::LENGTHS.iter().map(|(l, r)| (l.to_string(), r.to_string())).collect()
+}
+
+/// AO3's crossover choices: (label, value).
+#[frb(sync)]
+pub fn search_crossovers() -> Vec<(String, String)> {
+    source::CROSSOVERS.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
 }
 
 /// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
@@ -225,14 +253,14 @@ fn site_named(name: &str) -> Result<source::SearchSite> {
 }
 
 fn to_search(q: SearchQuery) -> source::Search {
-    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort } = q;
-    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort }
+    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words } = q;
+    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words }
 }
 
 /// One page (1-based) of results from the site with this name.
 pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<SearchResults> {
     let r = source::search(site_named(&site)?, &to_search(query), page, ao3_cookie().as_deref())?;
-    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: r.hidden as i64 })
 }
 
 /// The same search on the site itself, for the browser.
@@ -248,11 +276,12 @@ fn tag_kind(kind: &str) -> Result<source::TagKind> {
         "relationship" => Relationship,
         "character" => Character,
         "freeform" => Freeform,
+        "any" => Any,
         _ => bail!("unknown tag kind {kind}"),
     })
 }
 
-/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character" or "freeform").
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character", "freeform" or "any").
 /// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
 pub fn suggest_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
     source::suggest_tags(tag_kind(&kind)?, &term, &fandoms)

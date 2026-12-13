@@ -358,6 +358,8 @@ Find is also where stories are added by link: a link typed, pasted (the Paste bu
 
 Every site's results go into one list, each card wearing its site badge and, after words and chapters, the site's own popularity facts ("3.5k kudos · 78k hits · Updated 2024-02-03", votes and reads on Wattpad). Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. Sorted by a number (Popular, Most read, Updated, Longest), each arrival is sorted among itself instead, and a `muted` 13px line under Sort by says Wattpad's results are sorted among those loaded. The site chips above filter the list, and a site that failed gets a card with Try again.
 
+- **More filters (Find):** a text button under the form (Android: the existing "More filters" expansion) opens Leave out (a tag picker), Language, Length and Crossovers (AO3 only) as wrapping toggle chips, then Hide authors and Hide stories with these words as outlined fields. A `muted` 13px line under the results counts the works the filters hid.
+
 ### Inputs / Fields
 - **Pill (search):** 48px, `surface-hi` fill, 20px leading icon, Figtree 15px.
 - **Outlined:** 48px, 12px radius, 1px `outline`.

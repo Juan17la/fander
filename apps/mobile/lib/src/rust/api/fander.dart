@@ -56,6 +56,18 @@ Future<Lookup> lookUp({required String url}) =>
 List<SiteInfo> searchSites() =>
     RustLib.instance.api.crateApiFanderSearchSites();
 
+/// Languages a search can ask for: (label, code).
+List<(String, String)> searchLanguages() =>
+    RustLib.instance.api.crateApiFanderSearchLanguages();
+
+/// Lengths a search can ask for: (label, range).
+List<(String, String)> searchLengths() =>
+    RustLib.instance.api.crateApiFanderSearchLengths();
+
+/// AO3's crossover choices: (label, value).
+List<(String, String)> searchCrossovers() =>
+    RustLib.instance.api.crateApiFanderSearchCrossovers();
+
 /// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
 List<(String, String)> searchSorts() =>
     RustLib.instance.api.crateApiFanderSearchSorts();
@@ -501,6 +513,15 @@ class SearchQuery {
   final bool completeOnly;
   final String sort;
 
+  /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
+  /// `search_crossovers`; authors and summary words to hide (comma-separated).
+  final String exclude;
+  final String language;
+  final String length;
+  final String crossover;
+  final String hideAuthors;
+  final String hideWords;
+
   const SearchQuery({
     required this.words,
     required this.fandom,
@@ -510,6 +531,12 @@ class SearchQuery {
     required this.rating,
     required this.completeOnly,
     required this.sort,
+    required this.exclude,
+    required this.language,
+    required this.length,
+    required this.crossover,
+    required this.hideAuthors,
+    required this.hideWords,
   });
 
   @override
@@ -521,7 +548,13 @@ class SearchQuery {
       tags.hashCode ^
       rating.hashCode ^
       completeOnly.hashCode ^
-      sort.hashCode;
+      sort.hashCode ^
+      exclude.hashCode ^
+      language.hashCode ^
+      length.hashCode ^
+      crossover.hashCode ^
+      hideAuthors.hashCode ^
+      hideWords.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -535,7 +568,13 @@ class SearchQuery {
           tags == other.tags &&
           rating == other.rating &&
           completeOnly == other.completeOnly &&
-          sort == other.sort;
+          sort == other.sort &&
+          exclude == other.exclude &&
+          language == other.language &&
+          length == other.length &&
+          crossover == other.crossover &&
+          hideAuthors == other.hideAuthors &&
+          hideWords == other.hideWords;
 }
 
 class SearchResults {
@@ -544,14 +583,19 @@ class SearchResults {
   final PlatformInt64 total;
   final bool hasMore;
 
+  /// Works on this page the user's own filters hid.
+  final PlatformInt64 hidden;
+
   const SearchResults({
     required this.works,
     required this.total,
     required this.hasMore,
+    required this.hidden,
   });
 
   @override
-  int get hashCode => works.hashCode ^ total.hashCode ^ hasMore.hashCode;
+  int get hashCode =>
+      works.hashCode ^ total.hashCode ^ hasMore.hashCode ^ hidden.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -560,7 +604,8 @@ class SearchResults {
           runtimeType == other.runtimeType &&
           works == other.works &&
           total == other.total &&
-          hasMore == other.hasMore;
+          hasMore == other.hasMore &&
+          hidden == other.hidden;
 }
 
 /// A website that can be searched.

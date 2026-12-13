@@ -185,6 +185,7 @@ impl Fander {
                 "find" => app.page = Page::Find,
                 "search" | "search-open" => app.dev_search(page == "search-open", cx),
                 "search-tags" => app.dev_tags(cx),
+                "find-filters" => app.dev_filters(cx),
                 "find-link" => {
                     app.page = Page::Find;
                     app.find.words.update(cx, |i, cx| i.set_text("www.wattpad.com/story/81573543-text-me", cx));

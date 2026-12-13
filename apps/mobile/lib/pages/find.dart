@@ -18,6 +18,10 @@ import 'link_lookup.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 final _sorts = searchSorts();
+final _languages = [('Any', ''), ...searchLanguages()];
+final _lengths = searchLengths();
+final _crossovers = searchCrossovers();
+const _hideAuthorsSetting = 'search_hide_authors', _hideWordsSetting = 'search_hide_words';
 const _sitesSetting = 'search_sites';
 
 /// Answers this quick are interleaved with each other; later ones go below what is being read.
@@ -49,6 +53,9 @@ class _SiteResults {
   final SiteInfo site;
   final works = <StoryPreview>[];
   int total = 0, page = 0;
+
+  /// Works the user's own filters hid, over all loaded pages.
+  int hidden = 0;
   bool hasMore = false, loading = false;
   String? error;
 }
@@ -69,8 +76,15 @@ class FindPageState extends State<FindPage> {
     _TagBox('relationship', 'Relationship', 'Type to pick, e.g. Kakashi/Iruka'),
     _TagBox('character', 'Characters', 'Type to pick, e.g. Tenten'),
     _TagBox('freeform', 'Tags', 'Type to pick, e.g. Slow Burn'),
+    _TagBox('any', 'Leave out', 'Tags to leave out, e.g. Major Character Death'),
   ];
   String _rating = '', _sort = '_score';
+
+  /// A code of `searchLanguages`, a range of `searchLengths`, a value of `searchCrossovers`.
+  String _language = '', _length = '', _crossover = '';
+
+  /// Authors and summary words to hide, comma-separated (remembered between runs).
+  final _hideAuthors = TextEditingController(), _hideWords = TextEditingController();
   bool _complete = false;
   final _sites = searchSites();
 
@@ -147,11 +161,15 @@ class FindPageState extends State<FindPage> {
       final names = (saved ?? '').split(',').toSet().intersection(_chosen);
       if (mounted && names.isNotEmpty) setState(() => _chosen = names);
     });
+    getSetting(key: _hideAuthorsSetting).then((v) => _hideAuthors.text = v ?? '');
+    getSetting(key: _hideWordsSetting).then((v) => _hideWords.text = v ?? '');
   }
 
   @override
   void dispose() {
     _words.dispose();
+    _hideAuthors.dispose();
+    _hideWords.dispose();
     _scroll.dispose();
     for (final b in _boxes) {
       b.wait?.cancel();
@@ -235,8 +253,7 @@ class FindPageState extends State<FindPage> {
     } else if (b.busy) {
       return 'Waiting for AO3\'s suggestions for "$typed".';
     } else {
-      final what = b.label.toLowerCase().replaceAll(RegExp(r's$'), '');
-      return 'Pick a $what from the suggestions, or clear "$typed".';
+      return '${b.label}: pick one of the suggestions, or clear "$typed".';
     }
     return null;
   }
@@ -258,7 +275,10 @@ class FindPageState extends State<FindPage> {
       _link = null;
       _query = SearchQuery(
           words: _words.text, fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
-          rating: _rating, completeOnly: _complete, sort: _sort);
+          rating: _rating, completeOnly: _complete, sort: _sort,
+          exclude: picked(4), language: _language, length: _length, crossover: _crossover, hideAuthors: _hideAuthors.text, hideWords: _hideWords.text);
+      setSetting(key: _hideAuthorsSetting, value: _hideAuthors.text);
+      setSetting(key: _hideWordsSetting, value: _hideWords.text);
       _results = [for (final s in _sites) if (_chosen.contains(s.name)) _SiteResults(s)];
       _merged = [];
       _settleShown();
@@ -330,6 +350,7 @@ class FindPageState extends State<FindPage> {
         ..page = page
         ..total = found.total
         ..hasMore = found.hasMore
+        ..hidden += found.hidden
         ..works.addAll(found.works);
       if (_results.contains(r) && r.works.length > start) _place(r, start, r.works.length);
     } catch (e) {
@@ -453,7 +474,7 @@ class FindPageState extends State<FindPage> {
             ]),
           ),
         // Under relationships, characters and tags: what the picked fandoms use most.
-        if (_popular case (final fandoms, final found) when b != _boxes[0] && typed.isEmpty) ...[
+        if (_popular case (final fandoms, final found) when _boxes.indexOf(b) >= 1 && _boxes.indexOf(b) <= 3 && typed.isEmpty) ...[
           const SizedBox(height: 8),
           if (found == null)
             Row(children: [
@@ -528,6 +549,25 @@ class FindPageState extends State<FindPage> {
               value: _complete,
               onChanged: (v) => _set(() => _complete = v),
             ),
+            label('Leave out'),
+            tagBox(_boxes[4]),
+            label('Language'),
+            choices(_languages, _language, (v) => _language = v),
+            if (_language.isEmpty && _chosen.contains('Wattpad'))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Wattpad shows English stories unless you pick a language.', style: TextStyle(fontSize: 13, color: t.muted)),
+              ),
+            label('Length'),
+            choices(_lengths, _length, (v) => _length = v),
+            if (_chosen.contains('Archive of Our Own')) ...[
+              label('Crossovers (AO3 only)'),
+              choices(_crossovers, _crossover, (v) => _crossover = v),
+            ],
+            label('Hide authors'),
+            field(_hideAuthors, 'e.g. name1, name2'),
+            label('Hide stories with these words'),
+            field(_hideWords, 'e.g. mpreg, reader'),
           ],
         ),
         const SizedBox(height: 8),
@@ -610,6 +650,11 @@ class FindPageState extends State<FindPage> {
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ResultDetailsPage(result: r.works[i]))),
             footer: SizedBox(width: double.infinity, child: AddButton(result: r.works[i])),
           ),
+        ),
+      if (searched.fold(0, (n, r) => n + r.hidden) case final hidden when hidden > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text('$hidden hidden by your filters (left-out tags, length, rating or hidden authors and words).', style: TextStyle(fontSize: 13, color: t.muted)),
         ),
       if (loading)
         const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
