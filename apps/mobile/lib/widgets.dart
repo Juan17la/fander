@@ -19,7 +19,7 @@ abstract final class Ic {
   static const palette = 'palette', pause = 'pause-fill', play = 'play-fill', plus = 'plus';
   static const skipBack = 'skip-back-fill', skipForward = 'skip-forward-fill', sparkle = 'sparkle-fill';
   static const speaker = 'speaker-high', stop = 'stop-fill', textAa = 'text-aa', trash = 'trash';
-  static const heart = 'heart', eye = 'eye', textLeft = 'text-align-left';
+  static const heart = 'heart', eye = 'eye', textLeft = 'text-align-left', funnel = 'funnel-simple';
   static const pulse = 'pulse', user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x', translate = 'translate';
 }
 
