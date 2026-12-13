@@ -174,3 +174,110 @@ String errorText(Object e) {
   final cut = s.indexOf('\n\nStack backtrace');
   return (cut >= 0 ? s.substring(0, cut) : s.replaceFirst(RegExp(r'\)$'), '')).trim();
 }
+
+/// What a story card and the details page show: a library book or a search result.
+class Fic {
+  Fic.book(BookEntry b)
+      : title = b.title, author = b.author, site = b.site, fandoms = b.fandoms, tags = b.tags, summary = b.summary,
+        rating = b.rating, status = b.status, words = b.words, chapters = '${b.chapters}', progress = b.progress, chapter = b.chapter, url = b.sourceUrl;
+  Fic.preview(StoryPreview w)
+      : title = w.title, author = w.author, site = w.site, fandoms = w.fandoms, tags = w.tags, summary = w.summary,
+        rating = w.rating, status = w.status, words = w.words, chapters = w.chapters, progress = null, chapter = 0, url = w.url;
+  final String title, author, site, summary, rating, status, chapters;
+  final List<String> fandoms, tags;
+  final int words, chapter;
+  final double? progress; // library books only
+  final String? url;
+
+  String get coverLabel => fandoms.isNotEmpty ? fandoms.first : site;
+
+  /// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
+  /// "A & B", so they are the leading run of tags shaped like that.
+  /// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+  (List<String>, List<String>) get splitTags {
+    final n = tags.takeWhile((t) => t.contains('/') || t.contains(' & ')).length;
+    return (tags.sublist(0, n), tags.sublist(n));
+  }
+
+  /// Site, status and rating badges.
+  List<Widget> badges(Palette t) => [
+        if (site.isNotEmpty) StatusBadge(site, container: t.primaryContainer, on: t.onPrimaryContainer),
+        if (status == 'Complete')
+          StatusBadge('Complete', container: t.tertiaryContainer, on: t.onTertiaryContainer)
+        else if (status.isNotEmpty)
+          StatusBadge('In progress', container: t.secondaryContainer, on: t.onSecondaryContainer),
+        if (rating.isNotEmpty) TagChip(rating),
+      ];
+}
+
+/// Wide card with everything a story can say at a glance: library list rows and search results.
+/// `trailing` sits at the top right, `footer` under everything.
+class StoryCard extends StatelessWidget {
+  const StoryCard({super.key, required this.fic, this.trailing, this.footer, this.onTap, this.onLongPress, this.selected = false});
+  final Fic fic;
+  final Widget? trailing, footer;
+  final VoidCallback? onTap, onLongPress;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final f = fic;
+    final (rels, tags) = f.splitTags;
+    final p = f.progress;
+    final facts = ['${compact(f.words)} words', '${f.chapters} ${f.chapters == '1' ? 'chapter' : 'chapters'}', if (p != null) percentLabel(p)].join(' · ');
+    return Material(
+      color: t.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: selected ? BorderSide(color: t.primary, width: 2) : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Cover(title: f.title, author: f.author, label: f.coverLabel, width: 64, progress: p),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: Wrap(spacing: 6, runSpacing: 6, children: f.badges(t))),
+                    ?trailing,
+                  ]),
+                  const SizedBox(height: 8),
+                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
+                  const SizedBox(height: 2),
+                  Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                  if (f.fandoms.isNotEmpty)
+                    Text(f.fandoms.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.text)),
+                  const SizedBox(height: 4),
+                  Text(facts, style: TextStyle(fontSize: 12, color: t.muted)),
+                ]),
+              ),
+            ]),
+            if (rels.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(rels.join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.muted)),
+            ],
+            if (f.summary.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(f.summary.replaceAll('\n\n', ' '), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, height: 1.5, color: t.muted)),
+            ],
+            if (tags.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final tag in tags.take(8)) TagChip(tag),
+                if (tags.length > 8) TagChip('+${tags.length - 8} more'),
+              ]),
+            ],
+            if (footer != null) ...[const SizedBox(height: 12), footer!],
+          ]),
+        ),
+      ),
+    );
+  }
+}

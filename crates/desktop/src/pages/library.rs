@@ -2,10 +2,11 @@
 //! generated covers.
 
 use crate::assets::icon;
-use crate::theme::alpha;
+use crate::theme::{Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
-use fander_core::library::Entry;
+use fander_core::library::{Entry, Meta};
+use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -20,7 +21,96 @@ pub fn cover_label(b: &fander_core::library::Meta) -> String {
     b.fandoms.first().cloned().unwrap_or_else(|| b.site.clone())
 }
 
-fn percent_label(p: f64) -> String {
+/// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
+/// "A & B", so they are the leading run of tags shaped like that.
+/// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+pub fn split_tags(tags: &[String]) -> (Vec<&String>, Vec<&String>) {
+    let n = tags.iter().take_while(|t| t.contains('/') || t.contains(" & ")).count();
+    (tags[..n].iter().collect(), tags[n..].iter().collect())
+}
+
+pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
+    match status {
+        "" => None,
+        "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container)),
+        _ => Some(badge("In progress", t.secondary_container, t.on_secondary_container)),
+    }
+}
+
+/// Wide card with everything a story can say at a glance: library list rows and search results.
+/// `actions` sits at the top right.
+pub fn story_card(m: &Meta, progress: Option<f32>, actions: AnyElement, t: &Theme) -> Div {
+    let (rels, tags) = split_tags(&m.tags);
+    let mut facts = vec![format!("{} words", compact(m.words)), format!("{} {}", m.chapters, if m.chapters == 1 { "chapter" } else { "chapters" })];
+    facts.extend(progress.map(|p| percent_label(p as f64)));
+    let more = tags.len().saturating_sub(10);
+    card(t)
+        .p_5()
+        .flex()
+        .gap_5()
+        .child(cover(&m.title, &m.author, &cover_label(m), 80., progress, t))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .when(!m.site.is_empty(), |d| d.child(badge(m.site.clone(), t.primary_container, t.on_primary_container)))
+                                .children(status_badge(&m.status, t))
+                                .when(!m.rating.is_empty(), |d| d.child(chip(m.rating.clone(), t))),
+                        )
+                        .child(actions),
+                )
+                .child(div().font_family("PT Serif").text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(m.title.clone()))
+                .child(div().text_size(px(14.)).text_color(t.muted).truncate().child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }))
+                .when(!m.fandoms.is_empty(), |d| d.child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).truncate().child(m.fandoms.join(", "))))
+                .child(div().text_size(px(13.)).text_color(t.muted).child(facts.join(" · ")))
+                .when(!rels.is_empty(), |d| {
+                    d.child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.muted).line_clamp(2).child(rels.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(" · ")))
+                })
+                .when(!m.summary.trim().is_empty(), |d| {
+                    d.child(div().text_size(px(14.)).line_height(relative(1.5)).text_color(t.muted).line_clamp(3).child(m.summary.replace("\n\n", " ")))
+                })
+                .when(!tags.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(tags.iter().take(10).map(|tag| chip((*tag).clone(), t)))
+                            .when(more > 0, |d| d.child(chip(format!("+{more} more"), t))),
+                    )
+                }),
+        )
+}
+
+/// Round check shown on a story while selecting.
+fn select_mark(picked: bool, t: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(px(28.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| if picked { d.bg(t.primary) } else { d.bg(alpha(t.bg, 0.86)).border_2().border_color(t.outline) })
+        .when(picked, |d| d.child(icon(icon::CHECK, 16., t.on_primary)))
+}
+
+pub(crate) fn percent_label(p: f64) -> String {
     match p {
         p if p <= 0.0 => "New".into(),
         p if p >= 0.995 => "Finished".into(),
@@ -38,10 +128,11 @@ impl Fander {
         let shown_ids: Vec<i64> = shown.iter().map(|(_, b)| b.id).collect();
 
         let header = if let Some(sel) = &self.selected {
-            self.selection_bar(sel, shown_ids, cx)
+            self.selection_bar(sel, shown_ids.clone(), cx)
         } else {
             div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_6()
@@ -85,10 +176,28 @@ impl Fander {
         } else {
             let mut cards = Vec::with_capacity(shown.len());
             for (ix, b) in shown {
-                cards.push(self.book_card(ix, b, cx));
+                cards.push(if self.library_list { self.book_row(ix, b, cx) } else { self.book_card(ix, b, cx) });
             }
-            div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(36.)).children(cards).into_any_element()
+            if self.library_list {
+                div().flex().flex_col().gap_3().children(cards).into_any_element()
+            } else {
+                div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(36.)).children(cards).into_any_element()
+            }
         };
+        let weak = cx.entity().downgrade();
+        let view = |list: bool| -> Handler {
+            let weak = weak.clone();
+            Rc::new(move |_, cx| {
+                weak.update(cx, |this, cx| {
+                    this.library_list = list;
+                    let _ = this.lib.lock().unwrap().set_setting("library_view", if list { "list" } else { "gallery" });
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let views = segmented("lib-view", vec![("Gallery".into(), !self.library_list, view(false)), ("List".into(), self.library_list, view(true))], &t);
+        let count = shown_ids.len();
 
         div().id("library").size_full().overflow_y_scroll().child(
             div()
@@ -100,7 +209,10 @@ impl Fander {
                 .pb_16()
                 .child(header)
                 .when_some(hero, |d, b| d.child(div().flex().flex_col().gap_4().child(section_heading("Continue reading", &t)).child(self.hero(&b, cx))))
-                .when(!self.books.is_empty() && q.is_empty(), |d| d.child(section_heading("All stories", &t)))
+                .when(!self.books.is_empty(), |d| {
+                    let heading = if q.is_empty() { "All stories".to_string() } else { format!("{count} found") };
+                    d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
+                })
                 .child(body),
         )
     }
@@ -183,16 +295,7 @@ impl Fander {
             .flex_col()
             .gap(px(6.))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| match this.selected.as_mut() {
-                Some(sel) => {
-                    match sel.iter().position(|x| *x == id) {
-                        Some(i) => _ = sel.remove(i),
-                        None => sel.push(id),
-                    }
-                    cx.notify();
-                }
-                None => this.open_book(id, cx),
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_or_open(id, cx)))
             .child(
                 div()
                     .relative()
@@ -218,19 +321,7 @@ impl Fander {
                     })
                     .when(selecting, |d| {
                         d.when(picked, |d| d.child(div().absolute().inset_0().rounded(px(12.)).border_4().border_color(t.primary).bg(alpha(t.primary, 0.16))))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_2()
-                                    .left_2()
-                                    .size(px(28.))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .map(|d| if picked { d.bg(t.primary) } else { d.bg(alpha(t.bg, 0.86)).border_2().border_color(t.outline) })
-                                    .when(picked, |d| d.child(icon(icon::CHECK, 16., t.on_primary))),
-                            )
+                            .child(select_mark(picked, &t).absolute().top_2().left_2())
                     })
                     .when(!updating && !selecting, |d| {
                         d.child(
@@ -281,6 +372,64 @@ impl Fander {
                     ),
             )
             .child(div().flex().gap_1().mt_1().overflow_hidden().children(status).children(b.meta.tags.iter().take(2).map(|tag| chip(truncate(tag, 16), &t))))
+    }
+
+    /// Selecting: toggles the story; otherwise opens it.
+    fn pick_or_open(&mut self, id: i64, cx: &mut Context<Self>) {
+        match self.selected.as_mut() {
+            Some(sel) => {
+                match sel.iter().position(|x| *x == id) {
+                    Some(i) => _ = sel.remove(i),
+                    None => sel.push(id),
+                }
+                cx.notify();
+            }
+            None => self.open_book(id, cx),
+        }
+    }
+
+    /// List view: the wide card, with the grid card's actions always shown.
+    fn book_row(&self, ix: usize, b: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let (id, title, url) = (b.id, b.meta.title.clone(), b.source_url.clone());
+        let updating = url.as_ref().is_some_and(|u| self.is_downloading(u));
+        let picked = self.selected.as_ref().is_some_and(|s| s.contains(&id));
+        let action = |id: (&'static str, usize), ic: &'static str, tip: &'static str| icon_button(id, ic, &t).tooltip(move |_, cx| cx.new(|_| Tip(tip)).into());
+        let actions = if self.selected.is_some() {
+            select_mark(picked, &t).into_any_element()
+        } else if updating {
+            div().flex().items_center().gap_2().text_size(px(13.)).text_color(t.muted).child(spinner(("row-spin", ix), 18., t.primary, &t)).child("Updating…").into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .mt(px(-8.))
+                .mr(px(-8.))
+                .child(action(("row-info", ix), icon::INFO, "About this story").on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.go(Page::Details(id), cx);
+                })))
+                .when_some(url, |d, url| {
+                    d.child(action(("row-upd", ix), icon::REFRESH, "Check for new chapters").on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.update_book(url.clone(), title.clone(), cx);
+                    })))
+                })
+                .child(action(("row-del", ix), icon::TRASH, "Delete").on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.delete_books(vec![id], cx);
+                })))
+                .into_any_element()
+        };
+        let hover = t.outline;
+        story_card(&b.meta, Some(b.progress as f32), actions, &t)
+            .id(("row", ix))
+            .cursor_pointer()
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .hover(move |s| s.border_color(hover))
+            .when(picked, |d| d.border_2().border_color(t.primary))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_or_open(id, cx)))
     }
 
     /// Replaces the header while selecting: count, select all, and the bulk actions.

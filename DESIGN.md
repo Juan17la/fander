@@ -297,6 +297,15 @@ The reading column has its own page colors: Auto (Paper in light, Night in dark)
 
 A fixed 256px navigation drawer on `surface`, then a scrolling main column with 40px side and top padding and 64px bottom padding. Page sections stack with 32px gaps; the header puts the display title left and a 300px pill search, tonal Import and extended FAB right. The library grid is a wrapping row of 168px covers with 28px column and 36px row gaps. Settings rows pad 24px by 16px with 24px gaps and 1px dividers inset 24px. The reader hides the drawer: a top bar, a centered reading column (user width, 32px padding), a floating player bar (max 880px, 20px from the bottom) and a right side sheet (390px, inset 8px). Spacing follows GPUI's 4px scale (4, 8, 12, 16, 20, 24, 32, 40, 64).
 
+The library shows either the cover grid (Gallery) or a column of story cards 12px apart (List); the choice is remembered. Find stories and the details page keep a centered column (840px on Find, 900px on details).
+
+### Window and screen sizes
+- **Desktop, 1000px and wider:** the full 256px drawer.
+- **Desktop, narrower than 1000px:** the drawer shrinks to an 80px icon rail; the library header wraps under the title.
+- **Android, narrower than 600dp:** a bottom navigation bar.
+- **Android, 600dp and wider (tablets, landscape):** a navigation rail that opens into a labelled drawer from a caret at its top; it scrolls when the screen is too short. Pages keep an 840dp column.
+- **Android two-page view:** in Pages mode on a landscape screen at least 840dp wide, the reader shows two pages split by a 1px `page-muted` rule at 25%. The right page continues the left one with one line repeated, and a page turn moves the whole spread.
+
 ## Elevation & Depth
 
 Mostly tonal: depth comes from stepping neutrals (bg, surface, surface-hi, surface-top) and from containers. Soft GPUI shadows mark only things that float above the page.
@@ -334,6 +343,19 @@ Pills for anything you press or type into: buttons, nav items, search input, seg
 - **Hero card:** `primary-container`, 28px radius, 24px padding, cover plus serif title, 6px progress bar on a 14% on-container track, and a filled Resume.
 - **Generated cover:** deterministic per title; a pastel field (S 0.62, L 0.80) with a deep band (S 0.38, L 0.30), fandom label top, PT Serif title, author in the band, 4px primary progress strip at the foot. Hover reveals 32px round actions.
 
+### Story card
+The one wide card for a story, used by the library's List view and by Find results.
+- **Frame:** a `surface` card, 20px radius, 20px padding (16px on Android). Hover draws a 2px `outline` border instead of a fill or shadow, so the chips inside keep their contrast; a selected story's border is 2px `primary`.
+- **Content:** an 80px generated cover (64px on Android) at the left, then badges (site in `primary-container`, status, rating as a chip), the PT Serif title at 20px (18px on Android) clamped to two lines, "by author", fandoms, "words · chapters · progress", relationships in `muted` 500 clamped to two lines, a three-line summary and the first 10 tags (8 on Android) plus a "+N more" chip.
+- **Actions:** top right. In the library: info, update and delete icon buttons, a select check while selecting, or a spinner with "Updating…". In Find: Add, Downloading… or In library (on Android, a full-width button at the foot). The rest of the card opens the story (library) or its details (Find).
+- **Relationships:** sites list relationship tags first, written "A/B" or "A & B", so the leading run of tags shaped like that is shown as relationships and the rest as tags.
+
+### Details page
+A full page about one story, for library stories and Find results alike: a card holding the 200px cover (120px on Android), the badges, the PT Serif title at 30px (22px on Android), author, words, chapters, reading progress, fandoms and the actions; then Summary, Relationships and Tags sections, and the source link. A library story offers Resume, Check for new chapters and Delete. A Find result offers Add and Open in browser.
+
+### Find results
+Every site's results go into one list, each card wearing its site badge. Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. The site chips above filter the list, and a site that can't be searched in the app, or that failed, gets a card with its note or a Try again.
+
 ### Inputs / Fields
 - **Pill (search):** 48px, `surface-hi` fill, 20px leading icon, Figtree 15px.
 - **Outlined:** 48px, 12px radius, 1px `outline`.
@@ -342,8 +364,10 @@ Pills for anything you press or type into: buttons, nav items, search input, seg
 ### Navigation
 Drawer items are 48px pills with 22px icons and 14px labels. Selected: `secondary-container` fill, bold label, Phosphor fill icon. Unselected: `muted`, 6% `text` hover layer. The mark (30px, `primary`) and wordmark (22px bold) head the drawer, a 13px greeting below.
 
+- **Rail:** in narrow windows, 56px icon-only pills with the same selected state and a tooltip naming the destination. Only the mark heads the rail; the greeting and the voices card are hidden, and the Activity count rides as a badge on its icon.
+
 ### Segmented buttons, slider, switch
-- **Segmented:** 40px outlined pill split equally, 1px `outline` dividers; the selected segment fills `secondary-container` and leads with a 16px check.
+- **Segmented:** 40px outlined pill split equally, 1px `outline` dividers; the selected segment fills `secondary-container` and leads with a 16px check. The library's Gallery / List toggle is one, right of the "All stories" heading.
 - **Slider:** 6px thick track in `secondary-container`, `primary` fill, 20px `primary` thumb with a small shadow.
 - **Switch:** 52 by 32 pill. Off: `surface-top` with 2px `outline` border and a 16px `outline` thumb. On: `primary` track, 24px `on-primary` thumb carrying a 14px `primary` check.
 

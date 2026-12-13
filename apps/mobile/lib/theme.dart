@@ -299,6 +299,12 @@ class Palette extends ThemeExtension<Palette> {
         indicatorColor: secondaryContainer,
         labelTextStyle: WidgetStatePropertyAll(label.copyWith(fontSize: 12, color: text)),
       ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: surface,
+        indicatorColor: secondaryContainer,
+        selectedLabelTextStyle: label.copyWith(fontSize: 12, color: text),
+        unselectedLabelTextStyle: label.copyWith(fontSize: 12, color: muted),
+      ),
       cardTheme: CardThemeData(color: surface, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
       dividerTheme: DividerThemeData(color: border, space: 1),
       bottomSheetTheme: BottomSheetThemeData(
