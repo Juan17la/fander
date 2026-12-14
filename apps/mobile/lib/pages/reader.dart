@@ -5,6 +5,7 @@
 // Pages layout: swipe (flick or 48dp drag), or tap the left/right edge, to turn one screen at a time (desktop page_turn).
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -264,7 +265,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
     final box = page.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return null;
     final bottom = box.size.height - _playerSpace;
-    final cut = lineCut(box, bottom, _textXs(box.size.width));
+    final cut = lineCut(box, bottom - 0.5, _textXs(box.size.width)); // just inside: the box edge itself hits nothing
     return cut > bottom * 0.3 ? cut : bottom; // a block too tall to split: let it run on
   }
 
@@ -1435,12 +1436,12 @@ double lineCut(RenderBox page, double y, List<double> xs) {
       final para = e.target;
       if (para is! RenderParagraph) continue;
       final top = para.localToGlobal(Offset.zero, ancestor: page).dy;
-      final style = para.text.style;
-      // A `height` makes every line exactly size × height tall.
-      final line = para.textScaler.scale(style?.fontSize ?? 14) * (style?.height ?? 0);
-      final lines = line <= 0 ? 0.5 : para.size.height / line;
-      if ((lines - lines.round()).abs() > 0.05) return top;
-      return top + ((y - top) / line + 1e-6).floor() * line;
+      // The line that crosses `y`: the text's own line boxes (BoxHeightStyle.max makes them tile).
+      final boxes = para.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: para.text.toPlainText().length), boxHeightStyle: ui.BoxHeightStyle.max);
+      for (final b in boxes) {
+        if (y - top >= b.top - 0.5 && y - top < b.bottom) return top + b.top;
+      }
+      return y;
     }
   }
   return y;
