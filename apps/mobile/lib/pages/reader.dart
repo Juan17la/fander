@@ -966,6 +966,8 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
                   return false;
                 },
                 child: LayoutBuilder(builder: (context, c) {
+                  // Turned sideways (or resized): a page left cut at the top moves to its whole line.
+                  if (p.mode.paged && (_viewport != c.maxHeight || _width != c.maxWidth)) _alignTop();
                   _viewport = c.maxHeight;
                   _width = c.maxWidth;
                   if (!p.mode.paged || _book == null) return body;
