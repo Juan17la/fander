@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <polygon points="150,120 125,163.3 75,163.3 50,120 75,76.7 125,76.7" fill="#000"/>
+  <polygon points="128,120 114,144.2 86,144.2 72,120 86,95.8 114,95.8" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="128" y1="120" x2="150" y2="120" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="114" y1="144.2" x2="125" y2="163.3" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="86" y1="144.2" x2="75" y2="163.3" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="72" y1="120" x2="50" y2="120" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="86" y1="95.8" x2="75" y2="76.7" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="114" y1="95.8" x2="125" y2="76.7" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60,182.2 Q68.8,193.4 60,203 Q51.2,193.4 60,182.2Z" fill="#000" opacity="0.7"/>
+  <path d="M130,190.4 Q136.6,198.8 130,206 Q123.4,198.8 130,190.4Z" fill="#000" opacity="0.6"/>
+</svg>

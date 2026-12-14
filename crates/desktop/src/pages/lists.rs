@@ -129,7 +129,7 @@ impl Fander {
         let made = self.lib.lock().unwrap().create_group(&name, Some(&url));
         let group = match made {
             Ok(g) => g,
-            Err(e) => return self.notify_user(format!("Couldn't make the group: {e:#}"), true, cx),
+            Err(e) => return self.notify_user(format!("Couldn't make the group: {e:#}"), Tone::Error, cx),
         };
         self.refresh();
         self.list_job = Some(ListJob { url, name: name.clone(), total, done: 0, failed: 0, stopping: false, finished: false });
@@ -220,7 +220,7 @@ impl Fander {
                     ),
                 };
                 this.refresh();
-                this.notify_user(msg, error.is_some(), cx);
+                this.notify_user(msg, if error.is_some() { Tone::Error } else { Tone::Success }, cx);
             })
             .ok();
         })
@@ -360,7 +360,7 @@ impl Fander {
             .overflow_y_scroll()
             .track_scroll(&self.find.scroll)
             .child(
-                div().flex().justify_center().px_10().pt_8().pb_16().child(
+                crate::widgets::page(
                     div()
                         .flex()
                         .flex_col()

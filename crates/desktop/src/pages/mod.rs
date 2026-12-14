@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod comments;
 pub mod details;
 pub mod download;
 pub mod find;

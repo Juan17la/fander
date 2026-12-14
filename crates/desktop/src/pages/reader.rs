@@ -3,6 +3,7 @@
 
 use crate::Fander;
 use crate::assets::icon;
+use crate::input::TextInput;
 use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
@@ -24,6 +25,10 @@ pub enum Panel {
     Translate,
     /// The top bar's headphones while reading aloud: sentence controls, speed, voice, Turn off.
     ReadAloud,
+    /// AO3 works: a bookmark with notes.
+    Bookmark,
+    /// AO3 works: a comment on the open chapter.
+    Comment,
 }
 
 pub struct Reader {
@@ -39,6 +44,17 @@ pub struct Reader {
     narrate_after: Option<(usize, usize)>,
     chapter: usize,
     list: ListState,
+    /// Two pages: the right page, kept starting where the left one ends.
+    mirror: ListState,
+    /// Pages: (where a page began, where the next began) for each page turned forward, so a turn
+    /// back lands exactly on the page that was left.
+    trail: Vec<(ListOffset, ListOffset)>,
+    /// Pages: after a jump back without a trail, move the top to the next whole line.
+    snap: bool,
+    mode: ReadMode,
+    two_up: bool,
+    /// Page turns so far and the last one's direction: the next page slides in from that side.
+    turn: (u64, isize),
     /// offsets[c] = blocks before chapter c; last item = total blocks.
     offsets: Vec<usize>,
     narration: Option<Narration>,
@@ -58,14 +74,33 @@ pub struct Reader {
     /// Reading time: last time logged, and last time the reader moved (scrolled or turned a page).
     beat: Instant,
     active_at: Instant,
+    /// The story's link, for the Support sheet on AO3 works.
+    source_url: Option<String>,
+    note: Entity<TextInput>,
+    comment: Entity<TextInput>,
+    private: bool,
+    /// A kudos, bookmark or comment is on its way to AO3 (which one, for its spinner).
+    sending: Option<Support>,
 }
 
 /// Reading time is logged in beats; with no scrolling or read-aloud for `IDLE`, it stops counting.
 const BEAT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// Height of the top bars (icons, then title and progress). They float over the text, so each
+/// chapter starts this far down and the bars never cover its first lines.
+const BARS_H: f32 = 112.;
+
 /// How long the top bars and the read-aloud pill stay after the mouse stops.
 const BAR_IDLE: Duration = Duration::from_secs(4);
+
+#[derive(Clone)]
+enum Support {
+    Kudos,
+    Bookmark,
+    /// The chapter (0-based) the comment is on: the one open when Post was pressed.
+    Comment(usize),
+}
 
 struct Translation {
     to: &'static str,
@@ -97,20 +132,133 @@ struct Narration {
     speaking: bool,
 }
 
+/// Pages two screens apart need those items measured: the list lays out this much beyond the view.
+fn new_list(two_up: bool) -> ListState {
+    ListState::new(0, ListAlignment::Top, px(if two_up { 3200. } else { 1500. }))
+}
+
+/// Top padding of list item `ix` before its first line of text; `None` for items that are not
+/// plain lines of one height (headings, rules, the blank page after the last block).
+fn block_pad(doc: &Document, chapter: usize, ix: usize) -> Option<Pixels> {
+    match doc.chapters[chapter].blocks.get(ix)?.kind {
+        BlockKind::Heading | BlockKind::Rule => None,
+        _ => Some(px(if ix == 0 { BARS_H } else { 0. })),
+    }
+}
+
+/// Where the line at window height `y` starts, among the items already laid out: the list offset
+/// and its window height. A page that starts there never begins (or, ending there, ends) with
+/// half a line. Items that aren't lines (see `block_pad`) count as one piece.
+fn locate(list: &ListState, y: Pixels, line: Pixels, pad: &dyn Fn(usize) -> Option<Pixels>) -> Option<(ListOffset, Pixels)> {
+    let mut ix = list.logical_scroll_top().item_ix;
+    while let Some(b) = list.bounds_for_item(ix) {
+        if b.bottom() > y {
+            let off = match pad(ix) {
+                Some(p) if y > b.top() + p => p + line * (f32::from(y - b.top() - p) / f32::from(line)).floor(),
+                _ => px(0.),
+            };
+            return Some((ListOffset { item_ix: ix, offset_in_item: off }, b.top() + off));
+        }
+        ix += 1;
+    }
+    None
+}
+
 impl Reader {
+    fn continuous(&self) -> bool {
+        self.mode == ReadMode::Continuous
+    }
+
+    /// Blocks before the chapter in the list: the list holds the whole book when scrolling through chapters.
+    fn base(&self) -> usize {
+        if self.continuous() { self.offsets[self.chapter] } else { 0 }
+    }
+
+    /// List index of a block of `chapter`.
+    fn index_of(&self, chapter: usize, block: usize) -> usize {
+        if self.continuous() { self.offsets[chapter] + block } else { block }
+    }
+
+    /// Two pages end the chapter with one blank page, so the last page can start where the one before ended.
+    fn list_len(&self) -> usize {
+        if self.continuous() { *self.offsets.last().unwrap() } else { self.doc.chapters[self.chapter].blocks.len() + usize::from(self.two_up) }
+    }
+
+    fn chapter_of(&self, ix: usize) -> usize {
+        self.offsets.partition_point(|&o| o <= ix).saturating_sub(1).min(self.doc.chapters.len() - 1)
+    }
+
+    /// (chapter, block) at the top of the page.
+    fn position(&self) -> (usize, usize) {
+        let top = self.list.logical_scroll_top().item_ix;
+        if self.continuous() {
+            let c = self.chapter_of(top);
+            (c, top - self.offsets[c].min(top))
+        } else {
+            (self.chapter, top.min(self.doc.chapters[self.chapter].blocks.len().saturating_sub(1)))
+        }
+    }
+
     fn top_block(&self) -> usize {
-        self.list.logical_scroll_top().item_ix
+        self.position().1
+    }
+
+    /// Scrolling through chapters: the chapter shown follows the text on screen.
+    fn sync_chapter(&mut self) {
+        if self.continuous() {
+            self.chapter = self.position().0;
+        }
     }
 
     fn go_to(&mut self, chapter: usize, block: usize) {
         self.chapter = chapter.min(self.doc.chapters.len() - 1);
-        self.list.reset(self.doc.chapters[self.chapter].blocks.len());
-        self.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
+        let n = self.list_len();
+        self.list.reset(n);
+        self.mirror.reset(n);
+        self.trail.clear();
+        self.list.scroll_to(ListOffset { item_ix: self.base() + block, offset_in_item: px(0.) });
+    }
+
+    /// Every block changed (translation): measure them again, keeping the place.
+    fn resplice(&mut self) {
+        let n = self.list_len();
+        for l in [&self.list, &self.mirror] {
+            let old = l.item_count();
+            l.splice(0..old, n);
+        }
+    }
+
+    /// The window got wide or narrow enough for two pages (or the layout changed): new lists, same place.
+    fn set_two_up(&mut self, on: bool) {
+        let (c, b) = self.position();
+        self.two_up = on;
+        self.list = new_list(on);
+        self.mirror = new_list(on);
+        self.go_to(c, b);
+    }
+
+    fn pad(&self) -> impl Fn(usize) -> Option<Pixels> + use<> {
+        let (doc, chapter) = (self.doc.clone(), self.chapter);
+        move |ix| block_pad(&doc, chapter, ix)
+    }
+
+    /// Two pages: puts the right page on the line after the left page's last whole line.
+    /// True when it moved, so another frame is due.
+    fn sync_mirror(&self, line: Pixels) -> bool {
+        let view = self.list.viewport_bounds();
+        let to = locate(&self.list, view.bottom(), line, &self.pad()).map(|r| r.0).unwrap_or(ListOffset { item_ix: self.list.item_count(), offset_in_item: px(0.) });
+        let now = self.mirror.logical_scroll_top();
+        let moved = now.item_ix != to.item_ix || (now.offset_in_item - to.offset_in_item).abs() > px(0.5);
+        if moved {
+            self.mirror.scroll_to(to);
+        }
+        moved
     }
 
     fn progress(&self) -> f64 {
         let total = *self.offsets.last().unwrap_or(&1) as f64;
-        ((self.offsets[self.chapter] + self.top_block()) as f64 / total.max(1.)).clamp(0., 1.)
+        let (c, b) = self.position();
+        ((self.offsets[c] + b) as f64 / total.max(1.)).clamp(0., 1.)
     }
 }
 
@@ -144,7 +292,13 @@ impl Fander {
                         translation: None,
                         narrate_after: None,
                         chapter: 0,
-                        list: ListState::new(0, ListAlignment::Top, px(1500.)),
+                        list: new_list(false),
+                        mirror: new_list(false),
+                        trail: vec![],
+                        snap: false,
+                        mode: this.prefs.mode,
+                        two_up: false,
+                        turn: (0, 0),
                         offsets,
                         narration: None,
                         saved: (entry.chapter as usize, entry.block as usize),
@@ -157,6 +311,11 @@ impl Fander {
                         panel: Panel::None,
                         beat: Instant::now(),
                         active_at: Instant::now(),
+                        source_url: entry.source_url.clone(),
+                        note: cx.new(|cx| TextInput::new("Notes (optional)", cx)),
+                        comment: cx.new(|cx| TextInput::new("Say something about this chapter", cx)),
+                        private: false,
+                        sending: None,
                     };
                     r.go_to(entry.chapter as usize, entry.block as usize);
                     this.reader = Some(r);
@@ -165,7 +324,7 @@ impl Fander {
                 }
                 Err(e) => {
                     this.opening = None;
-                    this.notify_user(format!("Cannot open this book: {e:#}"), true, cx)
+                    this.notify_user(format!("Cannot open this book: {e:#}"), Tone::Error, cx)
                 }
             })
             .ok();
@@ -185,7 +344,8 @@ impl Fander {
 
     fn save_progress(&mut self) {
         let Some(r) = self.reader.as_mut() else { return };
-        let pos = (r.chapter, r.top_block());
+        r.sync_chapter();
+        let pos = r.position();
         if pos != r.saved {
             r.saved = pos;
             r.active_at = Instant::now();
@@ -215,29 +375,44 @@ impl Fander {
         }
     }
 
-    /// Page layout: move one screen forward/back, crossing into the next/previous chapter at the ends.
+    /// Page layout: move one screen forward/back (a spread, with two pages), crossing into the
+    /// next/previous chapter at the ends. The page that comes in slides from that side.
     fn page_turn(&mut self, dir: isize, cx: &mut Context<Self>) {
+        let line = px(self.prefs.font_size * self.prefs.line_height);
         let Some(r) = self.reader.as_mut() else { return };
+        let pad = r.pad();
         let view = r.list.viewport_bounds();
-        let step = (view.size.height - px(48.)).max(px(100.));
+        // Each page ends on a whole line (see `locate`) and the next one starts on the line after it.
+        let step = (view.size.height - line).max(px(100.));
+        let last = r.doc.chapters[r.chapter].blocks.len().saturating_sub(1);
+        let ends_on = |l: &ListState| l.bounds_for_item(last).is_some_and(|b| b.bottom() <= l.viewport_bounds().bottom() + px(1.));
+        let top = r.list.logical_scroll_top();
         if dir > 0 {
-            let last = r.doc.chapters[r.chapter].blocks.len().saturating_sub(1);
-            let at_end = r.list.bounds_for_item(last).is_some_and(|b| b.bottom() <= view.bottom() + px(1.));
-            if at_end {
-                return self.change_chapter(1, cx);
+            let page = if r.two_up { &r.mirror } else { &r.list };
+            let next = locate(page, page.viewport_bounds().bottom(), line, &pad).map(|n| n.0).filter(|n| n.item_ix != top.item_ix || n.offset_in_item > top.offset_in_item + px(1.));
+            if ends_on(&r.list) || (r.two_up && (ends_on(&r.mirror) || next.is_none())) {
+                self.change_chapter(1, cx);
+            } else if let Some(to) = next {
+                r.trail.push((top, to));
+                r.list.scroll_to(to);
+            } else {
+                r.list.scroll_by(step);
             }
-            r.list.scroll_by(step);
+        } else if top.item_ix == 0 && top.offset_in_item <= px(1.) {
+            if r.chapter > 0 {
+                let prev = r.chapter - 1;
+                let last = r.doc.chapters[prev].blocks.len().saturating_sub(1);
+                self.jump_to_chapter(prev, last, cx);
+            }
+        } else if let Some((from, _)) = r.trail.last().copied().filter(|(_, to)| to.item_ix == top.item_ix && (to.offset_in_item - top.offset_in_item).abs() < px(1.)) {
+            r.trail.pop();
+            r.list.scroll_to(from);
         } else {
-            let top = r.list.logical_scroll_top();
-            if top.item_ix == 0 && top.offset_in_item <= px(1.) {
-                if r.chapter > 0 {
-                    let prev = r.chapter - 1;
-                    let last = r.doc.chapters[prev].blocks.len().saturating_sub(1);
-                    self.jump_to_chapter(prev, last, cx);
-                }
-                return;
-            }
-            r.list.scroll_by(-step);
+            r.list.scroll_by(-step * if r.two_up { 2. } else { 1. });
+            r.snap = true;
+        }
+        if let Some(r) = self.reader.as_mut() {
+            r.turn = (r.turn.0 + 1, dir);
         }
         cx.notify();
     }
@@ -277,7 +452,7 @@ impl Fander {
             let first = map.first().cloned();
             if let Some((b, range)) = &first {
                 r.resume = Some(Spot { chapter: r.chapter, block: *b, range: range.clone() });
-                r.list.scroll_to_reveal_item(*b);
+                r.list.scroll_to_reveal_item(r.index_of(r.chapter, *b));
             }
             r.narration = Some(Narration { job, chapter: r.chapter, map, current: first.map(|_| 0), paused: false, speaking: false });
             cx.notify();
@@ -402,12 +577,12 @@ impl Fander {
             let r = self.reader.as_mut().unwrap();
             r.translation = None;
             r.doc = r.original.clone();
-            r.list.splice(0..r.list.item_count(), r.doc.chapters[r.chapter].blocks.len());
+            r.resplice();
             return cx.notify();
         };
         if let Some(from) = r.lang.filter(|f| !translate::can_translate(f, to)) {
             let msg = format!("{} stories can't be translated into {} yet.", crate::pages::languages::lang_name(from), crate::pages::languages::lang_name(to));
-            return self.notify_user(msg, true, cx);
+            return self.notify_user(msg, Tone::Warn, cx);
         }
         self.with_translation_model(to, cx, move |this, cx| {
             this.stop_narration(cx);
@@ -440,7 +615,7 @@ impl Fander {
             r.translation = None;
             r.narrate_after = None;
             r.doc = r.original.clone();
-            return self.notify_user(format!("Translation error: {e}"), true, cx);
+            return self.notify_user(format!("Translation error: {e}"), Tone::Error, cx);
         }
         if (st.done, st.total) != (tr.done, tr.total) {
             (tr.done, tr.total) = (st.done, st.total);
@@ -449,8 +624,7 @@ impl Fander {
         if st.finished && !tr.finished {
             tr.finished = true;
             Arc::make_mut(&mut r.doc).chapters[tr.chapter] = r.original.chapters[tr.chapter].with_texts(&self.translator.blocks());
-            let n = r.list.item_count();
-            r.list.splice(0..n, n); // every block changed height
+            r.resplice(); // every block changed height
             cx.notify();
             if let Some((block, from)) = r.narrate_after.take() {
                 self.narrate_from(block, from, cx);
@@ -492,8 +666,9 @@ impl Fander {
     }
 
     /// Double-click a sentence: read aloud from it.
-    fn sentence_clicked(&mut self, block: usize, sentence: usize, start: usize, cx: &mut Context<Self>) {
+    fn sentence_clicked(&mut self, chapter: usize, block: usize, sentence: usize, start: usize, cx: &mut Context<Self>) {
         let Some(r) = self.reader.as_mut() else { return };
+        r.chapter = chapter; // scrolling through chapters, the sentence may be in the next one
         let now = Instant::now();
         let double = r
             .last_click
@@ -515,8 +690,11 @@ impl Fander {
 
     pub(crate) fn on_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(r) = self.reader.as_ref() else { return };
-        let pages = self.prefs.mode == ReadMode::Pages;
+        let pages = self.prefs.mode.paged();
         match key {
+            // The AO3 forms have text boxes: keys type there instead of turning pages.
+            "escape" if matches!(r.panel, Panel::Bookmark | Panel::Comment) => self.set_panel(Panel::None, cx),
+            _ if matches!(r.panel, Panel::Bookmark | Panel::Comment) => {}
             "left" if pages => self.page_turn(-1, cx),
             "right" if pages => self.page_turn(1, cx),
             "left" => self.change_chapter(-1, cx),
@@ -571,7 +749,7 @@ impl Fander {
             if let Some(e) = st.error {
                 r.narration = None;
                 self.speaker.stop();
-                return self.notify_user(format!("Read-aloud error: {e}"), true, cx);
+                return self.notify_user(format!("Read-aloud error: {e}"), Tone::Error, cx);
             }
             if st.finished {
                 // Chapter done: continue with the next one, like an audiobook.
@@ -595,10 +773,13 @@ impl Fander {
                 // Follow the voice a screen at a time (new paragraph goes to the top), but only while
                 // the reader is following it: if they scrolled away, leave the view where they put it.
                 let view = r.list.viewport_bounds();
+                // Disjoint fields (not `r.index_of`): `n` borrows `r.narration`.
+                let index = |b: usize| if r.mode == ReadMode::Continuous { r.offsets[n.chapter] + b } else { b };
+                let (now_ix, prev_ix) = (index(block), prev.map(index));
                 let on_screen = |ix| r.list.bounds_for_item(ix).is_some_and(|b| b.intersects(&view));
-                let fits = r.list.bounds_for_item(block).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom());
-                if prev != Some(block) && prev.is_none_or(on_screen) && !fits {
-                    r.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
+                let fits = r.list.bounds_for_item(now_ix).is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom());
+                if prev_ix != Some(now_ix) && prev_ix.is_none_or(on_screen) && !fits {
+                    r.list.scroll_to(ListOffset { item_ix: now_ix, offset_in_item: px(0.) });
                 }
                 cx.notify();
             }
@@ -643,7 +824,12 @@ impl Fander {
 
     fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.reader.as_ref() else { return div().into_any_element() };
-        let Some(b) = r.doc.chapters[r.chapter].blocks.get(ix) else { return div().into_any_element() };
+        // Scrolling through chapters, the list holds the whole book.
+        let (chapter, block) = if r.continuous() { (r.chapter_of(ix), ix - r.offsets[r.chapter_of(ix)].min(ix)) } else { (r.chapter, ix) };
+        let Some(b) = r.doc.chapters[chapter].blocks.get(block) else {
+            // Two pages: the blank page after the last block.
+            return div().id(("end", ix)).w_full().h(r.list.viewport_bounds().size.height).into_any_element();
+        };
         let t = self.theme.for_page();
         let mark = match &r.narration {
             Some(n) => n.current.map(|c| (n.chapter, n.map[c].0, n.map[c].1.clone())),
@@ -651,7 +837,7 @@ impl Fander {
             None if r.restart_at.is_some() => r.resume.clone().map(|s| (s.chapter, s.block, s.range)),
             None => None,
         }
-        .filter(|(c, bi, _)| *c == r.chapter && *bi == ix)
+        .filter(|(c, bi, _)| *c == chapter && *bi == block)
         .map(|(_, _, s)| s);
         let size = self.prefs.font_size;
         let column = div().w_full().max_w(px(self.prefs.width)).px_8();
@@ -666,7 +852,7 @@ impl Fander {
                     StyledText::new(b.text.clone()).with_highlights(runs(&b.styles, mark, alpha(t.secondary, 0.32))),
                 )
                 .on_click(sentences, move |si, _, cx| {
-                    weak.update(cx, |this, cx| this.sentence_clicked(ix, si, starts[si], cx)).ok();
+                    weak.update(cx, |this, cx| this.sentence_clicked(chapter, block, si, starts[si], cx)).ok();
                 });
                 column
                     .pb(px(size * 0.9))
@@ -684,6 +870,7 @@ impl Fander {
         // Fonts are set per block: the list element doesn't pass text styles down to its rows.
         div()
             .id(("block", ix))
+            .when(block == 0, |d| d.pt(px(BARS_H)))
             .w_full()
             .flex()
             .justify_center()
@@ -695,11 +882,36 @@ impl Fander {
             .into_any_element()
     }
 
-    pub(crate) fn render_reader(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `wide`: the window has room for two pages.
+    pub(crate) fn render_reader(&mut self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.for_page();
+        let pages = self.prefs.mode.paged();
+        let line = px(self.prefs.font_size * self.prefs.line_height);
+        {
+            let want_two = self.prefs.mode == ReadMode::TwoPages && wide;
+            let r = self.reader.as_mut().unwrap();
+            r.sync_chapter();
+            if r.two_up != want_two {
+                r.set_two_up(want_two);
+            }
+            // The right page follows the left one; it takes one more frame to settle.
+            if r.two_up && r.sync_mirror(line) {
+                cx.notify();
+            }
+            // After a jump back: a page that begins mid-line moves down to the next whole line.
+            if r.snap {
+                r.snap = false;
+                let view = r.list.viewport_bounds();
+                if let Some((at, y)) = locate(&r.list, view.top(), line, &r.pad()) {
+                    if y < view.top() - px(0.5) && r.doc.chapters[r.chapter].blocks.get(at.item_ix).is_some_and(|b| b.kind != BlockKind::Heading) {
+                        r.list.scroll_to(ListOffset { item_ix: at.item_ix, offset_in_item: at.offset_in_item + line });
+                        cx.notify();
+                    }
+                }
+            }
+        }
         let r = self.reader.as_ref().unwrap();
         let ch = &r.doc.chapters[r.chapter];
-        let pages = self.prefs.mode == ReadMode::Pages;
 
         let read_aloud = self.prefs.read_aloud;
         let top = div()
@@ -744,6 +956,31 @@ impl Fander {
         // Under the icons: story, chapter, where in the book, and a thin progress line.
         let progress = r.progress();
         let chapter_label = if ch.title.is_empty() || ch.title == r.title { format!("Chapter {}", r.chapter + 1) } else { ch.title.clone() };
+        // AO3 works: kudos in one click (the heart then stays filled in red), bookmark and comment
+        // as forms. They sit in the chapter bar, beside the story and chapter names.
+        let ao3_actions = r.source_url.as_deref().filter(|u| u.starts_with("https://archiveofourown.org/")).map(|url| {
+            let kudos = self.kudos_left.contains(url);
+            let marked = self.bookmarked.contains(url);
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(if kudos {
+                    div().id("r-kudos").flex().flex_none().items_center().justify_center().size(px(40.)).child(icon(icon::HEART_FILL, 20., t.on_danger_container))
+                } else {
+                if matches!(r.sending, Some(Support::Kudos)) {
+                    // AO3 can take several seconds: show it is working, not stuck.
+                    div().id("r-kudos").flex().flex_none().items_center().justify_center().size(px(40.)).child(spinner("r-kudos-spin", 20., t.on_danger_container, &t))
+                } else {
+                    icon_button("r-kudos", icon::HEART, &t).when(r.sending.is_none(), |b| b.on_click(cx.listener(|this, _, _, cx| this.send_support(Support::Kudos, cx))))
+                }
+                })
+                .child(
+                    icon_button("r-bookmark", if marked { icon::BOOKMARK_FILL } else { icon::BOOKMARK }, &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Bookmark, cx))),
+                )
+                .child(icon_button("r-comment", icon::COMMENT, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Comment, cx))))
+        });
         let strip = div()
             .flex()
             .flex_col()
@@ -751,8 +988,8 @@ impl Fander {
             .child(
                 div()
                     .flex()
-                    .items_end()
-                    .gap_4()
+                    .items_center()
+                    .gap_2()
                     .px_6()
                     .pb_2()
                     .child(
@@ -764,18 +1001,49 @@ impl Fander {
                             .child(div().font_family("PT Serif").text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
                             .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(chapter_label)),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.muted)
-                            .child(format!("{} of {} · {}%", r.chapter + 1, r.doc.chapters.len(), (progress * 100.).round())),
-                    ),
+                    .children(ao3_actions),
             )
             .child(progress_bar(progress as f32, t.primary, alpha(t.text, 0.1), 2.));
 
-        let body = list(r.list.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full();
+        // Pages: the text below a page's last whole line is covered (it opens the next page).
+        let pad = r.pad();
+        let page = |state: &ListState, cx: &mut Context<Self>| {
+            let view = state.viewport_bounds();
+            let cut = if pages { locate(state, view.bottom(), line, &pad).map(|c| c.1).filter(|y| view.bottom() - *y > px(1.)) } else { None };
+            div()
+                .relative()
+                .size_full()
+                .child(list(state.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full())
+                .when_some(cut, |d, y| d.child(div().absolute().left_0().right_0().top(y - view.top()).bottom_0().bg(t.bg)))
+        };
+        let body = if r.two_up {
+            div()
+                .flex()
+                .size_full()
+                .child(div().flex_1().min_w_0().h_full().child(page(&r.list, cx)))
+                .child(div().flex_none().w(px(1.)).my_8().bg(alpha(t.muted, 0.25)))
+                .child(div().flex_1().min_w_0().h_full().child(page(&r.mirror, cx)))
+                .into_any_element()
+        } else {
+            page(&r.list, cx).into_any_element()
+        };
+        let body = if ch.blocks.is_empty() {
+            div().size_full().flex().items_center().justify_center().text_color(t.muted).child("There is no text in this story.").into_any_element()
+        } else {
+            body
+        };
+        // Pages slide in from the side they were turned toward; the text never moves up or down.
+        let body = {
+            let wrapper = div().relative().size_full().child(body);
+            match r.turn {
+                (n, dir) if n > 0 && pages && !t.reduce_motion => wrapper
+                    .with_animation(("turn", n), Animation::new(Duration::from_millis(220)).with_easing(ease_out), move |d, p| {
+                        d.opacity(0.3 + 0.7 * p).left(px(dir as f32 * 44. * (1. - p)))
+                    })
+                    .into_any_element(),
+                _ => wrapper.into_any_element(),
+            }
+        };
 
         let zone = |id: &'static str, left: bool, cx: &mut Context<Self>| {
             let hover = alpha(t.text, 0.04);
@@ -796,8 +1064,9 @@ impl Fander {
         };
 
         let panel = r.panel;
-        // The bars and the pill get out of the way when the mouse rests; they stay in place (only
-        // fading), so the text never moves under the reader.
+        // The bars and the pill get out of the way when the mouse rests. The bars float over the
+        // text (no space kept for them), so the text uses the whole height and never moves when
+        // they come and go.
         let shown = !r.bar_hidden || panel != Panel::None;
         let tts = r.tts && read_aloud;
         div()
@@ -808,20 +1077,20 @@ impl Fander {
             .bg(t.bg)
             .text_color(t.text)
             .on_mouse_move(cx.listener(|this, _, _, cx| this.show_bar(cx)))
-            .child(div().flex().flex_col().flex_none().when(!shown, |d| d.opacity(0.)).child(top).child(strip))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .pt_6()
+                    .pt_4()
                     .pb(px(if tts { 88. } else { 24. }))
                     .child(body)
                     .when(pages, |d| d.child(zone("zone-l", true, cx)).child(zone("zone-r", false, cx))),
             )
+            .child(div().absolute().top_0().left_0().right_0().flex().flex_col().bg(t.bg).when(!shown, |d| d.opacity(0.).invisible()).child(top).child(strip))
             .when(tts && shown, |d| d.child(self.player_pill(&t, cx)))
             .when(panel == Panel::Speed, |d| d.child(self.speed_popover(&t, cx)))
-            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices | Panel::Translate | Panel::ReadAloud), |d| d.child(self.side_sheet(panel, &t, cx)))
+            .when(matches!(panel, Panel::Contents | Panel::Typography | Panel::Voices | Panel::Translate | Panel::ReadAloud | Panel::Bookmark | Panel::Comment), |d| d.child(self.side_sheet(panel, &t, cx)))
             .children(self.translating_dialog(&t, cx))
     }
 
@@ -1027,6 +1296,8 @@ impl Fander {
             Panel::Voices => ("Voice", self.voice_list(t, cx).into_any_element(), "sheet-voice"),
             Panel::Translate => ("Translate", self.translate_list(t, cx).into_any_element(), "sheet-tr"),
             Panel::ReadAloud => ("Read aloud", self.read_aloud_sheet(t, cx).into_any_element(), "sheet-ra"),
+            Panel::Bookmark => ("Bookmark on AO3", self.ao3_form(true, t, cx).into_any_element(), "sheet-bookmark"),
+            Panel::Comment => ("Comment", self.ao3_form(false, t, cx).into_any_element(), "sheet-comment"),
             _ => ("Text & layout", self.typography(t, cx).into_any_element(), "sheet-type"),
         };
         let slide = if t.reduce_motion { 0. } else { 48. };
@@ -1060,6 +1331,107 @@ impl Fander {
             .with_animation(key, Animation::new(Duration::from_millis(300)).with_easing(ease_out), move |d, p| {
                 d.opacity(p).right(px(8. - slide * (1. - p)))
             })
+    }
+
+    /// The bookmark form (`bookmark`) or the comment form, sent to AO3 as the logged-in user.
+    fn ao3_form(&self, bookmark: bool, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = self.reader.as_ref().unwrap();
+        let body = div().flex().flex_col().gap_4().px_6().pb_6();
+        if self.ao3_cookie().is_none() {
+            return body
+                .child(div().text_size(px(14.)).text_color(t.muted).child("Log in to AO3 to do this as yourself."))
+                .child(filled_button("sup-login", Some(icon::USER), "Log in to AO3", t).on_click(cx.listener(|this, _, _, cx| this.go(crate::Page::Settings, cx))));
+        }
+        let busy = r.sending.is_some();
+        let send = |id: &'static str, label: &'static str, what: Support, cx: &mut Context<Self>| {
+            filled_button(id, None, if busy { "Sending…" } else { label }, t)
+                .when(busy, |b| b.opacity(0.7).pl_4().child(spinner((id, 1usize), 18., t.on_primary, t)))
+                .when(!busy, |b| b.on_click(cx.listener(move |this, _, _, cx| this.send_support(what.clone(), cx))))
+        };
+        if bookmark {
+            body.child(r.note.clone())
+                .child(setting_row("Private", Some("Only you see it"), switch("sup-private", r.private, t).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(r) = this.reader.as_mut() {
+                        r.private = !r.private;
+                        cx.notify();
+                    }
+                })), t))
+                .child(send("sup-bookmark", "Bookmark", Support::Bookmark, cx))
+        } else {
+            let chapter = r.chapter;
+            body.child(div().text_size(px(14.)).text_color(t.muted).child(format!("On chapter {}", chapter + 1)))
+                .child(r.comment.clone())
+                .child(send("sup-comment", "Post comment", Support::Comment(chapter), cx))
+        }
+    }
+
+    fn send_support(&mut self, what: Support, cx: &mut Context<Self>) {
+        let Some(cookie) = self.ao3_cookie() else { return };
+        let Some(r) = self.reader.as_mut() else { return };
+        let Some(url) = r.source_url.clone() else { return };
+        let (note, private, comment) = (r.note.read(cx).text(), r.private, r.comment.read(cx).text());
+        if matches!(what, Support::Comment(_)) && comment.trim().is_empty() {
+            return self.notify_user("Write your comment first.", Tone::Warn, cx);
+        }
+        r.sending = Some(what.clone());
+        cx.notify();
+        let work = url.clone();
+        cx.spawn(async move |this, cx| {
+            let job = what.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    use fander_core::source;
+                    match job {
+                        Support::Kudos => source::ao3_kudos(&url, &cookie),
+                        Support::Bookmark => source::ao3_bookmark(&url, &cookie, &note, private).map(|()| true),
+                        Support::Comment(ch) => source::ao3_comment(&url, ch, &cookie, &comment).map(|()| true),
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(r) = this.reader.as_mut() else { return };
+                r.sending = None;
+                match res {
+                    Ok(new) => {
+                        let done = match what {
+                            Support::Kudos => {
+                                this.kudos_left.insert(work);
+                                if !new {
+                                    return this.notify_user("You already left kudos on this story.", Tone::Info, cx);
+                                }
+                                "Kudos left. Thank you!"
+                            }
+                            Support::Bookmark => {
+                                r.note.update(cx, |i, cx| i.set_text("", cx));
+                                r.panel = Panel::None;
+                                this.bookmarked.insert(work);
+                                "Bookmarked on AO3."
+                            }
+                            Support::Comment(_) => {
+                                r.comment.update(cx, |i, cx| i.set_text("", cx));
+                                r.panel = Panel::None;
+                                "Comment posted."
+                            }
+                        };
+                        this.notify_user(done, Tone::Success, cx);
+                    }
+                    Err(e) => this.notify_user(format!("{e:#}"), Tone::Error, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Dev-only (FANDER_DEV_SCROLL): scrolls the page by `by` px, as the mouse wheel would.
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_scroll(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(r) = self.reader.as_mut() {
+            r.list.scroll_by(px(by));
+        }
+        cx.notify();
     }
 
     /// Dev-only: shows the reader as if mid-narration (highlight + waveform) without audio.
@@ -1265,16 +1637,44 @@ impl Fander {
                 segmented(
                     "mode",
                     vec![
-                        ("Scroll".into(), p.mode == ReadMode::Scroll, handler(Rc::new(|this: &mut Fander, cx| this.update_prefs(cx, |p| p.mode = ReadMode::Scroll)))),
-                        ("Pages".into(), p.mode == ReadMode::Pages, handler(Rc::new(|this: &mut Fander, cx| this.update_prefs(cx, |p| p.mode = ReadMode::Pages)))),
+                        ("Scroll".into(), !p.mode.paged(), handler(Rc::new(|this: &mut Fander, cx| if this.prefs.mode.paged() { this.set_mode(ReadMode::Scroll, cx) }))),
+                        ("Pages".into(), p.mode.paged(), handler(Rc::new(|this: &mut Fander, cx| if !this.prefs.mode.paged() { this.set_mode(ReadMode::Pages, cx) }))),
                     ],
                     &t,
                 )
                 .into_any_element(),
             ))
-            .when(p.mode == ReadMode::Pages, |d| {
+            .child({
+                let toggle = cx.listener(|this, _, _, cx| {
+                    let to = match this.prefs.mode {
+                        ReadMode::Scroll => ReadMode::Continuous,
+                        ReadMode::Continuous => ReadMode::Scroll,
+                        ReadMode::Pages => ReadMode::TwoPages,
+                        ReadMode::TwoPages => ReadMode::Pages,
+                    };
+                    this.set_mode(to, cx)
+                });
+                // The row has its own side padding: pull it back in line with the groups above.
+                let row = if p.mode.paged() {
+                    setting_row("Two pages side by side", Some("Like an open book, when the window is wide."), switch("mode-two", p.mode == ReadMode::TwoPages, &t).on_click(toggle), &t)
+                } else {
+                    setting_row("Scroll through chapters", Some("The next chapter follows on, no stop at the end."), switch("mode-all", p.mode == ReadMode::Continuous, &t).on_click(toggle), &t)
+                };
+                row.mx(px(-24.)).py_2()
+            })
+            .when(p.mode.paged(), |d| {
                 d.child(div().text_size(px(12.)).text_color(t.muted).child("Turn pages with ← → or by clicking the page edges."))
             })
+    }
+
+    /// Changes the layout, keeping the place in the book.
+    pub(crate) fn set_mode(&mut self, mode: ReadMode, cx: &mut Context<Self>) {
+        self.update_prefs(cx, |p| p.mode = mode);
+        if let Some(r) = self.reader.as_mut() {
+            let (c, b) = r.position();
+            r.mode = mode;
+            r.go_to(c, b);
+        }
     }
 
     /// Over the page while its chapter is translated (it's never shown half done): progress, and
@@ -1393,7 +1793,7 @@ impl Fander {
             .flex_col()
             .pb_4()
             .child(div().px_5().pt_4().pb_2().text_size(px(12.)).text_color(t.muted).child(
-                "Translation runs on this computer. Finished chapters are kept, so they open instantly next time. Add languages in Settings › Languages.",
+                "Runs on this computer; translated chapters are kept. More languages in Settings › Languages.",
             ))
             .children(rows)
     }
@@ -1471,7 +1871,7 @@ impl Fander {
             .flex_col()
             .pb_4()
             .child(div().px_5().pt_4().pb_2().text_size(px(12.)).text_color(t.muted).child(
-                "All voices run on this computer, no internet needed. Tap the speaker to hear one. Showing your languages (Settings › Languages).",
+                "Offline voices in your languages. Tap the speaker to hear one.",
             ))
             .when(!recommended.is_empty(), |d| d.child(div().px_5().pt_3().pb_1().child(group_label("Recommended", &t))))
             .children(recommended.into_iter().map(|v| row("rec", v, cx)))

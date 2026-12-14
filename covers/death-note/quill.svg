@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <g transform="rotate(35 85 110)"><ellipse cx="85" cy="80" rx="22" ry="80" fill="#000"/><line x1="85" y1="10" x2="85" y2="200" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><polygon points="80,190 90,190 85,215" fill="#000"/></g>
+  <path d="M40,180.4 Q46.6,188.8 40,196 Q33.4,188.8 40,180.4Z" fill="#000" opacity="0.6"/>
+  <path d="M140,173.6 Q144.4,179.2 140,184 Q135.6,179.2 140,173.6Z" fill="#000" opacity="0.6"/>
+</svg>

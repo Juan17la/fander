@@ -98,7 +98,8 @@ pub fn open_titled(path: &Path, title: &str) -> Result<Document> {
     match ext.as_str() {
         "epub" => parse_epub(&bytes),
         "html" | "htm" | "xhtml" => Ok(parse_html_document(&String::from_utf8_lossy(&bytes), title)),
-        "txt" | "md" => Ok(single(title.to_string(), parse_txt(&String::from_utf8_lossy(&bytes)))),
+        "txt" => Ok(single(title.to_string(), parse_txt(&String::from_utf8_lossy(&bytes)))),
+        "md" => Ok(single(title.to_string(), parse_markdown(&String::from_utf8_lossy(&bytes)))),
         _ => bail!("Unsupported format: .{ext}"),
     }
 }
@@ -146,20 +147,21 @@ pub fn parse_epub(bytes: &[u8]) -> Result<Document> {
     let summary = parse_html(&meta("description")).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n");
     let mut doc = Document { title: meta("title"), author: meta("creator"), tags, summary, chapters: vec![] };
 
+    // The table-of-contents page (`properties="nav"`) and `linear="no"` items are not story text.
     let manifest: std::collections::HashMap<&str, &str> = opf
         .descendants()
-        .filter(|n| n.tag_name().name() == "item")
+        .filter(|n| n.tag_name().name() == "item" && !n.attribute("properties").is_some_and(|p| p.split_whitespace().any(|w| w == "nav")))
         .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
         .collect();
     let spine: Vec<&str> = opf
         .descendants()
-        .filter(|n| n.tag_name().name() == "itemref")
+        .filter(|n| n.tag_name().name() == "itemref" && n.attribute("linear") != Some("no"))
         .filter_map(|n| n.attribute("idref"))
         .collect();
 
     for idref in spine {
         let Some(href) = manifest.get(idref) else { continue };
-        let name = format!("{base}{}", percent_decode(href));
+        let name = resolve(&base, &percent_decode(href));
         let Ok(html) = read(&name) else { continue };
         let blocks = parse_html(&html);
         if blocks.is_empty() {
@@ -176,6 +178,22 @@ pub fn parse_epub(bytes: &[u8]) -> Result<Document> {
         bail!("EPUB has no readable text");
     }
     Ok(doc)
+}
+
+/// `href` (from the package file in `base`, e.g. "OEBPS/Content/") as a path inside the zip:
+/// "../Text/a.xhtml" climbs out of `base`, and a "#fragment" is dropped.
+fn resolve(base: &str, href: &str) -> String {
+    let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+    for p in href.split('#').next().unwrap_or("").split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
 }
 
 fn percent_decode(s: &str) -> String {
@@ -230,12 +248,62 @@ pub fn parse_html_document(html: &str, fallback_title: &str) -> Document {
     Document { title, author, chapters: out, ..Default::default() }
 }
 
+/// Plain text as paragraphs: blank lines separate them (any line ending); a text with no blank
+/// line at all has one paragraph per line, and a hard-wrapped line joins its paragraph.
 pub fn parse_txt(text: &str) -> Vec<Block> {
-    text.split("\n\n")
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = text.lines().collect();
+    let paras: Vec<String> = if lines.iter().any(|l| l.trim().is_empty()) {
+        lines.split(|l| l.trim().is_empty()).map(|g| g.join(" ")).collect()
+    } else {
+        lines.iter().map(|l| l.to_string()).collect()
+    };
+    paras
+        .iter()
         .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|p| !p.is_empty())
         .map(|text| Block { kind: BlockKind::Para, text, styles: vec![] })
         .collect()
+}
+
+/// Markdown as blocks: `#` headings, `---` rules, `>` quotes, `*italic*` and `**bold**`; the rest
+/// is plain paragraphs (lists, links and code are shown as written).
+pub fn parse_markdown(text: &str) -> Vec<Block> {
+    let mut out = vec![];
+    for p in text.replace("\r\n", "\n").split("\n\n") {
+        let p = p.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if p.len() >= 3 && p.chars().all(|c| "-*_ ".contains(c)) && p.chars().any(|c| c != ' ') {
+            out.push(Block { kind: BlockKind::Rule, text: String::new(), styles: vec![] });
+            continue;
+        }
+        let (kind, body) = match p.chars().next() {
+            Some('#') => (BlockKind::Heading, p.trim_start_matches('#')),
+            Some('>') => (BlockKind::Quote, p),
+            _ => (BlockKind::Para, p),
+        };
+        let body: Vec<&str> = body.lines().map(|l| l.trim_start().trim_start_matches('>')).flat_map(str::split_whitespace).collect();
+        let body = body.join(" ");
+        let (mut text, mut styles) = (String::new(), vec![]);
+        let mut rest = body.as_str();
+        while let Some(c) = rest.chars().next() {
+            let mark = ["**", "__", "*", "_"].into_iter().find(|m| rest.starts_with(m) && rest[m.len()..].find(m).is_some_and(|e| e > 0));
+            if let Some(m) = mark {
+                let end = rest[m.len()..].find(m).unwrap();
+                let start = text.len();
+                text.push_str(&rest[m.len()..m.len() + end]);
+                styles.push((start..text.len(), Style { bold: m.len() == 2, italic: m.len() == 1 }));
+                rest = &rest[m.len() * 2 + end..];
+            } else {
+                text.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        out.push(Block { kind, text, styles });
+    }
+    out
 }
 
 /// Lenient HTML/XHTML -> blocks. Keeps paragraphs, headings, quotes, rules, bold, italic.
@@ -265,6 +333,24 @@ impl Builder {
                     match tag {
                         "head" | "script" | "style" | "title" | "svg" => {}
                         "br" => self.push_text("\n", style, kind),
+                        "td" | "th" => {
+                            // Cells of a row share one block, "A | B".
+                            if !self.text.is_empty() && !self.text.ends_with('\n') {
+                                self.push_text(" | ", style, kind);
+                            }
+                            self.walk(child, style, kind);
+                        }
+                        "pre" => {
+                            self.flush();
+                            let text: String = child.descendants().filter_map(|n| n.value().as_text().map(|t| t.text.to_string())).collect();
+                            for (i, line) in text.lines().enumerate() {
+                                if i > 0 {
+                                    self.push_text("\n", style, kind);
+                                }
+                                self.push_text(line, style, kind);
+                            }
+                            self.flush();
+                        }
                         "hr" => {
                             self.flush();
                             self.blocks.push(Block { kind: BlockKind::Rule, text: String::new(), styles: vec![] });
@@ -305,9 +391,12 @@ impl Builder {
         while let Some(c) = chars.next() {
             // Typographic punctuation: curly quotes and spaced en dashes, decided by the
             // previous character, so apostrophes ("it's") close correctly.
+            if matches!(c, '\u{200b}' | '\u{feff}' | '\u{2060}' | '\u{ad}') {
+                continue; // invisible: it would only break sentences and highlights
+            }
             let next_is_word = chars.peek().is_some_and(|n| !n.is_whitespace());
             let opens = self.text.chars().last().is_none_or(|p| {
-                p.is_whitespace() || "([{".contains(p) || ("\u{2013}\u{2014}".contains(p) && next_is_word)
+                p.is_whitespace() || "([{\u{201C}\u{2018}".contains(p) || ("\u{2013}\u{2014}".contains(p) && next_is_word)
             });
             let c = match c {
                 '"' if opens => '\u{201C}',
@@ -438,6 +527,62 @@ mod tests {
         // Plain HTML keeps the old behavior.
         let plain = parse_html_document("<html><body><p>Hi.</p></body></html>", "notes");
         assert_eq!((plain.title.as_str(), plain.chapters.len()), ("notes", 1));
+    }
+
+    #[test]
+    fn text_and_markdown() {
+        let texts = |b: Vec<Block>| b.into_iter().map(|b| b.text).collect::<Vec<_>>();
+        assert_eq!(texts(parse_txt("One.\r\n\r\nTwo\r\nwrapped.\r\n\r\n\r\nThree.")), ["One.", "Two wrapped.", "Three."]);
+        assert_eq!(texts(parse_txt("A.\nB.\nC.\n")), ["A.", "B.", "C."], "no blank line: a paragraph per line");
+        assert!(parse_txt("").is_empty());
+        let md = parse_markdown("# Title\n\nBody *it* and **bold** text.\n\n---\n\n> quoted");
+        let kinds: Vec<_> = md.iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [BlockKind::Heading, BlockKind::Para, BlockKind::Rule, BlockKind::Quote]);
+        assert_eq!(md[0].text, "Title");
+        assert_eq!(md[1].text, "Body it and bold text.");
+        assert_eq!((&md[1].text[md[1].styles[0].0.clone()], md[1].styles[0].1.italic), ("it", true));
+        assert_eq!((&md[1].text[md[1].styles[1].0.clone()], md[1].styles[1].1.bold), ("bold", true));
+    }
+
+    #[test]
+    fn html_odds_and_ends() {
+        let t = parse_html("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>");
+        assert_eq!(t.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["A | B", "C | D"]);
+        let pre = parse_html("<pre>roses are red\nviolets are blue</pre>");
+        assert_eq!(pre[0].text, "roses are red\nviolets are blue");
+        let zw = parse_html("<p>Hi.\u{200b} There.</p>");
+        assert_eq!(zw[0].text, "Hi. There.");
+        let nested = parse_html("<p>\"'Hello,' she said.\"</p>");
+        assert_eq!(nested[0].text, "\u{201C}\u{2018}Hello,\u{2019} she said.\u{201D}");
+    }
+
+    #[test]
+    fn epub_paths_and_navigation_pages() {
+        assert_eq!(resolve("OEBPS/Content/", "../Text/a.xhtml"), "OEBPS/Text/a.xhtml");
+        assert_eq!(resolve("", "ch1.xhtml#start"), "ch1.xhtml");
+        assert_eq!(resolve("OEBPS/", "./a/b.xhtml"), "OEBPS/a/b.xhtml");
+    }
+
+    #[test]
+    fn epub_reads_relative_paths_and_skips_contents_page() {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        let o = zip::write::SimpleFileOptions::default();
+        let mut put = |name: &str, body: &str| {
+            zip.start_file(name, o).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        };
+        put("META-INF/container.xml", r#"<container><rootfiles><rootfile full-path="OEBPS/Content/book.opf"/></rootfiles></container>"#);
+        put("OEBPS/Content/book.opf", r#"<package><metadata><title>T</title></metadata><manifest>
+            <item id="a" href="../Text/a.xhtml"/><item id="n" href="../Text/nav.xhtml" properties="nav"/><item id="b" href="../Text/b.xhtml"/><item id="c" href="../Text/c.xhtml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="n"/><itemref idref="b"/><itemref idref="c" linear="no"/></spine></package>"#);
+        put("OEBPS/Text/a.xhtml", "<html><body><h1>One</h1><p>Hello.</p></body></html>");
+        put("OEBPS/Text/nav.xhtml", "<html><body><nav><ol><li>One</li><li>Two</li></ol></nav></body></html>");
+        put("OEBPS/Text/b.xhtml", "<html><body><h1>Two</h1><p>World.</p></body></html>");
+        put("OEBPS/Text/c.xhtml", "<html><body><p>Not in reading order.</p></body></html>");
+        let bytes = zip.finish().unwrap().into_inner();
+        let d = parse_epub(&bytes).unwrap();
+        assert_eq!(d.chapters.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
     }
 
     #[test]

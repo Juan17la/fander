@@ -1,15 +1,18 @@
 // Shared building blocks, mirroring crates/desktop/src/widgets.rs. Plain Material widgets
 // (FilledButton, NavigationBar...) take their look from Palette.toThemeData instead.
 
+import 'dart:math' as math;
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'cover_art.dart';
 import 'src/rust/api/fander.dart';
 import 'theme.dart';
 
 /// Phosphor icon names (files in assets/icons, shared with desktop).
 abstract final class Ic {
-  static const arrowLeft = 'arrow-left', refresh = 'arrows-clockwise', bookOpen = 'book-open';
+  static const arrowLeft = 'arrow-left', arrowUp = 'arrow-up', refresh = 'arrows-clockwise', bookOpen = 'book-open';
   static const books = 'books', booksFill = 'books-fill', caretLeft = 'caret-left', caretRight = 'caret-right';
   static const checkCircle = 'check-circle-fill', check = 'check', clipboard = 'clipboard-text';
   static const download = 'download-simple', downloadFill = 'download-simple-fill', mark = 'fander-mark';
@@ -20,6 +23,7 @@ abstract final class Ic {
   static const skipBack = 'skip-back-fill', skipForward = 'skip-forward-fill', sparkle = 'sparkle-fill';
   static const speaker = 'speaker-high', stop = 'stop-fill', textAa = 'text-aa', trash = 'trash';
   static const heart = 'heart', eye = 'eye', textLeft = 'text-align-left', funnel = 'funnel-simple';
+  static const heartFill = 'heart-fill', bookmark = 'bookmark-simple', bookmarkFill = 'bookmark-simple-fill', comment = 'chat-circle';
   static const pulse = 'pulse', user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x', translate = 'translate';
 }
 
@@ -38,34 +42,139 @@ class AppIcon extends StatelessWidget {
   }
 }
 
-/// Generated two-tone cover: label (fandom) top, serif title, author band, optional progress strip.
+/// What a message means, which sets its color: red errors, green done, amber "check this", neutral info.
+enum Tone { info, success, warn, error }
+
+/// A snack bar in [tone]'s colors, with its icon (port of the desktop toast).
+SnackBar toneSnackBar(Palette t, String msg, Tone tone) {
+  final (bg, fg, icon) = switch (tone) {
+    Tone.info => (t.text, t.bg, Ic.info),
+    Tone.success => (t.successContainer, t.onSuccessContainer, Ic.checkCircle),
+    Tone.warn => (t.warningContainer, t.onWarningContainer, Ic.warning),
+    Tone.error => (t.dangerContainer, t.onDangerContainer, Ic.warning),
+  };
+  return SnackBar(
+    backgroundColor: bg,
+    duration: Duration(seconds: tone == Tone.error || tone == Tone.warn ? 6 : 4),
+    content: Row(children: [
+      AppIcon(icon, size: 18, color: fg),
+      const SizedBox(width: 12),
+      Expanded(child: Text(msg, style: TextStyle(color: fg))),
+    ]),
+  );
+}
+
+void showTone(BuildContext context, String msg, Tone tone) => ScaffoldMessenger.of(context).showSnackBar(toneSnackBar(Palette.of(context), msg, tone));
+
+/// A button label with a small spinner: AO3 can take several seconds, so show it is working.
+class Busy extends StatelessWidget {
+  const Busy(this.label, {super.key, this.color});
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: color ?? DefaultTextStyle.of(context).style.color)),
+        const SizedBox(width: 10),
+        Text(label),
+      ]);
+}
+
+/// A book's cover: the site's own image when it has one (Wattpad), else a generated two-tone one
+/// (port of desktop `widgets::cover`). Generated: the fandom picks the hue and a drawing (covers/ folder), the letter badge says the rating,
+/// scattered figures say how loved it is (dots from 100 kudos, sparkles from 1k, a big star from
+/// 10k), the band carries the author and the kudos. It also shows while the image loads or fails.
 class Cover extends StatelessWidget {
-  const Cover({super.key, required this.title, required this.author, required this.label, this.width = 170, this.progress});
-  final String title, author, label;
+  const Cover({
+    super.key,
+    required this.title,
+    required this.author,
+    required this.label,
+    this.width = 170,
+    this.progress,
+    this.rating = '',
+    this.likes = 0,
+    this.reads = 0,
+    this.image = '',
+    this.bandKudos = true,
+  });
+
+  Cover.fic(Fic f, {Key? key, double width = 170, double? progress, bool bandKudos = true})
+      : this(key: key, title: f.title, author: f.author, label: f.coverLabel, width: width, progress: progress, rating: f.rating, likes: f.likes, reads: f.reads, image: f.cover, bandKudos: bandKudos);
+
+  final String title, author, label, rating, image;
   final double width;
   final double? progress;
+  final int likes, reads;
+
+  /// The kudos count at the end of the author band; off where a button sits there (library grid).
+  final bool bandKudos;
 
   @override
   Widget build(BuildContext context) {
-    final (light, deep) = coverColors(title);
-    final s = width / 170;
+    final (light, deep) = fandomCoverColors(label, title);
+    final s = width / 170, h = width * 1.5, band = 34 * s;
     final p = progress;
+    // Same seed and sequence as desktop, so a cover looks the same on both.
+    var r = seedHash(title);
+    double rand() {
+      r = (r * 1103515245 + 12345) & 0xFFFFFFFF;
+      return (r >> 8) / (1 << 24);
+    }
+
+    final loved = math.max(likes, reads ~/ 20);
+    final (count, small, big) = loved < 100
+        ? (0, 0.0, 0.0)
+        : loved < 1000
+            ? (6, 4.0, 9.0)
+            : loved < 10000
+                ? (5, 10.0, 22.0)
+                : (7, 9.0, 20.0);
+    final faint = deep.withValues(alpha: 0.16);
+    final figures = <Widget>[
+      for (var i = 0; i < count; i++)
+        () {
+          final x = rand() * (width - 12), y = rand() * (h - band - 12), size = (small + rand() * (big - small)) * s;
+          return Positioned(
+            left: x,
+            top: y,
+            child: loved < 1000
+                ? Container(width: size, height: size, decoration: BoxDecoration(color: faint, shape: BoxShape.circle))
+                : AppIcon(Ic.sparkle, size: size, color: faint),
+          );
+        }(),
+      if (loved >= 10000) Positioned(right: -14 * s, top: h * 0.28, child: AppIcon(Ic.sparkle, size: 76 * s, color: deep.withValues(alpha: 0.2))),
+    ];
+    final letter = ratingHue(rating) != null && rating.trim().isNotEmpty ? rating.trim()[0] : null;
     return Container(
       width: width,
-      height: width * 1.5,
+      height: h,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: light,
         borderRadius: BorderRadius.circular(12 * (s < 0.6 ? 0.6 : s)),
         boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 3))],
       ),
-      child: Stack(children: [
+      child: Stack(clipBehavior: Clip.hardEdge, children: [
+        Positioned(left: 0, top: 0, right: 0, bottom: band, child: CoverArt(fandom: label, title: title, ink: deep.withValues(alpha: 0.2))),
+        ...figures,
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: Padding(
               padding: EdgeInsets.all(14 * s),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9.5 * s, fontWeight: FontWeight.bold, color: deep.withValues(alpha: 0.8))),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9.5 * s, fontWeight: FontWeight.bold, color: deep.withValues(alpha: 0.8))),
+                  ),
+                  if (letter != null)
+                    Container(
+                      margin: EdgeInsets.only(left: 6 * s),
+                      padding: EdgeInsets.symmetric(horizontal: 5 * s),
+                      decoration: BoxDecoration(color: deep.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(5 * s)),
+                      child: Text(letter, style: TextStyle(fontSize: 9.5 * s, fontWeight: FontWeight.bold, color: light)),
+                    ),
+                ]),
                 Text(title,
                     maxLines: 5,
                     overflow: TextOverflow.ellipsis,
@@ -74,13 +183,21 @@ class Cover extends StatelessWidget {
             ),
           ),
           Container(
-            height: 34 * s,
+            height: band,
             color: deep,
-            alignment: Alignment.centerLeft,
             padding: EdgeInsets.symmetric(horizontal: 14 * s),
-            child: Text(author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10 * s, fontWeight: FontWeight.w500, color: light.withValues(alpha: 0.95))),
+            child: Row(children: [
+              Expanded(child: Text(author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10 * s, fontWeight: FontWeight.w500, color: light.withValues(alpha: 0.95)))),
+              if (bandKudos && likes > 0 && width >= 90) ...[
+                AppIcon(Ic.heartFill, size: 10 * s, color: light.withValues(alpha: 0.95)),
+                SizedBox(width: 3 * s),
+                Text(compact(likes), style: TextStyle(fontSize: 10 * s, fontWeight: FontWeight.w500, color: light.withValues(alpha: 0.95))),
+              ],
+            ]),
           ),
         ]),
+        if (image.startsWith('https://'))
+          Positioned.fill(child: Image.network(image, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink())),
         if (p != null && p > 0)
           Positioned(
             left: 0,
@@ -110,6 +227,26 @@ class TagChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(color: t.surfaceHi, borderRadius: BorderRadius.circular(8)),
       child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: strong ? t.text : t.muted)),
+    );
+  }
+}
+
+/// A relationship tag: romance ("A/B") and friendship ("A & B") in different tones.
+class RelationshipChip extends StatelessWidget {
+  const RelationshipChip(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final romance = text.contains('/');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: romance ? t.primaryContainer : t.secondaryContainer, borderRadius: BorderRadius.circular(999)),
+      child: Text(text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: romance ? t.onPrimaryContainer : t.onSecondaryContainer)),
     );
   }
 }
@@ -200,12 +337,13 @@ class Fic {
   Fic.book(BookEntry b)
       : title = b.title, author = b.author, site = b.site, fandoms = b.fandoms, tags = b.tags, summary = b.summary,
         rating = b.rating, status = b.status, words = b.words, chapters = '${b.chapters}', progress = b.progress, chapter = b.chapter, url = b.sourceUrl,
-        more = const [];
+        likes = b.likes, reads = b.reads, cover = b.cover, more = const [];
   Fic.preview(StoryPreview w)
       : title = w.title, author = w.author, site = w.site, fandoms = w.fandoms, tags = w.tags, summary = w.summary,
         rating = w.rating, status = w.status, words = w.words, chapters = w.chapters, progress = null, chapter = 0, url = w.url,
-        more = w.facts;
-  final String title, author, site, summary, rating, status, chapters;
+        likes = w.likes, reads = w.reads, cover = w.cover, more = w.facts;
+  final String title, author, site, summary, rating, status, chapters, cover;
+  final int likes, reads;
   final List<String> fandoms, tags;
   final int words, chapter;
   final double? progress; // library books only
@@ -231,7 +369,14 @@ class Fic {
           StatusBadge('Complete', container: t.tertiaryContainer, on: t.onTertiaryContainer)
         else if (status.isNotEmpty)
           StatusBadge('In progress', container: t.secondaryContainer, on: t.onSecondaryContainer),
-        if (rating.isNotEmpty) StatusBadge(shortRating(rating), container: t.surfaceHi, on: t.muted),
+        // Green for all ages, amber for Mature, red for Explicit (the cover hues say the same).
+        if (rating.isNotEmpty)
+          switch (shortRating(rating)) {
+            'General' => StatusBadge('General', container: t.successContainer, on: t.onSuccessContainer),
+            'Mature' => StatusBadge('Mature', container: t.warningContainer, on: t.onWarningContainer),
+            'Explicit' => StatusBadge('Explicit', container: t.dangerContainer, on: t.onDangerContainer),
+            final r => StatusBadge(r, container: t.surfaceHi, on: t.muted),
+          },
       ];
 }
 
@@ -265,7 +410,7 @@ class StoryCard extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Cover(title: f.title, author: f.author, label: f.coverLabel, width: 64, progress: p),
+              Cover.fic(f, width: 64, progress: p),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -346,7 +491,7 @@ class ResultCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             pad(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Cover(title: f.title, author: f.author, label: f.coverLabel, width: 80),
+              Cover.fic(f, width: 80),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -362,16 +507,21 @@ class ResultCard extends StatelessWidget {
                 ]),
               ),
             ])),
-            // One row to swipe, relationships first, so a 60-tag story is no taller than a 3-tag one.
-            if (f.tags.isNotEmpty) ...[
+            // The first relationships on their own row, so pairings are easy to tell apart.
+            if (rels.isNotEmpty) ...[
               const SizedBox(height: 12),
+              pad(Row(children: [
+                for (final r in rels.take(2)) Flexible(child: Padding(padding: const EdgeInsets.only(right: 6), child: RelationshipChip(r))),
+                if (rels.length > 2) Text('+${rels.length - 2}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.muted)),
+              ])),
+            ],
+            // One row to swipe, so a 60-tag story is no taller than a 3-tag one.
+            if (tags.isNotEmpty) ...[
+              SizedBox(height: rels.isEmpty ? 12 : 8),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(children: [
-                  for (final r in rels) Padding(padding: const EdgeInsets.only(right: 6), child: TagChip(r, strong: true)),
-                  for (final tag in tags) Padding(padding: const EdgeInsets.only(right: 6), child: TagChip(tag)),
-                ]),
+                child: Row(children: [for (final tag in tags) Padding(padding: const EdgeInsets.only(right: 6), child: TagChip(tag))]),
               ),
             ],
             if (f.summary.trim().isNotEmpty) ...[
@@ -412,5 +562,63 @@ class _AuthorLine extends StatelessWidget {
       excludeSemantics: true,
       child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: text)),
     );
+  }
+}
+
+/// `child` (a scroll view on `controller`) with a "Back to top" button that shows after about two screens.
+class BackToTop extends StatefulWidget {
+  const BackToTop({super.key, required this.controller, required this.child});
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<BackToTop> createState() => _BackToTopState();
+}
+
+class _BackToTopState extends State<BackToTop> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_check);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    final p = widget.controller.position;
+    final shown = p.pixels > p.viewportDimension * 2;
+    if (shown != _shown) setState(() => _shown = shown);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return Stack(children: [
+      widget.child,
+      Positioned(
+        right: 16,
+        bottom: 16,
+        child: IgnorePointer(
+          ignoring: !_shown,
+          child: AnimatedScale(
+            scale: _shown ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: FloatingActionButton.small(
+              heroTag: null, // several pages keep one in the same IndexedStack
+              backgroundColor: t.primary,
+              tooltip: 'Back to top',
+              onPressed: () => widget.controller.animateTo(0, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic),
+              child: AppIcon(Ic.arrowUp, size: 20, color: t.onPrimary),
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 }

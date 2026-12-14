@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <path d="M40,60 Q85,20 130,60 Q145,130 85,190 Q25,130 40,60Z M58,95 Q70,82 80,100 Q66,110 58,95Z M112,95 Q100,82 90,100 Q104,110 112,95Z" fill="#000" fill-rule="evenodd"/>
+  <line x1="65" y1="150" x2="65" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="73" y1="150" x2="73" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="81" y1="150" x2="81" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="89" y1="150" x2="89" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="97" y1="150" x2="97" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="105" y1="150" x2="105" y2="165" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="100" y1="40" x2="120" y2="120" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+</svg>

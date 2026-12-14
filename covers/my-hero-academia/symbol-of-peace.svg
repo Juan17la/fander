@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <g transform="translate(85 0) scale(1 1) translate(-85 0)"><path d="M88,150 Q95,90 150,30 Q130,95 104,155Z" fill="#000"/></g>
+  <g transform="translate(85 0) scale(-1 1) translate(-85 0)"><path d="M88,150 Q95,90 150,30 Q130,95 104,155Z" fill="#000"/></g>
+  <path d="M55,170 Q85,190 115,170 Q85,205 55,170Z" fill="#000"/>
+</svg>

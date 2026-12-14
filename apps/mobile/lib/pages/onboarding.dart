@@ -79,7 +79,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       3 => ('How do you like to read?', 'Font and page color. The preview updates as you choose.', const _Reading(), 'Continue'),
       4 => (
           'Which languages do you read?',
-          'Pick every language you want stories in. Their voices come with the voice pack. To have stories translated into one, download its translation: about ${translationModelMb()} MB each, only for the languages you pick. You can change this any time in Settings.',
+          'Pick the languages you read. Their voices come with the voice pack; translating into one is an optional ${translationModelMb()} MB download.',
           Container(
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
@@ -89,7 +89,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
       5 => (
           'Read aloud, or just read?',
-          '54 natural voices that run on your phone, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.',
+          '54 natural voices that run offline on this phone. Rather read on your own? Turn it off to hide the player.',
           const _Voices(),
           'Continue',
         ),
@@ -105,7 +105,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
     return Scaffold(
       body: SafeArea(
-        child: Column(children: [
+        // Tablets: one readable column in the middle, not stretched edge to edge.
+        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
             child: Row(children: [
@@ -169,7 +170,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
               FilledButton(onPressed: _next, child: Text(nextLabel)),
             ]),
           ),
-        ]),
+        ]))),
       ),
     );
   }

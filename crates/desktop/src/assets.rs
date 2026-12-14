@@ -46,6 +46,7 @@ icons! {
     TRASH = "trash",
     REFRESH = "arrows-clockwise",
     LINK = "link-simple",
+    UP = "arrow-up",
     PASTE = "clipboard-text",
     SEARCH = "magnifying-glass",
     SPARKLE = "sparkle-fill",
@@ -66,6 +67,10 @@ icons! {
     HEADPHONES = "headphones",
     HEADPHONES_FILL = "headphones-fill",
     HEART = "heart",
+    HEART_FILL = "heart-fill",
+    BOOKMARK = "bookmark-simple",
+    BOOKMARK_FILL = "bookmark-simple-fill",
+    COMMENT = "chat-circle",
     EYE = "eye",
     FILTER = "funnel-simple",
     TRANSLATE = "translate",
@@ -76,6 +81,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(art) = path.strip_prefix("covers/") {
+            return Ok(fander_core::covers::file(art).map(|s| Cow::Borrowed(s.as_bytes())));
+        }
         Ok(icon_bytes(path).map(Cow::Borrowed))
     }
 
@@ -106,5 +114,32 @@ mod tests {
         for p in super::ALL_ICONS {
             assert!(super::icon_bytes(p).is_some_and(|b| b.starts_with(b"<svg")), "{p}");
         }
+    }
+}
+
+/// Lets `img("https://…")` load story covers: each request on its own thread through core's client.
+pub struct CoverClient;
+
+impl gpui::http_client::HttpClient for CoverClient {
+    fn type_name(&self) -> &'static str {
+        "fander-covers"
+    }
+
+    fn user_agent(&self) -> Option<&gpui::http_client::http::HeaderValue> {
+        None
+    }
+
+    fn proxy(&self) -> Option<&gpui::http_client::Url> {
+        None
+    }
+
+    fn send(
+        &self,
+        req: gpui::http_client::Request<gpui::http_client::AsyncBody>,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<gpui::http_client::Response<gpui::http_client::AsyncBody>>> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let url = req.uri().to_string();
+        std::thread::spawn(move || tx.send(fander_core::source::fetch_image(&url)));
+        Box::pin(async move { Ok(gpui::http_client::Response::new(rx.await??.into())) })
     }
 }

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <path d="M161.4,137.3 L127.2,140.3 L112.7,171.4 L109.7,137.2 L78.6,122.7 L112.8,119.7 L127.3,88.6 L130.3,122.8Z M125.5,130 A5.5,5.5 0 1 0 114.5,130 A5.5,5.5 0 1 0 125.5,130Z" fill="#000" fill-rule="evenodd"/>
+  <path d="M55.3,72.9 L40.5,66 L27.1,75.3 L34,60.5 L24.7,47.1 L39.5,54 L52.9,44.7 L46,59.5Z M42.6,60 A2.6,2.6 0 1 0 37.4,60 A2.6,2.6 0 1 0 42.6,60Z" fill="#000" fill-rule="evenodd" opacity="0.6"/>
+  <path d="M68.9,214.4 L56.7,197.1 L35.6,198.9 L52.9,186.7 L51.1,165.6 L63.3,182.9 L84.4,181.1 L67.1,193.3Z M63.4,190 A3.4,3.4 0 1 0 56.6,190 A3.4,3.4 0 1 0 63.4,190Z" fill="#000" fill-rule="evenodd" opacity="0.8"/>
+  <path d="M163.9,41.2 L152.7,43.2 L148.8,53.9 L146.8,42.7 L136.1,38.8 L147.3,36.8 L151.2,26.1 L153.2,37.3Z M151.8,40 A1.8,1.8 0 1 0 148.2,40 A1.8,1.8 0 1 0 151.8,40Z" fill="#000" fill-rule="evenodd" opacity="0.5"/>
+  <path d="M39.5,125.5 L30.9,123.2 L24.5,129.5 L26.8,120.9 L20.5,114.5 L29.1,116.8 L35.5,110.5 L33.2,119.1Z M31.4,120 A1.4,1.4 0 1 0 28.6,120 A1.4,1.4 0 1 0 31.4,120Z" fill="#000" fill-rule="evenodd" opacity="0.5"/>
+  <line x1="68" y1="152" x2="102" y2="132" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+  <line x1="78" y1="166" x2="112" y2="146" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+  <line x1="12" y1="76" x2="46" y2="56" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+</svg>

@@ -47,7 +47,7 @@ class _Narration {
   bool speaking = false; // audio has started; until then the play button shows a spinner
 }
 
-class _ReaderPageState extends State<_Reader> {
+class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixin {
   late AppState _app;
   Book? _book;
   List<String> _titles = [];
@@ -67,6 +67,23 @@ class _ReaderPageState extends State<_Reader> {
   bool _syncQueued = false;
   double _viewport = 600; // list height, for the Pages step
   double _dragDx = 0; // Pages: horizontal drag so far, so a slow swipe turns the page too
+  double _width = 360; // list width, for the page slide
+  /// Pages: how far the page is pushed sideways (follows the finger, then slides out and the next one in).
+  late final _slide = AnimationController.unbounded(vsync: this);
+  bool _turning = false;
+  /// Pages: where each page's text ends (list pixels), at a line boundary; below it is covered.
+  double? _cutL, _cutR;
+  final _leftPage = GlobalKey(), _rightPage = GlobalKey();
+  /// Pages: the steps taken forward, so a page back lands exactly where that page began.
+  final _back = <double>[];
+
+  /// Continuous: list index = blocks before the chapter + block; other chapters' text (original) by chapter.
+  final Map<int, List<BlockView>> _cache = {};
+  final Set<int> _fetching = {};
+  int _top = 0; // first block on screen, in the current chapter
+  ReadMode? _builtMode;
+  bool get _continuous => _app.prefs.mode == ReadMode.continuous;
+  int get _base => _continuous ? _offsets[_chapter] : 0;
   (int, Span)? _selected; // long-pressed sentence, highlighted while its menu is open
 
   /// Bottom of the list the read-aloud pill can cover (52dp pill, 16dp margin, a little air).
@@ -83,6 +100,7 @@ class _ReaderPageState extends State<_Reader> {
 
   /// Top bars and the read-aloud pill: shown on open and on a tap, hidden after a few idle seconds or a scroll.
   bool _chrome = true;
+  bool _kudosSending = false;
   Timer? _chromeTimer;
 
   void _showChrome() {
@@ -182,41 +200,142 @@ class _ReaderPageState extends State<_Reader> {
   Future<void> _load(int chapter, int block) async {
     final blocks = await _book!.chapter(index: chapter, translated: false);
     if (!mounted) return;
+    _cache[chapter] = blocks;
+    // Continuous: one list for the whole book, so a jump is just a scroll.
+    if (_continuous && _scroll.isAttached) {
+      setState(() {
+        _chapter = chapter;
+        _blocks = blocks;
+      });
+      _top = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
+      _scroll.jumpTo(index: _offsets[chapter] + _top);
+      _prefetch();
+      if (_to != null) _translate(chapter);
+      return;
+    }
+    _back.clear();
     setState(() {
       _chapter = chapter;
       _blocks = blocks;
       _initialBlock = block.clamp(0, blocks.isEmpty ? 0 : blocks.length - 1);
+      _top = _initialBlock; // until the new list reports what's on screen
       _scroll = ItemScrollController();
       _scrollBy = ScrollOffsetController();
       _positions = ItemPositionsListener.create()
+        ..itemPositions.addListener(_onPositions)
         ..itemPositions.addListener(_scheduleSave)
-        ..itemPositions.addListener(_syncMirror);
+        ..itemPositions.addListener(_syncPages);
       _mirror = ItemScrollController();
       _mirrorPositions = ItemPositionsListener.create();
     });
+    _prefetch();
     if (_to != null) _translate(chapter); // after the original is set, so the translation replaces it
   }
 
   double get _line => _app.prefs.fontSize * _app.prefs.lineHeight;
 
-  /// Two-page view: moves the right page to start one line above where the left page ends.
-  void _syncMirror() {
-    if (!_twoUp || _syncQueued) return;
+  /// Pages: finds where each page's text has to end so no line is cut in half, covers the rest,
+  /// and (two pages) starts the right page exactly where the left one ends.
+  void _syncPages() {
+    if (!_app.prefs.mode.paged || _syncQueued) return;
     _syncQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncQueued = false;
-      if (!mounted || !_twoUp || !_mirror.isAttached) return;
-      final top = _viewport - _playerSpace - _line; // left-page pixel the right page starts at
+      if (!mounted) return;
+      final cutL = _pageCut(_leftPage);
+      if (cutL == null) return;
+      if (_cutL != cutL) setState(() => _cutL = cutL);
+      if (!_twoUp || !_mirror.isAttached) return;
       final pos = _positions.itemPositions.value.toList()..sort((a, b) => a.index.compareTo(b.index));
       if (pos.isEmpty) return;
-      final at = pos.where((p) => p.itemTrailingEdge * _viewport > top).firstOrNull ?? pos.last;
-      _mirror.jumpTo(index: at.index, alignment: (at.itemLeadingEdge * _viewport - top) / _viewport);
+      final at = pos.where((p) => p.itemTrailingEdge * _viewport > cutL).firstOrNull ?? pos.last;
+      _mirror.jumpTo(index: at.index, alignment: (at.itemLeadingEdge * _viewport - cutL) / _viewport);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final cutR = mounted ? _pageCut(_rightPage) : null;
+        if (cutR != null && cutR != _cutR) setState(() => _cutR = cutR);
+      });
     });
   }
 
-  int get _topBlock {
+  /// The bottom of the text on a page: above the read-aloud pill, moved up to a line boundary.
+  double? _pageCut(GlobalKey page) {
+    final box = page.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final bottom = box.size.height - _playerSpace;
+    final cut = lineCut(box, bottom, _textXs(box.size.width));
+    return cut > bottom * 0.3 ? cut : bottom; // a block too tall to split: let it run on
+  }
+
+  /// Where text sits across a page: just inside the column's left edge (past a quote's indent), and the middle.
+  List<double> _textXs(double width) {
+    final column = (width - 44).clamp(0.0, _app.prefs.width);
+    final left = (width - column) / 2;
+    return [left + 30, width / 2];
+  }
+
+  /// Pages, going back: a page that starts mid-line moves down to show that line whole.
+  void _alignTop() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final box = _leftPage.currentContext?.findRenderObject() as RenderBox?;
+        if (!mounted || box == null || !box.hasSize || !_scroll.isAttached) return;
+        final top = lineCut(box, 0.5, _textXs(box.size.width));
+        if (top < -0.5 && top > -_line * 2) _scrollBy.animateScroll(offset: top, duration: const Duration(milliseconds: 1));
+      });
+
+  int get _topBlock => _top;
+
+  /// Keeps `_top` (and, scrolling through chapters, `_chapter`) on what is on screen.
+  void _onPositions() {
     final visible = _positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
-    return visible.isEmpty ? _initialBlock : visible.map((p) => p.index).reduce((a, b) => a < b ? a : b);
+    if (visible.isEmpty || _offsets.length < 2) return;
+    final first = visible.map((p) => p.index).reduce((a, b) => a < b ? a : b);
+    if (_continuous) {
+      final c = _chapterOf(first);
+      final blocks = _cache[c];
+      if (c != _chapter && blocks != null) {
+        // After the frame: positions can arrive mid-layout.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || c == _chapter) return;
+          setState(() {
+            _chapter = c;
+            _blocks = blocks;
+          });
+          _prefetch();
+          if (_to != null) _translate(c);
+        });
+        return;
+      }
+    }
+    _top = (first - _base).clamp(0, _blocks.isEmpty ? 0 : _blocks.length - 1);
+  }
+
+  /// The chapter a continuous-list index falls in.
+  int _chapterOf(int index) {
+    var lo = 0, hi = _titles.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_offsets[mid] <= index) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  /// Continuous: the chapters around this one are ready before they scroll into view; far ones are let go.
+  void _prefetch() {
+    if (!_continuous) return;
+    _cache.removeWhere((c, _) => (c - _chapter).abs() > 2);
+    for (final c in [_chapter - 1, _chapter + 1]) {
+      if (c >= 0 && c < _titles.length) _fetch(c);
+    }
+  }
+
+  Future<void> _fetch(int chapter) async {
+    if (_cache.containsKey(chapter) || !_fetching.add(chapter)) return;
+    final blocks = await _book!.chapter(index: chapter, translated: false);
+    _fetching.remove(chapter);
+    if (mounted) setState(() => _cache[chapter] = blocks);
   }
 
   double get _progress => _offsets.length < 2 ? 0 : ((_offsets[_chapter] + _topBlock) / (_offsets.last < 1 ? 1 : _offsets.last)).clamp(0.0, 1.0);
@@ -245,31 +364,58 @@ class _ReaderPageState extends State<_Reader> {
   }
 
   /// Pages layout: one screen forward/back, crossing into the next/previous chapter at the ends.
-  void _pageTurn(int dir) {
+  /// The page slides out sideways and the next one slides in; the text never visibly scrolls.
+  Future<void> _pageTurn(int dir) async {
+    if (_turning) return;
     _hideChrome();
     final pos = _positions.itemPositions.value;
-    if (pos.isEmpty || _blocks.isEmpty) return;
-    // Text shows above the floating player bar; one line repeats so the eye finds its place.
-    final line = _line;
-    final step = (_viewport - _playerSpace - line).clamp(100.0, double.infinity) * (_twoUp ? 2 : 1);
-    final duration = _app.prefs.reduceMotion ? const Duration(milliseconds: 1) : const Duration(milliseconds: 260);
+    if (pos.isEmpty || _blocks.isEmpty) return _settle();
+    // Each page ends on a whole line (see `_syncPages`), so the next one starts on the line after it.
+    final full = _viewport - _playerSpace;
+    final fwd = (_cutL ?? full) + (_twoUp ? (_cutR ?? full) : 0);
+    final step = dir > 0 || _back.isEmpty ? fwd : _back.last;
+    Future<void> Function()? move;
     if (dir > 0) {
       bool ends(Iterable<ItemPosition> pos) => pos.any((p) => p.index == _blocks.length - 1 && p.itemTrailingEdge * _viewport <= _viewport - _playerSpace);
       final atEnd = ends(pos) || (_twoUp && ends(_mirrorPositions.itemPositions.value));
-      if (atEnd) {
-        if (_chapter + 1 < _titles.length) _jumpToChapter(_chapter + 1);
-        return;
+      if (!atEnd) {
+        move = () {
+          _back.add(step);
+          return _scrollBy.animateScroll(offset: step, duration: const Duration(milliseconds: 1));
+        };
+      } else if (_chapter + 1 < _titles.length) {
+        move = () => _jumpToChapter(_chapter + 1);
       }
-      _scrollBy.animateScroll(offset: step, duration: duration, curve: Curves.easeOutCubic);
     } else {
       final atTop = pos.any((p) => p.index == 0 && p.itemLeadingEdge >= -0.001);
-      if (atTop) {
-        if (_chapter > 0) _jumpToChapter(_chapter - 1, 1 << 30); // clamped to the last block
-        return;
+      if (!atTop) {
+        move = () async {
+          if (_back.isNotEmpty) _back.removeLast();
+          await _scrollBy.animateScroll(offset: -step, duration: const Duration(milliseconds: 1));
+          _alignTop();
+        };
+      } else if (_chapter > 0) {
+        move = () => _jumpToChapter(_chapter - 1, 1 << 30); // clamped to the last block
       }
-      _scrollBy.animateScroll(offset: -step, duration: duration, curve: Curves.easeOutCubic);
     }
+    if (move == null) return _settle(); // first or last page of the book
+    if (_app.prefs.reduceMotion) {
+      _slide.value = 0;
+      return move();
+    }
+    _turning = true;
+    final shift = _width * _slideShare;
+    await _slide.animateTo(-dir * shift, duration: const Duration(milliseconds: 120), curve: Curves.easeIn);
+    await move();
+    _slide.value = dir * shift;
+    await _slide.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
+    _turning = false;
   }
+
+  /// Share of the width a page slides before it's gone (fully faded).
+  static const _slideShare = 0.3;
+
+  Future<void> _settle() => _slide.animateTo(0, duration: const Duration(milliseconds: 180), curve: Curves.easeOutCubic);
 
   // ---------- read-aloud ----------
 
@@ -351,6 +497,10 @@ class _ReaderPageState extends State<_Reader> {
   /// read before), only while that one is still on screen: if the reader scrolled away, stay put.
   void _reveal(int block, {int? after}) {
     if (after == block || !_scroll.isAttached) return;
+    _back.clear();
+    final base = _base;
+    if (after != null) after += base;
+    block += base;
     final bottom = 1 - _playerSpace / _viewport; // the player bar covers the rest
     // Both pages count in the two-page view.
     final pos = [..._positions.itemPositions.value, if (_twoUp) ..._mirrorPositions.itemPositions.value];
@@ -583,7 +733,7 @@ class _ReaderPageState extends State<_Reader> {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
             child: Text(
-              'Translation runs on this phone. Finished chapters are kept, so they open instantly next time. Add languages in Settings › Languages.',
+              'Runs on this phone; translated chapters are kept. More languages in Settings › Languages.',
               style: TextStyle(fontSize: 12, color: t.muted),
             ),
           ),
@@ -631,6 +781,7 @@ class _ReaderPageState extends State<_Reader> {
 
   @override
   void dispose() {
+    _slide.dispose();
     _poll?.cancel();
     _restart?.cancel();
     _saveTimer?.cancel();
@@ -682,7 +833,7 @@ class _ReaderPageState extends State<_Reader> {
     _narrateFrom(block, s.start, only: choice ? s : null);
   }
 
-  void _openSheet(Widget Function(BuildContext) builder) =>
+  Future<void> _openSheet(Widget Function(BuildContext) builder) =>
       showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true, builder: builder);
 
   @override
@@ -701,49 +852,79 @@ class _ReaderPageState extends State<_Reader> {
         );
 
     final screen = MediaQuery.sizeOf(context);
-    _twoUp = p.mode == ReadMode.pages && screen.width >= 840 && screen.width > screen.height;
-    if (_twoUp) _syncMirror();
+    // Two pages need room for two readable columns; on a narrow screen it's one page.
+    _twoUp = p.mode == ReadMode.twoPages && screen.width >= 600;
+    // Layout changed while reading: the new list opens where the old one was.
+    if (_builtMode != p.mode) {
+      if (_builtMode != null) _initialBlock = _top;
+      _builtMode = p.mode;
+    }
+    _syncPages();
+    final continuous = _continuous;
+    Widget block(int c, int i) {
+      final blocks = c == _chapter ? _blocks : _cache[c];
+      if (blocks == null || i >= blocks.length) {
+        _fetch(c);
+        return SizedBox(height: _line * 4);
+      }
+      final here = c == _chapter; // read-aloud and the sentence menu work in the current chapter
+      return Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: p.width),
+          child: _BlockText(
+            block: blocks[i],
+            prefs: p,
+            mark: !here ? null : (sel != null && sel.$1 == i ? sel.$2 : (mark != null && mark.$1 == i ? mark.$2 : null)),
+            markColor: (sel != null && sel.$1 == i ? t.primary : t.secondary).withValues(alpha: 0.32),
+            text: t.pageText,
+            muted: t.pageMuted,
+            onDoubleTap: (offset) {
+              if (!here) return;
+              _stop();
+              _narrateFrom(i, offset);
+            },
+            onLongPress: (s, at) => here ? _sentenceMenu(i, s, at) : null,
+          ),
+        ),
+      );
+    }
+
     Widget list({bool mirror = false}) => ScrollablePositionedList.builder(
-                key: ValueKey((_chapter, mirror)),
+                key: ValueKey((continuous ? -1 : _chapter, mirror, p.mode)),
                 itemScrollController: mirror ? _mirror : _scroll,
                 itemPositionsListener: mirror ? _mirrorPositions : _positions,
                 scrollOffsetController: mirror ? null : _scrollBy,
                 // Pages: no free scrolling; swipes and edge taps turn the page instead.
-                physics: p.mode == ReadMode.pages ? const NeverScrollableScrollPhysics() : null,
-                initialScrollIndex: _initialBlock,
+                physics: p.mode.paged ? const NeverScrollableScrollPhysics() : null,
+                initialScrollIndex: _base + _initialBlock,
                 // The right page needs room to show the chapter's end, or nothing.
                 padding: EdgeInsets.fromLTRB(22, _barsHeight + 12, 22, mirror ? _viewport : 180),
-                itemCount: _blocks.length,
-                itemBuilder: (_, i) => Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: p.width),
-                    child: _BlockText(
-                      block: _blocks[i],
-                      prefs: p,
-                      mark: sel != null && sel.$1 == i ? sel.$2 : (mark != null && mark.$1 == i ? mark.$2 : null),
-                      markColor: (sel != null && sel.$1 == i ? t.primary : t.secondary).withValues(alpha: 0.32),
-                      text: t.pageText,
-                      muted: t.pageMuted,
-                      onDoubleTap: (offset) {
-                        _stop();
-                        _narrateFrom(i, offset);
-                      },
-                      onLongPress: (s, at) => _sentenceMenu(i, s, at),
-                    ),
-                  ),
-                ),
+                itemCount: continuous ? _offsets.last : _blocks.length,
+                itemBuilder: (_, g) {
+                  final c = continuous ? _chapterOf(g) : _chapter;
+                  return block(c, g - (continuous ? _offsets[c] : 0));
+                },
               );
+    // Pages: the text below the page's last whole line is covered (it opens the next page).
+    Widget page({bool mirror = false}) {
+      final cut = !p.mode.paged ? null : (mirror ? _cutR : _cutL);
+      return Stack(children: [
+        KeyedSubtree(key: mirror ? _rightPage : _leftPage, child: list(mirror: mirror)),
+        if (cut != null) Positioned(left: 0, right: 0, top: cut, bottom: 0, child: ColoredBox(color: t.pageBg)),
+      ]);
+    }
+
     final body = _error != null
         ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
         : _book == null
             ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
             : !_twoUp
-                ? list()
+                ? page()
                 : Row(children: [
-                    Expanded(child: list()),
+                    Expanded(child: page()),
                     Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 32), color: t.pageMuted.withValues(alpha: 0.25)),
-                    Expanded(child: list(mirror: true)),
+                    Expanded(child: page(mirror: true)),
                   ]);
 
     // Fades (and slides, unless reduce motion is on) the bars away; while shown, any touch on them keeps them up.
@@ -781,7 +962,8 @@ class _ReaderPageState extends State<_Reader> {
                 },
                 child: LayoutBuilder(builder: (context, c) {
                   _viewport = c.maxHeight;
-                  if (p.mode != ReadMode.pages || _book == null) return body;
+                  _width = c.maxWidth;
+                  if (!p.mode.paged || _book == null) return body;
                   Widget edge(int dir) => Semantics(
                         button: true,
                         label: dir > 0 ? 'Next page' : 'Previous page',
@@ -789,14 +971,31 @@ class _ReaderPageState extends State<_Reader> {
                       );
                   return GestureDetector(
                     onHorizontalDragStart: (_) => _dragDx = 0,
-                    onHorizontalDragUpdate: (d) => _dragDx += d.delta.dx,
+                    onHorizontalDragUpdate: (d) {
+                      _dragDx += d.delta.dx;
+                      // The page follows the finger (at half speed, so it never runs away).
+                      if (!_turning && !p.reduceMotion) _slide.value = _dragDx / 2;
+                    },
                     onHorizontalDragEnd: (d) {
                       final v = d.primaryVelocity ?? 0;
                       // A flick, or a slow drag past 48dp; swipe left = next page.
-                      if (v.abs() > 200 || _dragDx.abs() > 48) _pageTurn((v.abs() > 200 ? v : _dragDx) < 0 ? 1 : -1);
+                      if (v.abs() > 200 || _dragDx.abs() > 48) {
+                        _pageTurn((v.abs() > 200 ? v : _dragDx) < 0 ? 1 : -1);
+                      } else if (!_turning) {
+                        _settle();
+                      }
                     },
                     child: Stack(children: [
-                      Positioned.fill(child: body),
+                      Positioned.fill(
+                        child: AnimatedBuilder(
+                          animation: _slide,
+                          builder: (_, child) => Transform.translate(
+                            offset: Offset(_slide.value, 0),
+                            child: Opacity(opacity: (1 - _slide.value.abs() / (_width * _slideShare)).clamp(0.0, 1.0), child: child),
+                          ),
+                          child: body,
+                        ),
+                      ),
                       Positioned(left: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(-1)),
                       Positioned(right: 0, top: 0, bottom: 0, width: c.maxWidth * 0.2, child: edge(1)),
                     ]),
@@ -849,6 +1048,17 @@ class _ReaderPageState extends State<_Reader> {
     );
   }
 
+  String get _url => widget.entry.sourceUrl ?? '';
+
+  /// A 40 px icon button of the title strip (a done state keeps it filled but untappable).
+  Widget _ao3Action(String icon, String tip, Color color, VoidCallback? onTap) => IconButton(
+        tooltip: tip,
+        onPressed: onTap,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        padding: EdgeInsets.zero,
+        icon: AppIcon(icon, size: 20, color: color),
+      );
+
   /// Under the top row: story title, chapter, where in the book, and a thin progress line.
   Widget _titleStrip(Palette t) {
     final title = widget.entry.title;
@@ -858,7 +1068,7 @@ class _ReaderPageState extends State<_Reader> {
       builder: (_, _, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 16, fontWeight: FontWeight.bold, color: t.pageText)),
@@ -867,12 +1077,29 @@ class _ReaderPageState extends State<_Reader> {
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.pageMuted)),
               ]),
             ),
-            if (_titles.isNotEmpty) ...[
-              const SizedBox(width: 12),
-              Text(
-                '${_chapter + 1} of ${_titles.length} · ${(_progress * 100).round()}%',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.pageMuted, fontFeatures: const [FontFeature.tabularFigures()]),
+            // AO3 works: kudos (one tap), bookmark and comment (each its own form). Here, as the
+            // top bar has no room left on a phone.
+            if (_book != null && (widget.entry.sourceUrl?.startsWith('https://archiveofourown.org/') ?? false)) ...[
+              const SizedBox(width: 4),
+              if (_kudosSending)
+                // AO3 can take several seconds: show it is working, not stuck.
+                SizedBox.square(dimension: 40, child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onDangerContainer))))
+              else
+              _ao3Action(
+                kudosLeft.contains(_url) ? Ic.heartFill : Ic.heart,
+                kudosLeft.contains(_url) ? 'Kudos left' : 'Leave kudos',
+                kudosLeft.contains(_url) ? t.onDangerContainer : t.pageMuted,
+                kudosLeft.contains(_url) || _kudosSending
+                    ? null
+                    : () async {
+                        setState(() => _kudosSending = true);
+                        await leaveKudos(context, _url);
+                        if (mounted) setState(() => _kudosSending = false);
+                      },
               ),
+              _ao3Action(bookmarked.contains(_url) ? Ic.bookmarkFill : Ic.bookmark, 'Bookmark on AO3', bookmarked.contains(_url) ? t.primary : t.pageMuted,
+                  () => _openSheet((_) => BookmarkSheet(url: _url)).then((_) => mounted ? setState(() {}) : null)),
+              _ao3Action(Ic.comment, 'Comment on this chapter', t.pageMuted, () => _openSheet((_) => CommentSheet(url: _url, chapter: _chapter))),
             ],
           ]),
         ),
@@ -1191,4 +1418,26 @@ List<TextSpan> runs(BlockView b, Span? mark, Color markColor) {
     ));
   }
   return out;
+}
+
+/// Moves `y` (a pixel row of `page`) up to the top of the text line it would cut through, so
+/// nothing above it shows half a line. `xs` are columns where text sits. A paragraph whose lines
+/// can't be told apart moves `y` to its top.
+double lineCut(RenderBox page, double y, List<double> xs) {
+  for (final x in xs) {
+    final hit = BoxHitTestResult();
+    if (!page.hitTest(hit, position: Offset(x, y))) continue;
+    for (final e in hit.path) {
+      final para = e.target;
+      if (para is! RenderParagraph) continue;
+      final top = para.localToGlobal(Offset.zero, ancestor: page).dy;
+      final style = para.text.style;
+      // A `height` makes every line exactly size × height tall.
+      final line = para.textScaler.scale(style?.fontSize ?? 14) * (style?.height ?? 0);
+      final lines = line <= 0 ? 0.5 : para.size.height / line;
+      if ((lines - lines.round()).abs() > 0.05) return top;
+      return top + ((y - top) / line + 1e-6).floor() * line;
+    }
+  }
+  return y;
 }

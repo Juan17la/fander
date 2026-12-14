@@ -92,7 +92,7 @@ class _Preview extends StatelessWidget {
       decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Cover(title: info.title, author: info.author, label: info.fandoms.isNotEmpty ? info.fandoms.first : info.site, width: 104),
+          Cover.fic(Fic.preview(info), width: 104),
           const SizedBox(width: 16),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

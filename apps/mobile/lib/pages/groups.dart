@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'library.dart';
 
 /// Asks for a group name; null when cancelled.
 Future<String?> askGroupName(BuildContext context, {String initial = '', String action = 'Create'}) =>
@@ -132,6 +133,15 @@ Future<void> manageGroup(BuildContext context, GroupEntry g, {VoidCallback? onDe
             ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: AppIcon(Ic.plus, color: t.text),
+              title: const Text('Add stories'),
+              onTap: () {
+                Navigator.pop(sheet);
+                addStories(context, g.id);
+              },
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
               leading: AppIcon(Ic.textAa, color: t.text),
               title: const Text('Rename'),
               onTap: () async {
@@ -159,3 +169,79 @@ Future<void> manageGroup(BuildContext context, GroupEntry g, {VoidCallback? onDe
         );
       },
     );
+
+/// A searchable checklist of library stories; ticking one puts it in group `id`, unticking takes it out.
+Future<void> addStories(BuildContext context, int id) => showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => _AddStories(group: id),
+    );
+
+class _AddStories extends StatefulWidget {
+  const _AddStories({required this.group});
+  final int group;
+
+  @override
+  State<_AddStories> createState() => _AddStoriesState();
+}
+
+class _AddStoriesState extends State<_AddStories> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Palette.of(context);
+    final g = app.groups.where((g) => g.id == widget.group).firstOrNull;
+    if (g == null) return const SizedBox.shrink();
+    final q = _search.text.trim().toLowerCase();
+    final books = app.books.where((b) => bookMatches(b, q)).toList();
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.75,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text('Add stories to ${g.name}', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: t.text)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: TextField(
+                controller: _search,
+                decoration: InputDecoration(hintText: 'Search your stories', prefixIcon: AppIcon(Ic.search, size: 20, color: t.muted)),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: books.length,
+                itemBuilder: (_, i) {
+                  final b = books[i];
+                  return CheckboxListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    value: g.books.contains(b.id),
+                    title: Text(b.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(b.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                    onChanged: (on) async {
+                      on == true ? await addToGroup(group: g.id, book: b.id) : await removeFromGroup(group: g.id, book: b.id);
+                      await app.refreshBooks();
+                    },
+                  );
+                },
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}

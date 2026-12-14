@@ -105,10 +105,16 @@ class AppState extends ChangeNotifier {
     job.finished = true;
     await refreshBooks();
     final got = job.done - job.failed;
-    messenger.currentState?.showSnackBar(SnackBar(
-        content: Text(job.error != null
+    _say(
+        job.error != null
             ? '"$name" stopped: ${job.error}'
-            : '"$name": $got ${got == 1 ? 'story' : 'stories'} in its group${job.failed > 0 ? ', ${job.failed} failed (see Activity)' : ''}.')));
+            : '"$name": $got ${got == 1 ? 'story' : 'stories'} in its group${job.failed > 0 ? ', ${job.failed} failed (see Activity)' : ''}.',
+        job.error != null || job.failed > 0 ? Tone.error : Tone.success);
+  }
+
+  void _say(String msg, Tone tone) {
+    final c = messenger.currentContext;
+    if (c != null) messenger.currentState?.showSnackBar(toneSnackBar(Palette.of(c), msg, tone));
   }
 
   /// Newest first; finished ones stay until dismissed.
@@ -128,10 +134,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       job.doneId = await (found?.download() ?? rust.addFromUrl(url: url));
-      if (!quiet) messenger.currentState?.showSnackBar(SnackBar(content: Text(job.update ? 'Updated "$title".' : '"$title" is in your library.')));
+      if (!quiet) _say(job.update ? 'Updated "$title".' : '"$title" is in your library.', Tone.success);
     } catch (e) {
       job.error = errorText(e);
-      if (!quiet) messenger.currentState?.showSnackBar(SnackBar(content: Text('"$title" failed.')));
+      if (!quiet) _say('"$title" failed.', Tone.error);
     }
     await refreshBooks();
   }

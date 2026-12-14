@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 BookEntry book({String title = 'T', List<String> tags = const [], List<String> fandoms = const []}) => BookEntry(
       id: 1, title: title, author: 'Less Wrong', site: 'fanfiction.net', fandoms: fandoms, tags: tags, summary: '', rating: '',
-      status: '', chapters: 1, words: 1, sourceUrl: null, path: '', chapter: 0, block: 0, progress: 0,
+      status: '', chapters: 1, words: 1, sourceUrl: null, path: '', chapter: 0, block: 0, progress: 0, likes: 0, reads: 0, cover: '',
     );
 
 void main() {

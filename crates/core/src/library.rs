@@ -19,6 +19,11 @@ pub struct Meta {
     pub status: String,
     pub chapters: i64,
     pub words: i64,
+    /// Kudos/votes and hits/reads when it was downloaded (0 if unknown), for covers.
+    pub likes: i64,
+    pub reads: i64,
+    /// Cover image link from the site (Wattpad); empty means a generated cover.
+    pub cover: String,
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +77,9 @@ impl Incoming {
         m.site = info.site.clone();
         m.rating = info.rating.clone();
         m.status = info.status.clone();
+        m.likes = info.likes as i64;
+        m.reads = info.reads as i64;
+        m.cover = info.cover.clone();
         if !info.fandoms.is_empty() {
             m.fandoms = info.fandoms.clone();
         }
@@ -176,6 +184,9 @@ impl Library {
             "progress REAL NOT NULL DEFAULT 0",
             // When the book file last changed (download/update/sync), for sync to pick the newer copy.
             "updated INTEGER NOT NULL DEFAULT 0",
+            "likes INTEGER NOT NULL DEFAULT 0",
+            "reads INTEGER NOT NULL DEFAULT 0",
+            "cover TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
@@ -189,7 +200,7 @@ impl Library {
     pub fn add(&self, inc: Incoming) -> Result<i64> {
         let existing = match &inc.source_url {
             Some(url) => self.find_by_url(url)?,
-            None => None,
+            None => self.find_same_file(&inc)?, // importing a file again keeps the one story
         };
         let old_file: Option<String> = match existing {
             Some(id) => self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?,
@@ -218,15 +229,22 @@ impl Library {
         let m = &inc.meta;
         self.db.execute(
             "UPDATE books SET title=?1, author=?2, file=?3, chapters=?4, words=?5, site=?6, fandoms=?7,
-             tags=?8, summary=?9, rating=?10, status=?11, updated=unixepoch() WHERE id=?12",
+             tags=?8, summary=?9, rating=?10, status=?11, likes=?13, reads=?14, cover=?15, updated=unixepoch() WHERE id=?12",
             params![
                 m.title, m.author, file, m.chapters, m.words, m.site, join(&m.fandoms), join(&m.tags),
-                m.summary, m.rating, m.status, id
+                m.summary, m.rating, m.status, id, m.likes, m.reads, m.cover
             ],
         )?;
         // Added again after being deleted: sync must not delete it on the other device.
         self.db.execute("DELETE FROM removed WHERE key=?1", [inc.sync_key()])?;
         Ok(id)
+    }
+
+    /// A story imported from a file earlier with the same title and exactly the same bytes.
+    fn find_same_file(&self, inc: &Incoming) -> Result<Option<i64>> {
+        let mut stmt = self.db.prepare("SELECT id, file FROM books WHERE source_url IS NULL AND title=?1")?;
+        let rows: Vec<(i64, String)> = stmt.query_map([&inc.meta.title], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().find(|(_, f)| std::fs::read(self.books_dir.join(f)).is_ok_and(|b| b == inc.bytes)).map(|r| r.0))
     }
 
     pub fn find_by_url(&self, url: &str) -> Result<Option<i64>> {
@@ -237,7 +255,7 @@ impl Library {
     pub fn list(&self) -> Result<Vec<Entry>> {
         let mut stmt = self.db.prepare(
             "SELECT id, title, author, source_url, file, chapters, words, chapter, block,
-                    site, fandoms, tags, summary, rating, status, progress
+                    site, fandoms, tags, summary, rating, status, progress, likes, reads, cover
              FROM books ORDER BY COALESCE(opened, 0) DESC, added DESC, id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -254,6 +272,9 @@ impl Library {
                     summary: r.get(12)?,
                     rating: r.get(13)?,
                     status: r.get(14)?,
+                    likes: r.get(16)?,
+                    reads: r.get(17)?,
+                    cover: r.get(18)?,
                 },
                 source_url: r.get(3)?,
                 path: self.books_dir.join(r.get::<_, String>(4)?),
@@ -413,6 +434,25 @@ fn unique_stem(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn importing_the_same_file_twice_keeps_one_story() {
+        let dir = std::env::temp_dir().join(format!("fander-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("books")).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let doc = book::Document { title: "Same".into(), ..Default::default() };
+        let a = lib.add(Incoming::new(b"one".to_vec(), "txt", None, &doc)).unwrap();
+        lib.set_progress(a, 2, 3, 0.4).unwrap();
+        let b = lib.add(Incoming::new(b"one".to_vec(), "txt", None, &doc)).unwrap();
+        let other = lib.add(Incoming::new(b"two".to_vec(), "txt", None, &doc)).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, other, "a different file with the same title is another story");
+        let list = lib.list().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.iter().find(|e| e.id == a).unwrap().chapter, 2, "reading position kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn add_update_progress_remove() {

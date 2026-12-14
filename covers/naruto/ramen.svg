@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <path d="M30,130 L160,130 A65,60 0 0 1 30,130Z" fill="#000"/>
+  <line x1="55" y1="40" x2="120" y2="128" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="75" y1="32" x2="128" y2="126" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60,110 q8,-12 0,-24 q-8,-12 0,-24" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+  <path d="M95,110 q8,-12 0,-24 q-8,-12 0,-24" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+  <path d="M130,110 q8,-12 0,-24 q-8,-12 0,-24" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+  <circle cx="140" cy="128" r="16" fill="#000" opacity="0.9"/>
+  <polyline points="140,128 140.2,128 140.4,128.1 140.5,128.3 140.6,128.4 140.7,128.7 140.7,128.9 140.6,129.2 140.5,129.4 140.3,129.7 140,129.9 139.7,130 139.3,130.1 138.9,130.2 138.5,130.1 138,130 137.6,129.8 137.2,129.4 136.8,129 136.5,128.6 136.2,128 136.1,127.4 136.1,126.7 136.2,126 136.4,125.4 136.7,124.7 137.1,124.1 137.7,123.5 138.4,123 139.1,122.6 140,122.4 140.9,122.3 141.9,122.3 142.8,122.5 143.7,122.8 144.6,123.4 145.5,124 146.2,124.9 146.8,125.8 147.2,126.9 147.5,128 147.6,129.2 147.5,130.4 147.2,131.7 146.7,132.8 146,134 145.1,135 144,135.9 142.8,136.6 141.4,137.1 140,137.4 138.5,137.4 137,137.3 135.5,136.9 134,136.2 132.7,135.3 131.5,134.2 130.5,132.9 129.7,131.4 129.1,129.7 128.8,128 128.7,126.2 128.9,124.4 129.5,122.6 130.3,120.9" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.0"/>
+</svg>

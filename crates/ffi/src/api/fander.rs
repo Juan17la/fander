@@ -59,6 +59,10 @@ pub struct BookEntry {
     pub chapter: i64,
     pub block: i64,
     pub progress: f64,
+    /// Kudos/votes and hits/reads when downloaded (0 if unknown), and the site's cover image link (empty: generated cover).
+    pub likes: i64,
+    pub reads: i64,
+    pub cover: String,
 }
 
 pub fn list_books() -> Result<Vec<BookEntry>> {
@@ -83,6 +87,9 @@ pub fn list_books() -> Result<Vec<BookEntry>> {
                 chapter: e.chapter,
                 block: e.block,
                 progress: e.progress,
+                likes: e.meta.likes,
+                reads: e.meta.reads,
+                cover: e.meta.cover,
             })
             .collect())
     })
@@ -127,6 +134,41 @@ fn ao3_cookie() -> Option<String> {
     with_lib(|lib| Ok(lib.setting("ao3_cookie"))).ok().flatten().filter(|c| !c.trim().is_empty())
 }
 
+/// Leaves kudos on an AO3 work (`url` is the book's source link) as the logged-in user. False: already left.
+pub fn ao3_kudos(url: String) -> Result<bool> {
+    source::ao3_kudos(&url, &ao3_cookie().unwrap_or_default())
+}
+
+/// Bookmarks an AO3 work on the user's account.
+pub fn ao3_bookmark(url: String, notes: String, private: bool) -> Result<()> {
+    source::ao3_bookmark(&url, &ao3_cookie().unwrap_or_default(), &notes, private)
+}
+
+/// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
+pub fn ao3_comment(url: String, chapter: u32, text: String) -> Result<()> {
+    source::ao3_comment(&url, chapter as usize, &ao3_cookie().unwrap_or_default(), &text)
+}
+
+/// One comment on an AO3 work: author, "Chapter 3" (empty for one-chapter works), "15 Nov 2018", plain text.
+pub struct CommentInfo {
+    pub author: String,
+    pub chapter: String,
+    pub date: String,
+    pub text: String,
+}
+
+pub struct CommentsPage {
+    pub comments: Vec<CommentInfo>,
+    pub has_more: bool,
+}
+
+/// One page (1-based) of an AO3 work's comments, replies left out.
+pub fn ao3_comments(url: String, page: u32) -> Result<CommentsPage> {
+    let (list, has_more) = source::ao3_comments(&url, page, ao3_cookie().as_deref())?;
+    let comments = list.into_iter().map(|c| CommentInfo { author: c.author, chapter: c.chapter, date: c.date, text: c.text }).collect();
+    Ok(CommentsPage { comments, has_more })
+}
+
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
 pub fn import_file(path: String) -> Result<i64> {
     let inc = library::Incoming::from_file(&PathBuf::from(path))?;
@@ -165,6 +207,8 @@ pub struct StoryPreview {
     pub updated: String,
     /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
     pub facts: Vec<String>,
+    /// Cover image link (Wattpad); empty means a generated cover.
+    pub cover: String,
     /// Id of the copy already in the library, if any (downloading updates it).
     pub existing_id: Option<i64>,
 }
@@ -197,6 +241,7 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
         reads: i.reads as i64,
         updated: i.updated.clone(),
         facts: i.facts(),
+        cover: i.cover.clone(),
         existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
     }
 }
@@ -932,6 +977,11 @@ pub fn reading_slides(year: i32, rewind: bool) -> Result<Vec<Slide>> {
         .collect())
 }
 
+/// Last year's Rewind, playable from Your reading all of January.
+pub fn rewind_year() -> Result<Option<i32>> {
+    with_lib(|lib| lib.rewind_year())
+}
+
 /// Last year's Rewind, to show once in January.
 pub fn rewind_due() -> Result<Option<i32>> {
     with_lib(|lib| lib.rewind_due())
@@ -939,4 +989,19 @@ pub fn rewind_due() -> Result<Option<i32>> {
 
 pub fn mark_rewind_seen(year: i32) -> Result<()> {
     with_lib(|lib| lib.mark_rewind_seen(year))
+}
+
+/// A generated cover's drawing and colors for a story (the art lives in the repo's covers/ folder).
+pub struct CoverArtView {
+    /// SVG, viewBox 0 0 170 221 (the cover above its author band), drawn in one ink; empty if none.
+    pub svg: String,
+    /// Hue in degrees and lightness 0..1 for the cover's two tones.
+    pub hue: f32,
+    pub shade: f32,
+}
+
+#[frb(sync)]
+pub fn cover_art(fandom: String, title: String) -> CoverArtView {
+    let a = fander_core::covers::cover_art(&fandom, &title);
+    CoverArtView { svg: a.svg.to_string(), hue: a.hue, shade: a.shade }
 }

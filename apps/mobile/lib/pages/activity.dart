@@ -28,7 +28,7 @@ class ActivityPage extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'Downloads and updates run here in the background, several at a time. Keep adding stories while they finish.',
+          'Downloads and updates run in the background. Keep adding stories meanwhile.',
           style: TextStyle(fontSize: 15, color: t.muted),
         ),
         const SizedBox(height: 20),

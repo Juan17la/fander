@@ -48,6 +48,36 @@ Future<String> logInAo3({required String login, required String password}) =>
 /// Forgets the AO3 session on this device.
 Future<void> logOutAo3() => RustLib.instance.api.crateApiFanderLogOutAo3();
 
+/// Leaves kudos on an AO3 work (`url` is the book's source link) as the logged-in user. False: already left.
+Future<bool> ao3Kudos({required String url}) =>
+    RustLib.instance.api.crateApiFanderAo3Kudos(url: url);
+
+/// Bookmarks an AO3 work on the user's account.
+Future<void> ao3Bookmark({
+  required String url,
+  required String notes,
+  required bool private,
+}) => RustLib.instance.api.crateApiFanderAo3Bookmark(
+  url: url,
+  notes: notes,
+  private: private,
+);
+
+/// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
+Future<void> ao3Comment({
+  required String url,
+  required int chapter,
+  required String text,
+}) => RustLib.instance.api.crateApiFanderAo3Comment(
+  url: url,
+  chapter: chapter,
+  text: text,
+);
+
+/// One page (1-based) of an AO3 work's comments, replies left out.
+Future<CommentsPage> ao3Comments({required String url, required int page}) =>
+    RustLib.instance.api.crateApiFanderAo3Comments(url: url, page: page);
+
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
 Future<PlatformInt64> importFile({required String path}) =>
     RustLib.instance.api.crateApiFanderImportFile(path: path);
@@ -330,11 +360,17 @@ Future<List<Slide>> readingSlides({required int year, required bool rewind}) =>
       rewind: rewind,
     );
 
+/// Last year's Rewind, playable from Your reading all of January.
+Future<int?> rewindYear() => RustLib.instance.api.crateApiFanderRewindYear();
+
 /// Last year's Rewind, to show once in January.
 Future<int?> rewindDue() => RustLib.instance.api.crateApiFanderRewindDue();
 
 Future<void> markRewindSeen({required int year}) =>
     RustLib.instance.api.crateApiFanderMarkRewindSeen(year: year);
+
+CoverArtView coverArt({required String fandom, required String title}) =>
+    RustLib.instance.api.crateApiFanderCoverArt(fandom: fandom, title: title);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Book>>
 abstract class Book implements RustOpaqueInterface {
@@ -433,6 +469,11 @@ class BookEntry {
   final PlatformInt64 block;
   final double progress;
 
+  /// Kudos/votes and hits/reads when downloaded (0 if unknown), and the site's cover image link (empty: generated cover).
+  final PlatformInt64 likes;
+  final PlatformInt64 reads;
+  final String cover;
+
   const BookEntry({
     required this.id,
     required this.title,
@@ -450,6 +491,9 @@ class BookEntry {
     required this.chapter,
     required this.block,
     required this.progress,
+    required this.likes,
+    required this.reads,
+    required this.cover,
   });
 
   @override
@@ -469,7 +513,10 @@ class BookEntry {
       path.hashCode ^
       chapter.hashCode ^
       block.hashCode ^
-      progress.hashCode;
+      progress.hashCode ^
+      likes.hashCode ^
+      reads.hashCode ^
+      cover.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -491,7 +538,10 @@ class BookEntry {
           path == other.path &&
           chapter == other.chapter &&
           block == other.block &&
-          progress == other.progress;
+          progress == other.progress &&
+          likes == other.likes &&
+          reads == other.reads &&
+          cover == other.cover;
 }
 
 /// An AO3 collection search; empty fields mean any.
@@ -540,6 +590,81 @@ class CollectionQuery {
           challenge == other.challenge &&
           closed == other.closed &&
           multifandom == other.multifandom;
+}
+
+/// One comment on an AO3 work: author, "Chapter 3" (empty for one-chapter works), "15 Nov 2018", plain text.
+class CommentInfo {
+  final String author;
+  final String chapter;
+  final String date;
+  final String text;
+
+  const CommentInfo({
+    required this.author,
+    required this.chapter,
+    required this.date,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      author.hashCode ^ chapter.hashCode ^ date.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommentInfo &&
+          runtimeType == other.runtimeType &&
+          author == other.author &&
+          chapter == other.chapter &&
+          date == other.date &&
+          text == other.text;
+}
+
+class CommentsPage {
+  final List<CommentInfo> comments;
+  final bool hasMore;
+
+  const CommentsPage({required this.comments, required this.hasMore});
+
+  @override
+  int get hashCode => comments.hashCode ^ hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommentsPage &&
+          runtimeType == other.runtimeType &&
+          comments == other.comments &&
+          hasMore == other.hasMore;
+}
+
+/// A generated cover's drawing and colors for a story (the art lives in the repo's covers/ folder).
+class CoverArtView {
+  /// SVG, viewBox 0 0 170 221 (the cover above its author band), drawn in one ink; empty if none.
+  final String svg;
+
+  /// Hue in degrees and lightness 0..1 for the cover's two tones.
+  final double hue;
+  final double shade;
+
+  const CoverArtView({
+    required this.svg,
+    required this.hue,
+    required this.shade,
+  });
+
+  @override
+  int get hashCode => svg.hashCode ^ hue.hashCode ^ shade.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoverArtView &&
+          runtimeType == other.runtimeType &&
+          svg == other.svg &&
+          hue == other.hue &&
+          shade == other.shade;
 }
 
 class DownloadProgress {
@@ -1053,6 +1178,9 @@ class StoryPreview {
   /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
   final List<String> facts;
 
+  /// Cover image link (Wattpad); empty means a generated cover.
+  final String cover;
+
   /// Id of the copy already in the library, if any (downloading updates it).
   final PlatformInt64? existingId;
 
@@ -1072,6 +1200,7 @@ class StoryPreview {
     required this.reads,
     required this.updated,
     required this.facts,
+    required this.cover,
     this.existingId,
   });
 
@@ -1092,6 +1221,7 @@ class StoryPreview {
       reads.hashCode ^
       updated.hashCode ^
       facts.hashCode ^
+      cover.hashCode ^
       existingId.hashCode;
 
   @override
@@ -1114,6 +1244,7 @@ class StoryPreview {
           reads == other.reads &&
           updated == other.updated &&
           facts == other.facts &&
+          cover == other.cover &&
           existingId == other.existingId;
 }
 

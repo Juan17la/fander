@@ -103,6 +103,8 @@ pub struct StoryInfo {
     pub reads: u64,
     /// Last update, "YYYY-MM-DD" (empty if unknown).
     pub updated: String,
+    /// Cover image link (Wattpad); empty when the site has none.
+    pub cover: String,
     /// FicHub's EPUB. Empty for the other sites: their stories are saved as HTML.
     download_url: String,
 }
@@ -280,7 +282,7 @@ fn wattpad_story(id: u64) -> Result<serde_json::Value> {
     Ok(serde_json::from_str(&page(&url, None, "\"parts\"")?)?)
 }
 
-const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled,voteCount,readCount,lastPublishedPart(createDate)";
+const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled,voteCount,readCount,lastPublishedPart(createDate),cover";
 
 fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
     let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
@@ -301,6 +303,7 @@ fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
         likes: s["voteCount"].as_u64().unwrap_or(0),
         reads: s["readCount"].as_u64().unwrap_or(0),
         updated: text(&s["lastPublishedPart"]["createDate"]).chars().take(10).collect(),
+        cover: text(&s["cover"]),
         download_url: String::new(),
     }
 }
@@ -369,6 +372,219 @@ fn logged_in_as(page: &str) -> Result<String> {
     }
     let why = doc.select(&sel(".flash.error, #error")).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
     bail!("{}", why.filter(|w| !w.is_empty()).unwrap_or_else(|| "AO3 didn't log you in. Check your user name and password.".into()))
+}
+
+/// Leaves kudos on an AO3 work as the logged-in user. False: they were already left.
+pub fn ao3_kudos(work_url: &str, ao3_cookie: &str) -> Result<bool> {
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&format!("/works/{id}?view_adult=true"))?;
+    // Already among the work's kudos: AO3 would only refuse.
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let me = page.select(&sel("#greeting a[href^='/users/']")).find_map(|a| a.value().attr("href")?.strip_prefix("/users/")?.split('/').next().map(String::from));
+    if me.is_some_and(|me| page.select(&sel(&format!("#kudos a[href='/users/{me}']"))).next().is_some()) {
+        return Ok(false);
+    }
+    let id = id.to_string();
+    // The `.js` answer says what went wrong ("already left kudos") instead of redirecting.
+    let (status, body) = s.post("/kudos.js", &token, &[("kudo[commentable_id]", &id), ("kudo[commentable_type]", "Work")])?;
+    if status == 201 {
+        return Ok(true);
+    }
+    let why = kudos_errors(&body);
+    if why.iter().any(|w| w.contains("already left kudos") || w.contains("taken")) {
+        return Ok(false);
+    }
+    if why.iter().any(|w| w.contains("own work")) {
+        bail!("You can't leave kudos on your own story.");
+    }
+    bail!("{}", if why.is_empty() { "AO3 didn't take the kudos. You may have left kudos on this story already.".into() } else { why.join(" ") })
+}
+
+/// Every message in AO3's `{"errors": …}` answer, whatever its shape (field map or list).
+fn kudos_errors(body: &str) -> Vec<String> {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(m) => out.push(m.trim_start_matches('^').to_string()),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if let Ok(j) = serde_json::from_str::<serde_json::Value>(body) {
+        walk(&j["errors"], &mut out);
+    }
+    out
+}
+
+/// An image from the web (a story cover), for the desktop's image loader.
+pub fn fetch_image(url: &str) -> Result<Vec<u8>> {
+    if !url.starts_with("https://") {
+        bail!("Not an https link: {url}");
+    }
+    get(&agent(), url, None)
+}
+
+/// One comment on an AO3 work, as its comment pages show it (replies left out).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Comment {
+    pub author: String,
+    /// "Chapter 3"; empty for one-chapter works.
+    pub chapter: String,
+    /// "15 Nov 2018".
+    pub date: String,
+    /// Plain text, paragraphs separated by blank lines.
+    pub text: String,
+}
+
+/// One page (1-based, 20 or so) of an AO3 work's comments, newest pages last, and whether more follow.
+pub fn ao3_comments(work_url: &str, page_no: u32, ao3_cookie: Option<&str>) -> Result<(Vec<Comment>, bool)> {
+    let id = ao3_work_id(work_url)?;
+    // shortcut: AO3's own comment-page links use the full-work view, so each page carries the whole story too; the lighter XHR endpoint answers bots with 429.
+    let url = format!("{}/works/{id}?view_adult=true&view_full_work=true&show_comments=true&page={}", AO3.home, page_no.max(1));
+    let body = String::from_utf8_lossy(&get(&agent(), &url, ao3_cookie)?).into_owned();
+    if !body.contains("id=\"main\"") {
+        bail!("AO3 answered with an unexpected page.");
+    }
+    Ok(parse_comments(&body))
+}
+
+fn parse_comments(page: &str) -> (Vec<Comment>, bool) {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let comments = doc
+        .select(&sel("#comments_placeholder > ol.thread > li.comment"))
+        .map(|c| {
+            let byline = c.select(&sel("h4.byline")).next();
+            // A linked name, a guest's plain name, or bare text ("Account Deleted").
+            let author = byline
+                .into_iter()
+                .flat_map(|b| b.children())
+                .find_map(|n| match ElementRef::wrap(n) {
+                    Some(e) => (e.value().name() == "a" || (e.value().name() == "span" && e.value().attr("class").is_none())).then(|| clean(e)),
+                    None => n.value().as_text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+                })
+                .unwrap_or_default();
+            let date = ["span.date", "abbr.month", "span.year"].iter().filter_map(|s| c.select(&sel(&format!("h4 .posted {s}"))).next().map(clean)).collect::<Vec<_>>().join(" ");
+            let text = c
+                .select(&sel("blockquote.userstuff"))
+                .next()
+                .map(|q| crate::book::parse_html(&q.inner_html()).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n"))
+                .unwrap_or_default();
+            Comment { author, chapter: c.select(&sel("h4 span.parent a")).next().map(clean).unwrap_or_default(), date, text }
+        })
+        .collect();
+    (comments, doc.select(&sel("#comments_placeholder ol.pagination li.next a")).next().is_some())
+}
+
+/// Bookmarks an AO3 work on the user's account, with their notes (may be empty).
+pub fn ao3_bookmark(work_url: &str, ao3_cookie: &str, notes: &str, private: bool) -> Result<()> {
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&format!("/works/{id}?view_adult=true"))?;
+    let pseud = pseud_in(&page, "bookmark[pseud_id]").ok_or_else(|| anyhow!("AO3 shows no bookmark form for this work. You may have bookmarked it already."))?;
+    let private = if private { "1" } else { "0" };
+    let form = [("bookmark[pseud_id]", pseud.as_str()), ("bookmark[bookmarker_notes]", notes.trim()), ("bookmark[tag_string]", ""), ("bookmark[collection_names]", ""), ("bookmark[private]", private), ("bookmark[rec]", "0"), ("commit", "Create")];
+    s.expect_redirect(s.post(&format!("/works/{id}/bookmarks"), &token, &form)?)
+}
+
+/// Comments on one chapter (0-based, in the order of the download) of an AO3 work.
+pub fn ao3_comment(work_url: &str, chapter: usize, ao3_cookie: &str, text: &str) -> Result<()> {
+    if text.trim().is_empty() {
+        bail!("Write something first.");
+    }
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (_, index) = s.form_page(&format!("/works/{id}/navigate"))?;
+    let chapter_id = chapter_ids(&index).get(chapter).copied().ok_or_else(|| anyhow!("AO3 has no chapter {} for this work any more.", chapter + 1))?;
+    let (token, page) = s.form_page(&format!("/works/{id}/chapters/{chapter_id}?view_adult=true"))?;
+    let pseud = pseud_in(&page, "comment[pseud_id]").ok_or_else(|| anyhow!("AO3 doesn't let you comment on this work (comments may be off)."))?;
+    let form = [("comment[pseud_id]", pseud.as_str()), ("comment[comment_content]", text.trim()), ("commit", "Comment")];
+    s.expect_redirect(s.post(&format!("/chapters/{chapter_id}/comments"), &token, &form)?)
+}
+
+fn ao3_work_id(url: &str) -> Result<u64> {
+    match detect(url)? {
+        Site::Otw(site, id) if site == &AO3 => Ok(id),
+        _ => bail!("Kudos, bookmarks and comments only work for AO3 stories."),
+    }
+}
+
+/// AO3's chapter ids in order, from a work's chapter index (`/works/ID/navigate`).
+fn chapter_ids(page: &scraper::Html) -> Vec<u64> {
+    let sel = scraper::Selector::parse("ol.chapter.index a[href*='/chapters/']").unwrap();
+    page.select(&sel).filter_map(|a| a.value().attr("href")?.rsplit('/').next()?.parse().ok()).collect()
+}
+
+/// The pseud a form posts as: its only one, or the one AO3 preselects (the default).
+fn pseud_in(page: &scraper::Html, field: &str) -> Option<String> {
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let el = page.select(&sel(&format!("[name='{field}']"))).next()?;
+    if el.value().name() != "select" {
+        return el.value().attr("value").map(String::from);
+    }
+    el.select(&sel("option[selected]")).next().or_else(|| el.select(&sel("option")).next())?.value().attr("value").map(String::from)
+}
+
+/// One action on AO3 as the logged-in user. Its own cookie jar, seeded with the saved log-in, so
+/// the session AO3 renews on the first page (with its form token) is the one the post goes with.
+struct Ao3Session(Agent);
+
+impl Ao3Session {
+    fn new(cookie: &str) -> Result<Self> {
+        if cookie.trim().is_empty() {
+            bail!("Log in to AO3 in Settings first.");
+        }
+        let agent: Agent = Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(60))).build().into();
+        let uri: ureq::http::Uri = AO3.home.parse()?;
+        let mut jar = agent.cookie_jar_lock();
+        for c in cookie.split(';').map(str::trim).filter(|c| !c.is_empty()) {
+            jar.insert(ureq::Cookie::parse(c.to_string(), &uri)?, &uri)?;
+        }
+        jar.release();
+        Ok(Self(agent))
+    }
+
+    fn status(resp: &ureq::http::Response<ureq::Body>) -> Result<u16> {
+        let status = resp.status().as_u16();
+        if status == 429 || status >= 500 {
+            bail!("AO3 is busy (HTTP {status}). Try again in a minute.");
+        }
+        Ok(status)
+    }
+
+    /// A page of the logged-in user's, with the form token AO3 put in it.
+    fn form_page(&self, path: &str) -> Result<(String, scraper::Html)> {
+        let mut resp = self.0.get(&format!("{}{path}", AO3.home)).header("User-Agent", USER_AGENT).call().context("AO3 unreachable")?;
+        let status = Self::status(&resp)?;
+        let page = scraper::Html::parse_document(&resp.body_mut().read_to_string()?);
+        let logged_in = page.select(&scraper::Selector::parse("body.logged-in").unwrap()).next().is_some();
+        if status != 200 || !logged_in {
+            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that work (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
+        }
+        let token = page.select(&scraper::Selector::parse("meta[name=csrf-token]").unwrap()).next().and_then(|m| m.value().attr("content")).map(String::from);
+        Ok((token.ok_or_else(|| anyhow!("AO3's pages have changed; Fander can't post there for now."))?, page))
+    }
+
+    fn post(&self, path: &str, token: &str, form: &[(&str, &str)]) -> Result<(u16, String)> {
+        let mut fields = vec![("authenticity_token", token)];
+        fields.extend_from_slice(form);
+        let mut resp = self.0.post(&format!("{}{path}", AO3.home)).header("User-Agent", USER_AGENT).header("X-CSRF-Token", token).send_form(fields).context("AO3 unreachable")?;
+        Ok((Self::status(&resp)?, resp.body_mut().read_to_string()?))
+    }
+
+    /// AO3 redirects after a form it took; otherwise it shows the form again with what was wrong.
+    fn expect_redirect(&self, (status, body): (u16, String)) -> Result<()> {
+        if (300..400).contains(&status) {
+            return Ok(());
+        }
+        let page = scraper::Html::parse_document(&body);
+        let why = page.select(&scraper::Selector::parse("#error, .flash.error, .error").unwrap()).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
+        bail!("{}", why.filter(|w| !w.is_empty()).unwrap_or_else(|| format!("AO3 didn't take it (HTTP {status}).")))
+    }
 }
 
 /// The ratings a search can ask for, mildest first.
@@ -1142,6 +1358,7 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
                 updated: iso_date(&one("p.datetime")),
                 status: status_of(&chapters).into(),
                 chapters,
+                cover: String::new(),
                 download_url: String::new(),
             })
         })
@@ -1317,6 +1534,40 @@ fn ensure_zip(bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comments_and_kudos_errors() {
+        // Trimmed from a real AO3 comment page: a user, a guest, a deleted account, a reply (left out).
+        let page = r##"<div id="main"><div id="comments_placeholder"><ol class="pagination"><li class="next"><a href="?page=2">Next</a></li></ol><ol class="thread">
+<li class="odd comment group" id="comment_1"><h4 class="heading byline"><a href="/users/Ann/pseuds/Ann">Ann</a><span class='parent'> on <a href="/works/1/chapters/9">Chapter 1</a></span>
+<span class="posted datetime"><abbr class="day">Thu</abbr> <span class="date">15</span> <abbr class="month">Nov</abbr> <span class="year">2018</span></span></h4>
+<blockquote class="userstuff"><p>Loved it.</p><p>More!</p></blockquote></li>
+<li><ol class="thread"><li class="comment" id="comment_9"><h4 class="byline"><a href="/users/Author">Author</a></h4><blockquote class="userstuff"><p>Thanks</p></blockquote></li></ol></li>
+<li class="even guest comment group" id="comment_2"><h4 class="heading byline"><span>Val</span><span class="role"> (Guest)</span><span class='parent'> on <a href="/works/1/chapters/9">Chapter 2</a></span></h4><blockquote class="userstuff"><p>Hi</p></blockquote></li>
+<li class="odd comment group" id="comment_3"><h4 class="heading byline">
+  Account Deleted
+  <span class='parent'> on <a href="#">Chapter 3</a></span></h4><blockquote class="userstuff"><p>Old</p></blockquote></li>
+</ol></div></div>"##;
+        let (comments, more) = parse_comments(page);
+        assert!(more);
+        assert_eq!(comments.iter().map(|c| c.author.as_str()).collect::<Vec<_>>(), ["Ann", "Val", "Account Deleted"]);
+        assert_eq!(comments[0], Comment { author: "Ann".into(), chapter: "Chapter 1".into(), date: "15 Nov 2018".into(), text: "Loved it.\n\nMore!".into() });
+        assert_eq!(kudos_errors(r#"{"errors":{"ip_address":["^You have already left kudos here. :)"]}}"#), ["You have already left kudos here. :)"]);
+        assert_eq!(kudos_errors(r#"{"errors":["^You can't leave kudos on your own work."]}"#), ["You can't leave kudos on your own work."]);
+        assert!(kudos_errors("<html>").is_empty());
+    }
+
+    #[test]
+    fn chapter_ids_and_pseuds() {
+        let nav = scraper::Html::parse_document(r#"<ol class="chapter index group"><li><a href="/works/9/chapters/11">1. A</a></li><li><a href="/works/9/chapters/12">2. B</a></li></ol>"#);
+        assert_eq!(chapter_ids(&nav), [11, 12]);
+        let one = scraper::Html::parse_document(r#"<form><input type="hidden" name="comment[pseud_id]" value="5"></form>"#);
+        assert_eq!(pseud_in(&one, "comment[pseud_id]").as_deref(), Some("5"));
+        let many = scraper::Html::parse_document(r#"<select name="bookmark[pseud_id]"><option value="1">a</option><option selected value="2">b</option></select>"#);
+        assert_eq!(pseud_in(&many, "bookmark[pseud_id]").as_deref(), Some("2"));
+        assert!(ao3_work_id("https://squidgeworld.org/works/3").is_err());
+        assert_eq!(ao3_work_id("https://archiveofourown.org/works/3/chapters/4").unwrap(), 3);
+    }
 
     #[test]
     fn links_in_the_search_box() {

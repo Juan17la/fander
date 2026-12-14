@@ -6,7 +6,7 @@ use crate::assets::icon;
 use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
 use crate::pages::details::details_view;
-use crate::pages::library::{badges, cover_label, day_label, short_site, split_tags};
+use crate::pages::library::{badges, day_label, short_site, split_tags};
 use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
 use fander_core::source::{self, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
@@ -64,7 +64,6 @@ pub struct FindState {
     searched: bool,
     /// Lists filters: sort, fandom, challenge type, open/closed, one/several fandoms.
     l_sort: &'static str,
-    l_fandom: Entity<TextInput>,
     l_challenge: &'static str,
     l_closed: &'static str,
     l_multi: &'static str,
@@ -94,6 +93,8 @@ const TAG_FIELDS: [(TagKind, &str, &str); 5] = [
     (TagKind::Freeform, "Tags", "Type to pick, e.g. Slow Burn"),
     (TagKind::Any, "Leave out", "Tags to leave out, e.g. Major Character Death"),
 ];
+/// Lists mode's fandom picker: one more tag box after `TAG_FIELDS`, kept out of story searches.
+const LIST_FANDOM: usize = TAG_FIELDS.len();
 const HIDE_AUTHORS_SETTING: &str = "search_hide_authors";
 const HIDE_WORDS_SETTING: &str = "search_hide_words";
 /// Pause in typing before asking AO3.
@@ -151,6 +152,7 @@ impl FindState {
         };
         let tags = TAG_FIELDS
             .into_iter()
+            .chain([(TagKind::Fandom, "Fandom", "Type to pick, e.g. Naruto")])
             .enumerate()
             .map(|(k, (kind, label, hint))| {
                 let input = cx.new(|cx| TextInput::new(hint, cx));
@@ -205,7 +207,6 @@ impl FindState {
             hit_next: None,
             searched: false,
             l_sort: "works_count",
-            l_fandom: field("Fandom, e.g. Naruto", None, cx),
             l_challenge: "",
             l_closed: "",
             l_multi: "",
@@ -257,7 +258,7 @@ fn round_robin(group: &[(SearchSite, std::ops::Range<usize>)]) -> Vec<(SearchSit
 }
 
 /// A search result as library metadata, for the shared card and details page.
-fn meta_of(w: &StoryInfo) -> Meta {
+pub(crate) fn meta_of(w: &StoryInfo) -> Meta {
     Meta {
         title: w.title.clone(),
         author: w.author.clone(),
@@ -270,6 +271,9 @@ fn meta_of(w: &StoryInfo) -> Meta {
         // "12/?" or "122": the chapters written so far.
         chapters: w.chapters.split('/').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0),
         words: w.words as i64,
+        likes: w.likes as i64,
+        reads: w.reads as i64,
+        cover: w.cover.clone(),
     }
 }
 
@@ -353,14 +357,22 @@ impl Fander {
         }
         f.input.update(cx, |i, cx| i.set_text("", cx));
         (f.suggestions, f.busy, f.failed) = (vec![], false, None);
-        if k == 0 {
-            self.load_popular(cx);
-        }
-        self.redo_find(cx);
+        self.tags_changed(k, cx);
     }
 
     fn unpick_tag(&mut self, k: usize, name: &str, cx: &mut Context<Self>) {
         self.find.tags[k].picked.retain(|n| n != name);
+        self.tags_changed(k, cx);
+    }
+
+    /// After a pick: the fandoms' popular tags, and the search (stories, or lists for its box) again.
+    fn tags_changed(&mut self, k: usize, cx: &mut Context<Self>) {
+        if k == LIST_FANDOM {
+            if self.find.searched {
+                self.find_lists(false, cx);
+            }
+            return cx.notify();
+        }
         if k == 0 {
             self.load_popular(cx);
         }
@@ -410,7 +422,7 @@ impl Fander {
             return self.submit_find(cx);
         }
         if let Err(msg) = self.take_typed(k, true, cx) {
-            self.notify_user(&msg, false, cx);
+            self.notify_user(&msg, Tone::Warn, cx);
         }
     }
 
@@ -468,9 +480,9 @@ impl Fander {
             return self.lookup(url, cx);
         }
         self.download.lookup = crate::pages::download::Lookup::Idle;
-        for k in 0..self.find.tags.len() {
+        for k in 0..TAG_FIELDS.len() {
             if let Err(msg) = self.take_typed(k, false, cx) {
-                return self.notify_user(&msg, false, cx);
+                return self.notify_user(&msg, Tone::Warn, cx);
             }
         }
         let f = &mut self.find;
@@ -498,7 +510,7 @@ impl Fander {
         }
         let f = &mut self.find;
         if q.is_empty() {
-            return self.notify_user("Type some words or paste a link, or pick a fandom, a relationship or a tag.", false, cx);
+            return self.notify_user("Type some words or paste a link, or pick a fandom, a relationship or a tag.", Tone::Warn, cx);
         }
         f.query = Some(q);
         f.round += 1;
@@ -514,8 +526,12 @@ impl Fander {
     #[cfg(debug_assertions)]
     pub(crate) fn dev_lists(&mut self, cx: &mut Context<Self>) {
         self.find.lists = true;
+        // FANDER_DEV_LIST_FANDOM=naru: typed in the Fandom box instead of searching.
+        if let Ok(typed) = std::env::var("FANDER_DEV_LIST_FANDOM") {
+            self.find.tags[LIST_FANDOM].input.update(cx, |i, cx| i.set_text(typed, cx));
+            return self.ask_tags(LIST_FANDOM, cx);
+        }
         self.find_lists(false, cx);
-
     }
 
     /// Lists mode: AO3 collections matching the words and filters; `more` loads the next ones. A
@@ -525,14 +541,14 @@ impl Fander {
         let f = &mut self.find;
         let q = source::CollectionSearch {
             words: f.words.read(cx).text().trim().to_string(),
-            fandom: f.l_fandom.read(cx).text().trim().to_string(),
+            fandom: f.tags[LIST_FANDOM].picked.join(", "),
             sort: f.l_sort.into(),
             challenge: f.l_challenge.into(),
             closed: f.l_closed.into(),
             multifandom: f.l_multi.into(),
         };
         if q.words.is_empty() && q.fandom.is_empty() {
-            return self.notify_user("Type part of a collection name or a fandom, or paste a list link.", false, cx);
+            return self.notify_user("Type part of a collection name or a fandom, or paste a list link.", Tone::Warn, cx);
         }
         if f.hit_loading {
             return;
@@ -619,7 +635,7 @@ impl Fander {
     fn toggle_site(&mut self, site: SearchSite, cx: &mut Context<Self>) {
         let f = &mut self.find;
         if f.sites == [site] {
-            return self.notify_user("Keep at least one website.", false, cx);
+            return self.notify_user("Keep at least one website.", Tone::Warn, cx);
         }
         let on = !f.sites.contains(&site);
         f.sites = SearchSite::ALL.into_iter().filter(|s| if *s == site { on } else { f.sites.contains(s) }).collect();
@@ -648,7 +664,9 @@ impl Fander {
             let url = w.url.clone();
             let actions = self.add_button(&w, cx).child(outlined_button("find-web", Some(icon::LINK), "Open in browser", &t).on_click(move |_, _, cx| cx.open_url(&url)));
             let author = self.author_links(&w.site, &w.author, 15., "find-info-author", cx);
-            return details_view(&meta_of(&w), None, Some(w.url.clone()), back, actions, author, &t).into_any_element();
+            let comments = self.comments_section(&w.url, meta_of(&w).chapters, cx);
+            let source = Some(div().flex().flex_col().gap_6().child(self.source_link(w.url.clone(), cx)).children(comments).into_any_element());
+            return details_view(&meta_of(&w), None, source, back, actions, author, &t).into_any_element();
         }
         if self.find.list.is_some() {
             return self.render_list(cx);
@@ -687,22 +705,21 @@ impl Fander {
             .h(px(36.))
             .px_4()
             .rounded_full()
-            .border_1()
             .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::BOLD)
             .cursor_pointer()
-            .map(|d| {
-                if count > 0 {
-                    d.bg(t.secondary_container).border_color(t.secondary_container).text_color(t.on_secondary_container).child(icon(icon::FILTER, 16., t.on_secondary_container)).child(format!("Filters · {count}"))
-                } else {
-                    let hover = alpha(t.text, 0.06);
-                    d.border_color(t.outline).text_color(t.text).hover(move |s| s.bg(hover)).child(icon(icon::FILTER, 16., t.text)).child("Filters")
-                }
-            })
+            // The tertiary tone sets it apart from the site chips beside it.
+            .bg(t.tertiary_container)
+            .text_color(t.on_tertiary_container)
+            .hover(move |s| s.bg(crate::theme::mix(t.tertiary_container, t.on_tertiary_container, 0.08)))
+            .child(icon(icon::FILTER, 16., t.on_tertiary_container))
+            .child(if count > 0 { format!("Filters · {count}") } else { "Filters".to_string() })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.find.more = !this.find.more;
                 cx.notify();
             }));
+        // Built before `chips`, which holds on to `cx` until the page is put together.
+        let list_fandom = self.tag_field(LIST_FANDOM, cx);
         // What is on, each removable without opening the sheet.
         let chips = active.into_iter().enumerate().map(|(i, (label, off))| {
             div()
@@ -783,15 +800,15 @@ impl Fander {
                 };
                 let labeled = |label: &'static str, control: AnyElement| div().flex().flex_col().gap_2().child(group_label(label, &t)).child(control);
                 d.child(labeled("Sort by", chips("lst-sort", &source::COLLECTION_SORTS, f.l_sort, |f, v| f.l_sort = v).into_any_element()))
-                    .child(labeled("Fandom", div().w(px(320.)).child(f.l_fandom.clone()).into_any_element()))
+                    .child(labeled("Fandom", list_fandom.into_any_element()))
                     .child(labeled("Type", chips("lst-type", &source::CHALLENGES, f.l_challenge, |f, v| f.l_challenge = v).into_any_element()))
                     .child(labeled("Taking new works", chips("lst-open", &[("Any", ""), ("Open", "false"), ("Closed", "true")], f.l_closed, |f, v| f.l_closed = v).into_any_element()))
                     .child(labeled("Fandoms", chips("lst-multi", &[("Any", ""), ("One fandom", "false"), ("Several", "true")], f.l_multi, |f, v| f.l_multi = v).into_any_element()))
                     .child(div().text_size(px(13.)).text_color(t.muted).child(
-                    "Finds AO3 collections. Paste a link to open an AO3 series or bookmarks, or a Wattpad reading list; a writer's page shows their series and reading lists.",
+                    "Finds AO3 collections. For a series, bookmarks or a Wattpad reading list, paste its link.",
                 ))
             })
-            // Websites, then Filters, on one line: the whole search at a glance.
+            // Filters first, then the websites, on one line: the whole search at a glance.
             .when(!lists_mode, |d| {
                 d.child(
                     div()
@@ -799,10 +816,10 @@ impl Fander {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
+                        .child(filters_chip)
                         .children(SearchSite::ALL.into_iter().enumerate().map(|(i, site)| {
                             toggle_chip(("find-site", i), short_site(site.name()), f.sites.contains(&site), &t).on_click(cx.listener(move |this, _, _, cx| this.toggle_site(site, cx)))
-                        }))
-                        .child(filters_chip),
+                        })),
                 )
                 .when(count > 0, |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
             })
@@ -947,7 +964,7 @@ impl Fander {
         // Two children, so a search can scroll to the second.
         let column = || div().flex().flex_col().gap_6().w_full().max_w(px(840.));
         let head = div().child(large_title("Find stories", &t)).child(
-            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad, SpaceBattles, Royal Road and more."),
+            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search AO3 and Wattpad, or paste a link to any story."),
         );
         div()
             .relative()
@@ -958,9 +975,10 @@ impl Fander {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&f.scroll)
-                    .child(div().flex().justify_center().px_10().pt_10().child(column().child(head).child(form)))
-                    .child(div().flex().justify_center().px_10().pt_6().pb_16().child(column().children(tabs).child(results))),
+                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                    .child(page(column().child(head).child(form).children(tabs).child(results))),
             )
+            .children(back_to_top("find-top", &f.scroll, &t))
             .children(sheet)
             .into_any_element()
     }
@@ -1187,7 +1205,7 @@ impl Fander {
             })
         };
         let mut out: Vec<(String, Off)> = vec![];
-        for (k, field) in f.tags.iter().enumerate() {
+        for (k, field) in f.tags.iter().enumerate().take(TAG_FIELDS.len()) {
             for name in &field.picked {
                 let n = name.clone();
                 out.push((if k == 4 { format!("Without {name}") } else { name.clone() }, Rc::new(move |this, cx| this.unpick_tag(k, &n, cx))));
@@ -1259,7 +1277,7 @@ impl Fander {
                 cx.notify();
             }))
             .child(
-                div().flex().gap_5().child(cover(&w.title, &w.author, &cover_label(&m), 96., None, &t)).child(
+                div().flex().gap_5().child(cover(&m, 96., None, &t)).child(
                     div()
                         .flex()
                         .flex_col()
@@ -1279,15 +1297,29 @@ impl Fander {
                         .child(div().flex().flex_wrap().gap_2().mt_2().children(badges(&m, &t))),
                 ),
             )
-            // One row that scrolls sideways, relationships first, so a 60-tag story is no taller than a 3-tag one.
-            .when(!w.tags.is_empty(), |d| {
+            // The first relationships on their own row, romance ("A/B") and friendship ("A & B") in different tones.
+            .when(!rels.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .children(rels.iter().take(2).map(|r| {
+                            let (bg, on) = if r.contains('/') { (t.primary_container, t.on_primary_container) } else { (t.secondary_container, t.on_secondary_container) };
+                            badge((*r).clone(), bg, on).flex_shrink().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        }))
+                        .when(rels.len() > 2, |d| d.child(div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child(format!("+{}", rels.len() - 2)))),
+                )
+            })
+            // One row that scrolls sideways, so a 60-tag story is no taller than a 3-tag one.
+            .when(!tags.is_empty(), |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("find-tags-{}", w.url)))
                         .flex()
                         .gap_1p5()
                         .overflow_x_scroll()
-                        .children(rels.iter().map(|r| chip((*r).clone(), &t).text_color(t.text)))
                         .children(tags.iter().map(|tag| chip((*tag).clone(), &t))),
                 )
             })
@@ -1440,7 +1472,7 @@ impl Fander {
             .overflow_y_scroll()
             .track_scroll(&self.find.scroll)
             .child(
-                div().flex().justify_center().px_10().pt_8().pb_16().child(
+                page(
                     div()
                         .flex()
                         .flex_col()

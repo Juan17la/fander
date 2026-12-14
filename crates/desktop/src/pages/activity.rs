@@ -70,7 +70,7 @@ impl Fander {
                     Err(e) => JobState::Failed(format!("{e:#}")),
                 };
                 let failed = matches!(job.state, JobState::Failed(_));
-                this.notify_user(msg, failed, cx);
+                this.notify_user(msg, if failed { Tone::Error } else { Tone::Success }, cx);
             })
             .ok();
         })
@@ -156,7 +156,7 @@ impl Fander {
             div().flex().flex_col().gap_4().children(list).when(!rows.is_empty(), |d| d.child(card(&t).p_2().flex().flex_col().children(rows))).into_any_element()
         };
         div().id("activity").size_full().overflow_y_scroll().child(
-            div().flex().justify_center().px_10().pt_10().pb_16().child(
+            page(
                 div()
                     .flex()
                     .flex_col()
@@ -170,7 +170,7 @@ impl Fander {
                             .justify_between()
                             .gap_6()
                             .child(div().child(large_title("Activity", &t)).child(div().mt_1().text_size(px(15.)).text_color(t.muted).child(
-                                "Downloads and updates run here in the background, several at a time. Keep adding stories while they finish.",
+                                "Downloads and updates run in the background. Keep adding stories meanwhile.",
                             )))
                             .when(finished, |d| {
                                 d.child(text_button("act-clear", None, "Clear finished", &t).on_click(cx.listener(|this, _, _, cx| {

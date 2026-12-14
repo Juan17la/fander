@@ -188,7 +188,8 @@ class FindPageState extends State<FindPage> {
     _hideWords.dispose();
     _scroll.dispose();
     _changed.dispose();
-    _lFandom.dispose();
+    _lFandom.wait?.cancel();
+    _lFandom.text.dispose();
     for (final b in _boxes) {
       b.wait?.cancel();
       b.text.dispose();
@@ -232,10 +233,11 @@ class FindPageState extends State<FindPage> {
         ..failed = null;
     });
     if (b == _boxes[0]) _loadPopular();
-    if (_query != null) _find(show: false);
+    if (_boxes.contains(b) && _query != null) _find(show: false);
   }
 
   void _unpick(_TagBox b, String name) {
+    if (!_boxes.contains(b)) return setState(() => b.picked.remove(name));
     _set(() => b.picked.remove(name));
     if (b == _boxes[0]) _loadPopular();
   }
@@ -427,17 +429,18 @@ class FindPageState extends State<FindPage> {
 
   /// Lists filters: sort, fandom, challenge type, open or closed, one or several fandoms.
   String _lSort = '', _lChallenge = '', _lClosed = '', _lMulti = '';
-  final _lFandom = TextEditingController();
+  // Picked from AO3's own tag names, like the story filters: AO3 matches them exactly.
+  final _lFandom = _TagBox('fandom', 'Fandom', 'Type to pick, e.g. Naruto');
   static final _lSorts = collectionSorts();
   static final _lChallenges = collectionChallenges();
 
-  int get _listFilters => [_lFandom.text.trim(), _lChallenge, _lClosed, _lMulti].where((v) => v.isNotEmpty).length;
+  int get _listFilters => [_lFandom.picked.join(', '), _lChallenge, _lClosed, _lMulti].where((v) => v.isNotEmpty).length;
 
   /// A search gathers about 20 collections (asking AO3 a few pages, a second apart, when empty
   /// ones thin a page out), so Load more can take a few seconds.
   Future<void> _findLists({bool more = false}) async {
     final words = _words.text.trim();
-    if (words.isEmpty && _lFandom.text.trim().isEmpty) return _say('Type part of a collection name or pick a fandom, or paste a list link.');
+    if (words.isEmpty && _lFandom.picked.isEmpty) return _say('Type part of a collection name or pick a fandom, or paste a list link.');
     FocusScope.of(context).unfocus();
     setState(() {
       if (!more) {
@@ -449,7 +452,7 @@ class FindPageState extends State<FindPage> {
     });
     if (!more) _showResults();
     try {
-      final q = CollectionQuery(words: words, fandom: _lFandom.text.trim(), sort: _lSort, challenge: _lChallenge, closed: _lClosed, multifandom: _lMulti);
+      final q = CollectionQuery(words: words, fandom: _lFandom.picked.join(', '), sort: _lSort, challenge: _lChallenge, closed: _lClosed, multifandom: _lMulti);
       final found = await searchCollections(query: q, page: _hitNext ?? 1);
       _hits = [..._hits, ...found.lists];
       _hitNext = found.nextPage;
@@ -466,26 +469,25 @@ class FindPageState extends State<FindPage> {
         isScrollControlled: true,
         showDragHandle: true,
         backgroundColor: Palette.of(context).surface,
-        builder: (sheet) => StatefulBuilder(builder: (sheet, set) {
+        // Follows the page's state (suggestions, picks) and scrolls above the keyboard.
+        builder: (sheet) => ValueListenableBuilder(valueListenable: _changed, builder: (sheet, _, _) {
           final t = Palette.of(sheet);
           Widget row(String title, List<(String, String)> items, String on, ValueChanged<String> pick) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
                 Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final (label, value) in items) ChoiceChip(label: Text(label), selected: on == value, onSelected: (_) => set(() => setState(() => pick(value)))),
+                  for (final (label, value) in items) ChoiceChip(label: Text(label), selected: on == value, onSelected: (_) => setState(() => pick(value))),
                 ]),
               ]);
           return Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(sheet).bottom),
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
             child: SafeArea(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('Collection filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
                 Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text('Fandom', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
-                TextField(
-                  controller: _lFandom,
-                  decoration: const InputDecoration(hintText: 'e.g. Naruto'),
-                  onChanged: (_) => setState(() {}),
-                  onTapOutside: (_) => FocusScope.of(sheet).unfocus(),
-                ),
+                _tagBox(_lFandom),
                 row('Type', _lChallenges, _lChallenge, (v) => _lChallenge = v),
                 row('Taking new works', const [('Any', ''), ('Open', 'false'), ('Closed', 'true')], _lClosed, (v) => _lClosed = v),
                 row('Fandoms', const [('Any', ''), ('One fandom', 'false'), ('Several', 'true')], _lMulti, (v) => _lMulti = v),
@@ -502,6 +504,7 @@ class FindPageState extends State<FindPage> {
                   ),
                 ),
               ]),
+              ),
             ),
           );
         }),
@@ -537,6 +540,19 @@ class FindPageState extends State<FindPage> {
       );
 
   /// Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
+  /// Filters, in the tertiary tone so it stands apart from the site chips; shows how many are on.
+  Widget _filtersChip(int on, VoidCallback open) {
+    final t = Palette.of(context);
+    return ActionChip(
+      avatar: AppIcon(Ic.funnel, size: 18, color: t.onTertiaryContainer),
+      label: Text(on == 0 ? 'Filters' : 'Filters · $on'),
+      backgroundColor: t.tertiaryContainer,
+      side: BorderSide.none,
+      labelStyle: TextStyle(color: t.onTertiaryContainer, fontWeight: FontWeight.w700),
+      onPressed: open,
+    );
+  }
+
   Widget _tagBox(_TagBox b) {
     final t = Palette.of(context);
     final typed = b.text.text.trim();
@@ -749,14 +765,14 @@ class FindPageState extends State<FindPage> {
 
     // Tablets: a readable column instead of edge-to-edge cards.
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
-    return ListView(
+    return BackToTop(controller: _scroll, child: ListView(
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(side, 16, side, 32),
       children: [
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
-        Text('Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad and more.', style: TextStyle(fontSize: 15, color: t.muted)),
+        Text('Search AO3 and Wattpad, or paste a link to any story.', style: TextStyle(fontSize: 15, color: t.muted)),
         const SizedBox(height: 16),
         SegmentedButton<bool>(
           showSelectedIcon: false,
@@ -773,6 +789,7 @@ class FindPageState extends State<FindPage> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(children: [
+              Padding(padding: const EdgeInsets.only(right: 6), child: _filtersChip(_listFilters, _openListFilters)),
               for (final (label, value) in _lSorts)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
@@ -785,36 +802,22 @@ class FindPageState extends State<FindPage> {
                     },
                   ),
                 ),
-              ActionChip(
-                avatar: AppIcon(Ic.funnel, size: 18, color: _listFilters == 0 ? t.text : t.onSecondaryContainer),
-                label: Text(_listFilters == 0 ? 'Filters' : 'Filters · $_listFilters'),
-                backgroundColor: _listFilters == 0 ? null : t.secondaryContainer,
-                labelStyle: _listFilters == 0 ? null : TextStyle(color: t.onSecondaryContainer, fontWeight: FontWeight.w600),
-                onPressed: _openListFilters,
-              ),
             ]),
           ),
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
-              'Finds AO3 collections. Paste a link to open an AO3 series or bookmarks, or a Wattpad reading list; '
-              "a writer's page shows their series and reading lists.",
+              'Finds AO3 collections. For a series, bookmarks or a Wattpad reading list, paste its link.',
               style: TextStyle(fontSize: 13, color: t.muted),
             ),
           ),
         ],
         if (!_lists) ...[
         const SizedBox(height: 12),
-        // Websites, then Filters, on one line: the whole search at a glance.
+        // Filters first, then the websites, on one line: the whole search at a glance.
         Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          _filtersChip(active.length, _openFilters),
           for (final s in _sites) FilterChip(label: Text(shortSite(s.name)), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
-          ActionChip(
-            avatar: AppIcon(Ic.funnel, size: 18, color: active.isEmpty ? t.text : t.onSecondaryContainer),
-            label: Text(active.isEmpty ? 'Filters' : 'Filters · ${active.length}'),
-            backgroundColor: active.isEmpty ? null : t.secondaryContainer,
-            labelStyle: active.isEmpty ? null : TextStyle(color: t.onSecondaryContainer, fontWeight: FontWeight.w600),
-            onPressed: _openFilters,
-          ),
         ]),
         if (_chosen.contains('Archive of Our Own') && !AppScope.of(context).ao3)
           Row(children: [
@@ -893,7 +896,7 @@ class FindPageState extends State<FindPage> {
           ],
         ]),
       ],
-    );
+    ));
   }
 
   /// Sites that failed, then the mixed results.

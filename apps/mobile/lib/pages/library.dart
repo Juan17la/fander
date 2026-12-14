@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../app_state.dart';
+import '../cover_art.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -59,6 +60,7 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
+  final _scroll = ScrollController();
   Set<int>? _selected; // selection mode while not null
   bool _list = false; // wide rows instead of the cover grid (remembered)
   int? _group; // showing one group's stories; null shows all
@@ -79,6 +81,7 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   void dispose() {
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -198,7 +201,6 @@ class _LibraryPageState extends State<LibraryPage> {
     final q = _search.text.trim().toLowerCase();
     final group = app.groups.where((g) => g.id == _group).firstOrNull; // gone if deleted elsewhere
     final shown = books.where((b) => bookMatches(b, q) && (group == null || group.books.contains(b.id))).toList();
-    final words = books.fold<int>(0, (sum, b) => sum + b.words);
     final hero = q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
 
     // Back leaves selection first.
@@ -207,7 +209,7 @@ class _LibraryPageState extends State<LibraryPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) setState(() => _selected = null);
       },
-      child: CustomScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
+      child: BackToTop(controller: _scroll, child: CustomScrollView(controller: _scroll, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
       SliverPadding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
         sliver: SliverList.list(children: [
@@ -223,7 +225,7 @@ class _LibraryPageState extends State<LibraryPage> {
           ]),
           const SizedBox(height: 12),
           if (_selected != null) _selectionBar(shown) else Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'} · ${compact(words)} words')),
+            Expanded(child: LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'}')),
             if (books.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -312,6 +314,11 @@ class _LibraryPageState extends State<LibraryPage> {
           if (books.isNotEmpty)
             Row(children: [
               Expanded(child: SectionHeading(q.isNotEmpty ? '${shown.length} found' : group?.name ?? 'All stories')),
+              if (group != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: IconButton(tooltip: 'Add stories', onPressed: () => addStories(context, group.id), icon: AppIcon(Ic.plus, color: t.primary)),
+                ),
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: SegmentedButton<bool>(
@@ -375,8 +382,14 @@ class _LibraryPageState extends State<LibraryPage> {
       else
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisSpacing: 20, crossAxisSpacing: 16, childAspectRatio: 0.42),
+          // Cells as tall as their content (cover 2:3, then two title lines, author, stats, chips),
+          // so rows don't leave an empty band under each card.
+          sliver: SliverLayoutBuilder(builder: (context, c) {
+            final cols = (c.crossAxisExtent / 200).ceil();
+            final w = (c.crossAxisExtent - (cols - 1) * 16) / cols;
+            final textScale = MediaQuery.textScalerOf(context).scale(1);
+            return SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, mainAxisSpacing: 24, crossAxisSpacing: 16, mainAxisExtent: w * 1.5 + 122 * textScale),
             delegate: SliverChildBuilderDelegate(
               (context, i) => _BookTile(
                 book: shown[i],
@@ -388,9 +401,10 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
               childCount: shown.length,
             ),
-          ),
+          );
+          }),
         ),
-      ]),
+      ])),
     );
   }
 }
@@ -421,7 +435,7 @@ class _HeroCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(color: t.primaryContainer, borderRadius: BorderRadius.circular(28)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Cover(title: book.title, author: book.author, label: coverLabel(book), width: 92, progress: book.progress),
+        Cover.fic(Fic.book(book), width: 92, progress: book.progress),
         const SizedBox(width: 18),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -473,8 +487,8 @@ class _BookTile extends StatelessWidget {
         onLongPress: onLongPress,
         child: LayoutBuilder(
           builder: (context, c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Stack(children: [
-              Cover(title: b.title, author: b.author, label: coverLabel(b), width: c.maxWidth, progress: b.progress),
+            Stack(clipBehavior: Clip.none, children: [
+              Cover.fic(Fic.book(b), width: c.maxWidth, progress: b.progress, bandKudos: false), // the info button sits there
               if (updating)
                 Positioned.fill(
                   child: Container(
@@ -510,16 +524,17 @@ class _BookTile extends StatelessWidget {
                     ),
                     child: sel ? Center(child: AppIcon(Ic.check, size: 16, color: t.onPrimary)) : null,
                   ),
-                )
-              else if (!updating)
+                ),
+              // On the cover's author band, so it never hides the fandom label at the top.
+              if (sel == null && !updating)
+                // Centred in the band, inset like the author name (the 48 px target overhangs).
                 Positioned(
-                  top: 4,
-                  right: 4,
+                  right: 14 * c.maxWidth / 170 - 14,
+                  bottom: (34 * c.maxWidth / 170 - 48) / 2,
                   child: IconButton(
                     tooltip: 'About this story',
                     onPressed: onInfo,
-                    style: IconButton.styleFrom(backgroundColor: t.bg.withValues(alpha: 0.72)),
-                    icon: AppIcon(Ic.info, size: 18, color: t.text),
+                    icon: AppIcon(Ic.info, size: 20, color: fandomCoverColors(coverLabel(b), b.title).$1),
                   ),
                 ),
             ]),
@@ -576,7 +591,7 @@ class _VoicesCard extends StatelessWidget {
                   ? 'Downloading… $pct%'
                   : app.installError != null
                       ? errorText(app.installError!)
-                      : 'Needed for read-aloud. About 130 MB, once.',
+                      : 'For read-aloud. A 130 MB download, once.',
               style: TextStyle(fontSize: 12, color: on),
             ),
             if (pct != null) ...[

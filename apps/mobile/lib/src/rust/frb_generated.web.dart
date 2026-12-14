@@ -111,6 +111,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CollectionQuery dco_decode_collection_query(dynamic raw);
 
   @protected
+  CommentInfo dco_decode_comment_info(dynamic raw);
+
+  @protected
+  CommentsPage dco_decode_comments_page(dynamic raw);
+
+  @protected
+  CoverArtView dco_decode_cover_art_view(dynamic raw);
+
+  @protected
   DownloadProgress dco_decode_download_progress(dynamic raw);
 
   @protected
@@ -142,6 +151,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookEntry> dco_decode_list_book_entry(dynamic raw);
+
+  @protected
+  List<CommentInfo> dco_decode_list_comment_info(dynamic raw);
 
   @protected
   List<GroupEntry> dco_decode_list_group_entry(dynamic raw);
@@ -364,6 +376,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CollectionQuery sse_decode_collection_query(SseDeserializer deserializer);
 
   @protected
+  CommentInfo sse_decode_comment_info(SseDeserializer deserializer);
+
+  @protected
+  CommentsPage sse_decode_comments_page(SseDeserializer deserializer);
+
+  @protected
+  CoverArtView sse_decode_cover_art_view(SseDeserializer deserializer);
+
+  @protected
   DownloadProgress sse_decode_download_progress(SseDeserializer deserializer);
 
   @protected
@@ -395,6 +416,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BookEntry> sse_decode_list_book_entry(SseDeserializer deserializer);
+
+  @protected
+  List<CommentInfo> sse_decode_list_comment_info(SseDeserializer deserializer);
 
   @protected
   List<GroupEntry> sse_decode_list_group_entry(SseDeserializer deserializer);
@@ -652,6 +676,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_comment_info(CommentInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_comments_page(CommentsPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cover_art_view(CoverArtView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_download_progress(
     DownloadProgress self,
     SseSerializer serializer,
@@ -690,6 +723,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_book_entry(
     List<BookEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_comment_info(
+    List<CommentInfo> self,
     SseSerializer serializer,
   );
 

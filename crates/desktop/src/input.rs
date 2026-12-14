@@ -606,7 +606,8 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .h(px(48.))
+            // The pill search sits in toolbars next to 40-px buttons; form fields stay 48.
+            .h(px(if self.pill { 40. } else { 48. }))
             .px_4()
             .gap_3()
             .map(|d| {

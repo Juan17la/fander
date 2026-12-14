@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <circle cx="95" cy="125" r="70" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="95" cy="125" r="57" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="95" cy="125" r="21" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="95,68 144.4,153.5 45.6,153.5" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="95,182 45.6,96.5 144.4,96.5" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="95" cy="61.5" r="4" fill="#000"/>
+  <circle cx="126.8" cy="70" r="4" fill="#000"/>
+  <circle cx="150" cy="93.2" r="4" fill="#000"/>
+  <circle cx="158.5" cy="125" r="4" fill="#000"/>
+  <circle cx="150" cy="156.8" r="4" fill="#000"/>
+  <circle cx="126.8" cy="180" r="4" fill="#000"/>
+  <circle cx="95" cy="188.5" r="4" fill="#000"/>
+  <circle cx="63.3" cy="180" r="4" fill="#000"/>
+  <circle cx="40" cy="156.8" r="4" fill="#000"/>
+  <circle cx="31.5" cy="125" r="4" fill="#000"/>
+  <circle cx="40" cy="93.2" r="4" fill="#000"/>
+  <circle cx="63.2" cy="70" r="4" fill="#000"/>
+</svg>

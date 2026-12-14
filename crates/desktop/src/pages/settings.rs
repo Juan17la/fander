@@ -65,7 +65,7 @@ impl Fander {
     fn save_name(&mut self, cx: &mut Context<Self>) {
         let name = self.settings.name.read(cx).text().trim().to_string();
         self.update_prefs(cx, |p| p.name = name);
-        self.notify_user("Name saved.", false, cx);
+        self.notify_user("Name saved.", Tone::Success, cx);
     }
 
     /// Opens the AO3 account page; it comes back here after a log-in.
@@ -90,7 +90,7 @@ impl Fander {
             let _ = lib.set_setting("ao3_user", "");
         }
         self.settings.cookie.update(cx, |i, cx| i.set_text("", cx));
-        self.notify_user("AO3 session saved.", false, cx);
+        self.notify_user("AO3 session saved.", Tone::Success, cx);
         self.go(self.settings.ao3_back, cx);
     }
 
@@ -119,7 +119,7 @@ impl Fander {
                             let _ = lib.set_setting("ao3_user", &user);
                         }
                         this.settings.ao3_password.update(cx, |i, cx| i.set_text("", cx));
-                        this.notify_user(&format!("Logged in to AO3 as {user}."), false, cx);
+                        this.notify_user(&format!("Logged in to AO3 as {user}."), Tone::Success, cx);
                         this.go(this.settings.ao3_back, cx);
                     }
                     // In the form, where the user is looking.
@@ -139,14 +139,14 @@ impl Fander {
             let _ = lib.set_setting("ao3_cookie", "");
             let _ = lib.set_setting("ao3_user", "");
         }
-        self.notify_user("Logged out of AO3.", false, cx);
+        self.notify_user("Logged out of AO3.", Tone::Success, cx);
     }
 
     fn apply_hex(&mut self, primary: bool, cx: &mut Context<Self>) {
         let input = if primary { &self.settings.primary_hex } else { &self.settings.secondary_hex };
         match parse_hex(&input.read(cx).text()) {
             Some(hex) => self.update_prefs(cx, |p| if primary { p.primary = hex } else { p.secondary = hex }),
-            None => self.notify_user("Use a color like #5E5CE6.", true, cx),
+            None => self.notify_user("Use a color like #5E5CE6.", Tone::Warn, cx),
         }
     }
 
@@ -158,8 +158,8 @@ impl Fander {
             |this, cx| {
                 this.speaker.stop();
                 match tts::remove_model() {
-                    Ok(()) => this.notify_user("Voices removed.", false, cx),
-                    Err(e) => this.notify_user(format!("Could not remove voices: {e:#}"), true, cx),
+                    Ok(()) => this.notify_user("Voices removed.", Tone::Success, cx),
+                    Err(e) => this.notify_user(format!("Could not remove voices: {e:#}"), Tone::Error, cx),
                 }
             },
             cx,
@@ -419,7 +419,7 @@ impl Fander {
             .id("settings")
             .size_full()
             .overflow_y_scroll()
-            .child(div().flex().justify_center().px_10().pt_10().pb_16().child(content))
+            .child(page(content))
     }
 }
 
@@ -428,7 +428,7 @@ impl Fander {
         let Some((server, _)) = &self.sync else {
             return setting_row(
                 "Wi-Fi sync",
-                Some("Copy stories and reading positions between this computer and your phone over your Wi-Fi. Nothing goes to the cloud, and nothing is downloaded again."),
+                Some("Copies stories and reading positions to your phone over Wi-Fi. No cloud involved."),
                 tonal_button("sync-start", Some(icon::REFRESH), "Start", t).on_click(cx.listener(|this, _, _, cx| this.start_sync(cx))),
                 t,
             )
@@ -464,7 +464,7 @@ impl Fander {
     fn start_sync(&mut self, cx: &mut Context<Self>) {
         match fander_core::sync::serve(self.lib.clone()) {
             Ok(server) => self.sync = Some((server, 0)),
-            Err(e) => self.notify_user(format!("Couldn't start sync: {e:#}"), true, cx),
+            Err(e) => self.notify_user(format!("Couldn't start sync: {e:#}"), Tone::Error, cx),
         }
         cx.notify();
     }
@@ -475,13 +475,13 @@ impl Fander {
         let Some((server, seen)) = &mut self.sync else { return };
         if server.stopped.load(Ordering::Relaxed) {
             self.sync = None;
-            return self.notify_user("Sync stopped after too many wrong codes. Start it again to get a new code.", true, cx);
+            return self.notify_user("Sync stopped after too many wrong codes. Start it again to get a new code.", Tone::Error, cx);
         }
         let n = server.syncs.load(Ordering::Relaxed);
         if n != *seen {
             *seen = n;
             self.refresh();
-            self.notify_user("Synced with your phone.", false, cx);
+            self.notify_user("Synced with your phone.", Tone::Success, cx);
         }
     }
 }
@@ -588,9 +588,11 @@ impl Fander {
             .child(
                 div()
                     .child(large_title("AO3 account", &t))
-                    .child(div().mt_2().text_size(px(15.)).line_height(relative(1.5)).text_color(t.muted).child(
-                        "Some works on AO3 are only shown to members. Logged in, Fander finds them too: in searches, on author pages and when you add a story.",
-                    )),
+                    .child(div().mt_2().text_size(px(15.)).line_height(relative(1.5)).text_color(t.muted).child(if logged_in {
+                        "You're logged in, so Fander also finds AO3 works that are for members only."
+                    } else {
+                        "Log in and Fander also finds AO3 works that are for members only."
+                    })),
             )
             .child(account)
             .when(!logged_in, |d| {
@@ -623,6 +625,6 @@ impl Fander {
                     )
                 })
             });
-        div().id("ao3").size_full().overflow_y_scroll().child(div().flex().justify_center().px_10().pt_8().pb_16().child(content))
+        div().id("ao3").size_full().overflow_y_scroll().child(page(content))
     }
 }

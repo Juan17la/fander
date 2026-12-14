@@ -208,19 +208,33 @@ impl Library {
         Ok(st)
     }
 
-    /// The year whose Rewind to show now: last year, in January, once, if anything was read.
-    pub fn rewind_due(&self) -> Result<Option<i32>> {
-        let (month, year): (i32, i32) =
-            self.db.query_row("SELECT CAST(strftime('%m', 'now', 'localtime') AS INTEGER), CAST(strftime('%Y', 'now', 'localtime') AS INTEGER)", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-        self.rewind_due_at(month, year)
+    /// The year whose Rewind can be played now: last year, on 1 January only, if anything was read.
+    pub fn rewind_year(&self) -> Result<Option<i32>> {
+        let (day, year) = self.today()?;
+        self.rewind_year_at(day, year)
     }
 
-    fn rewind_due_at(&self, month: i32, year: i32) -> Result<Option<i32>> {
+    /// The year whose Rewind to open by itself now: [`Self::rewind_year`], once.
+    pub fn rewind_due(&self) -> Result<Option<i32>> {
+        let (day, year) = self.today()?;
+        self.rewind_due_at(day, year)
+    }
+
+    /// (day of the year, 1 = 1 January; year), local time.
+    fn today(&self) -> Result<(i32, i32)> {
+        Ok(self.db.query_row("SELECT CAST(strftime('%j', 'now', 'localtime') AS INTEGER), CAST(strftime('%Y', 'now', 'localtime') AS INTEGER)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?)
+    }
+
+    fn rewind_year_at(&self, day: i32, year: i32) -> Result<Option<i32>> {
         let last = year - 1;
+        Ok((day == 1 && self.reading_years()?.contains(&last)).then_some(last))
+    }
+
+    fn rewind_due_at(&self, day: i32, year: i32) -> Result<Option<i32>> {
         let seen = self.setting("rewind_shown").and_then(|s| s.parse::<i32>().ok());
-        Ok((month == 1 && seen != Some(last) && self.reading_years()?.contains(&last)).then_some(last))
+        Ok(self.rewind_year_at(day, year)?.filter(|y| seen != Some(*y)))
     }
 
     /// The current year in local time.
@@ -459,11 +473,16 @@ mod tests {
         assert_eq!(slides(&YearStats::default(), false)[0].kicker, "Nothing yet");
         assert_eq!((short_duration(12_000), long_duration(3600)), ("3h 20m".to_string(), "1 hour".to_string()));
 
-        // Next January it shows once; other months never.
+        // On 1 January it shows once; other days never.
         assert_eq!(a.rewind_due_at(1, year + 1).unwrap(), Some(year));
         assert_eq!(a.rewind_due_at(2, year + 1).unwrap(), None);
         a.mark_rewind_seen(year).unwrap();
         assert_eq!(a.rewind_due_at(1, year + 1).unwrap(), None);
+        // The button can still play it on 1 January, after it opened by itself; never on other days or for unread years.
+        assert_eq!(a.rewind_year_at(1, year + 1).unwrap(), Some(year));
+        assert_eq!(a.rewind_year_at(2, year + 1).unwrap(), None);
+        assert_eq!(a.rewind_year_at(340, year).unwrap(), None);
+        assert_eq!(a.rewind_year_at(1, year + 5).unwrap(), None);
         assert_eq!(day_number("1970-01-01"), Some(0));
         assert_eq!(day_number("2024-03-01").unwrap() - day_number("2024-02-28").unwrap(), 2);
         let _ = std::fs::remove_dir_all(&dir);

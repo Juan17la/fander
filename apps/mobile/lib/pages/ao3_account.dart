@@ -105,7 +105,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
         children: [
           const LargeTitle('AO3 account'),
           const SizedBox(height: 6),
-          Text('Some works on AO3 are only shown to members. Logged in, Fander finds them too: in searches, on author pages and when you add a story.', style: muted),
+          Text('Logged in, Fander also finds AO3 works that are for members only.', style: muted),
           const SizedBox(height: 20),
           if (app.ao3)
             card([

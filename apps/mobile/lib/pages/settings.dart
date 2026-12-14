@@ -174,12 +174,12 @@ class _SettingsPageState extends State<SettingsPage> {
           labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           splashBorderRadius: BorderRadius.circular(999),
           tabs: [
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('General'))),
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Reading'))),
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Read aloud'))),
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Accounts'))),
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Sync & storage'))),
-            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('About'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('General'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Reading'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Read aloud'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Accounts'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Sync & storage'))),
+            const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('About'))),
           ],
         ),
         const SizedBox(height: 4),
@@ -478,8 +478,8 @@ class _SyncBlockState extends State<_SyncBlock> {
     final t = Palette.of(context);
     return _Block(children: [
       const _RowText('Wi-Fi sync',
-          'Copy stories and reading positions between this phone and your computer over Wi-Fi. Nothing goes to the cloud. '
-              'On the computer, open Settings > Sync with your phone and press Start to see the code.'),
+          'Copies stories and reading positions to your computer over Wi-Fi. '
+              'On the computer, press Start in Settings › Sync & storage to get the code.'),
       const SizedBox(height: 12),
       TextField(
         controller: _code,

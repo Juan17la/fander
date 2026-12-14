@@ -14,6 +14,8 @@ pub enum GroupDialog {
     /// Name a new group (it gets the stories, if any).
     New(Vec<i64>),
     Rename(i64),
+    /// Tick library stories to put them in this group (a searchable checklist).
+    Add(i64),
 }
 
 impl Fander {
@@ -23,6 +25,7 @@ impl Fander {
             _ => String::new(),
         };
         self.group_name.update(cx, |i, cx| i.set_text(name, cx));
+        self.group_search.update(cx, |i, cx| i.set_text("", cx));
         self.group_dialog = Some(d);
         cx.notify();
     }
@@ -52,7 +55,7 @@ impl Fander {
                 self.group_dialog = None;
                 self.refresh();
             }
-            Err(e) => self.notify_user(format!("{e:#}"), true, cx),
+            Err(e) => self.notify_user(format!("{e:#}"), Tone::Error, cx),
         }
         cx.notify();
     }
@@ -106,6 +109,7 @@ impl Fander {
             )
             .when_some(open, |d, id| {
                 d.child(div().w(px(1.)).h(px(24.)).mx_1().bg(t.outline))
+                    .child(text_button("grp-add", Some(icon::PLUS), "Add stories", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Add(id), cx))))
                     .child(text_button("grp-rename", None, "Rename", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Rename(id), cx))))
                     .child(text_button("grp-delete", Some(icon::TRASH), "Delete group", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_group(id, cx))))
             })
@@ -142,16 +146,7 @@ impl Fander {
                         .rounded(px(12.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .child(
-                            div()
-                                .size(px(22.))
-                                .flex_none()
-                                .rounded(px(6.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .map(|d| if on { d.bg(t.primary).child(icon(icon::CHECK, 16., t.on_primary)) } else { d.border_2().border_color(t.outline) }),
-                        )
+                        .child(check_box(on, &t))
                         .child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
                         .child(div().text_size(px(13.)).text_color(t.muted).child(format!("{} {}", g.books.len(), if g.books.len() == 1 { "story" } else { "stories" })))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(id, &books, !on, cx)))
@@ -172,6 +167,44 @@ impl Fander {
                             .child(text_button("grp-pick-new", Some(icon::PLUS), "New group", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::New(new_books.clone()), cx))))
                             .child(filled_button("grp-pick-done", None, "Done", &t).on_click(close())),
                     )
+                    .into_any_element()
+            }
+            GroupDialog::Add(group) => {
+                let group = *group;
+                let Some(g) = self.groups.iter().find(|g| g.id == group) else { return None };
+                let q = self.group_search.read(cx).text().trim().to_lowercase();
+                let hover = alpha(t.text, 0.06);
+                let rows = self.books.iter().filter(|b| crate::pages::library::matches(b, &q)).map(|b| {
+                    let (id, on) = (b.id, g.books.contains(&b.id));
+                    div()
+                        .id(("grp-add-row", id as usize))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(12.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(check_box(on, &t))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().child(b.meta.title.clone()))
+                                .child(div().truncate().text_size(px(13.)).text_color(t.muted).child(b.meta.author.clone())),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(group, &[id], !on, cx)))
+                });
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(format!("Add stories to {}", g.name)))
+                    .child(div().flex().child(div().flex_1().child(self.group_search.clone())))
+                    .child(div().id("grp-add-list").h(px(360.)).overflow_y_scroll().flex().flex_col().children(rows))
+                    .child(div().flex().justify_end().child(filled_button("grp-add-done", None, "Done", &t).on_click(close())))
                     .into_any_element()
             }
             GroupDialog::New(_) | GroupDialog::Rename(_) => {
@@ -221,4 +254,16 @@ impl Fander {
                 ),
         )
     }
+}
+
+/// The ticked or empty box of the group checklists.
+fn check_box(on: bool, t: &crate::theme::Theme) -> Div {
+    div()
+        .size(px(22.))
+        .flex_none()
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| if on { d.bg(t.primary).child(icon(icon::CHECK, 16., t.on_primary)) } else { d.border_2().border_color(t.outline) })
 }
