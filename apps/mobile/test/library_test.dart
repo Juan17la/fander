@@ -17,5 +17,7 @@ void main() {
     expect(bookMatches(book(tags: ['Harry/Hermione']), 'hermione'), isTrue);
     expect(bookMatches(book(fandoms: ['Harry Potter']), 'potter'), isTrue);
     expect(bookMatches(book(), 'naruto'), isFalse);
+    expect(bookMatches(book(title: 'Methods of Rationality', fandoms: ['Harry Potter']), 'potter rational'), isTrue, reason: 'words in any order and field');
+    expect(bookMatches(book(fandoms: ['Harry Potter']), 'potter naruto'), isFalse, reason: 'every word must match');
   });
 }

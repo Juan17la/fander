@@ -399,7 +399,7 @@ impl Fander {
                                     .child(text_button("list-login", None, "Log in", &t).on_click(cx.listener(|this, _, _, cx| this.open_ao3(cx)))),
                             )
                         })
-                        .children(cards)
+                        .child(div().flex().flex_col().gap_4().children(cards)) // own column, see render_author
                         .when_some(error, |d, msg| {
                             d.child(
                                 div()

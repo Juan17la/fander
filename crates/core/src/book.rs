@@ -66,13 +66,42 @@ impl Chapter {
 
 impl Block {
     /// Byte ranges of sentences worth speaking (skips whitespace/punctuation-only pieces).
+    /// Unicode's sentence rules also split after "Mr." and "Dr." and before a dialogue tag
+    /// (`"Really?" she asked.`); those pieces are put back together.
     pub fn sentences(&self) -> Vec<Range<usize>> {
-        self.text
+        let pieces = self
+            .text
             .split_sentence_bound_indices()
             .filter(|(_, s)| s.chars().any(char::is_alphanumeric))
-            .map(|(i, s)| i..i + s.trim_end().len())
-            .collect()
+            .map(|(i, s)| i..i + s.trim_end().len());
+        let mut out: Vec<Range<usize>> = vec![];
+        for p in pieces {
+            match out.last_mut() {
+                Some(prev) if continues(&self.text[prev.clone()], &self.text[p.clone()]) => prev.end = p.end,
+                _ => out.push(p),
+            }
+        }
+        out
     }
+}
+
+/// Words that end in a period without ending the sentence ("Mr.", "Dr.", "e.g.").
+const ABBREVIATIONS: &[&str] = &[
+    "mr", "mrs", "ms", "mx", "dr", "prof", "sr", "jr", "st", "mt", "vs", "gen", "col", "capt", "lt", "sgt", "cpt", "rev", "hon", "fig", "approx", "inc", "ltd", "e.g", "i.e", "cf",
+];
+
+/// Whether `next` belongs to the sentence `prev` (cut off by the sentence rules): `prev` ends in
+/// an abbreviation or a single initial, or `next` carries on in lower case (a dialogue tag).
+fn continues(prev: &str, next: &str) -> bool {
+    let last = prev.rsplit(char::is_whitespace).next().unwrap_or("");
+    let word = last.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if let Some(w) = word.strip_suffix('.') {
+        let single_initial = w.chars().count() == 1 && w.chars().all(char::is_uppercase);
+        if single_initial || ABBREVIATIONS.contains(&w.to_lowercase().as_str()) {
+            return true;
+        }
+    }
+    next.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_lowercase) && next.chars().next().is_some_and(|c| c.is_alphanumeric())
 }
 
 impl Document {
@@ -527,6 +556,21 @@ mod tests {
         // Plain HTML keeps the old behavior.
         let plain = parse_html_document("<html><body><p>Hi.</p></body></html>", "notes");
         assert_eq!((plain.title.as_str(), plain.chapters.len()), ("notes", 1));
+    }
+
+    #[test]
+    fn abbreviations_and_dialogue_tags_stay_in_their_sentence() {
+        let sentences = |t: &str| {
+            let b = Block { kind: BlockKind::Para, text: t.into(), styles: vec![] };
+            b.sentences().iter().map(|r| b.text[r.clone()].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sentences("Mr. Smith met Dr. Jones at 3.14 p.m. on Jan. 5th. \u{201C}Really?\u{201D} she asked. He said \u{201C}Yes.\u{201D} Then left..."),
+            ["Mr. Smith met Dr. Jones at 3.14 p.m. on Jan. 5th.", "\u{201C}Really?\u{201D} she asked.", "He said \u{201C}Yes.\u{201D}", "Then left..."]
+        );
+        assert_eq!(sentences("J. K. Rowling wrote it. Prof. McGonagall agreed."), ["J. K. Rowling wrote it.", "Prof. McGonagall agreed."]);
+        assert_eq!(sentences("One. Two! Three?"), ["One.", "Two!", "Three?"]);
+        assert_eq!(sentences("I like it. \u{201C}Go!\u{201D} \u{201C}No.\u{201D}"), ["I like it.", "\u{201C}Go!\u{201D}", "\u{201C}No.\u{201D}"]);
     }
 
     #[test]

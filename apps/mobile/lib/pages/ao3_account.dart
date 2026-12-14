@@ -105,7 +105,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
         children: [
           const LargeTitle('AO3 account'),
           const SizedBox(height: 6),
-          Text('Logged in, Fander also finds AO3 works that are for members only.', style: muted),
+          Text(app.ao3 ? "You're logged in, so Fander also finds AO3 works that are for members only." : 'Log in and Fander also finds AO3 works that are for members only.', style: muted),
           const SizedBox(height: 20),
           if (app.ao3)
             card([

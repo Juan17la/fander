@@ -64,6 +64,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
   var _mirror = ItemScrollController();
   var _mirrorPositions = ItemPositionsListener.create();
   bool _twoUp = false;
+  bool _ready = false; // the current chapter's text has arrived
   bool _syncQueued = false;
   double _viewport = 600; // list height, for the Pages step
   double _dragDx = 0; // Pages: horizontal drag so far, so a slow swipe turns the page too
@@ -201,6 +202,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
     final blocks = await _book!.chapter(index: chapter, translated: false);
     if (!mounted) return;
     _cache[chapter] = blocks;
+    _ready = true;
     // Continuous: one list for the whole book, so a jump is just a scroll.
     if (_continuous && _scroll.isAttached) {
       setState(() {
@@ -919,7 +921,9 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
         ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: TextStyle(color: t.pageText))))
         : _book == null
             ? _OpeningSkeleton(title: widget.entry.title, width: p.width)
-            : !_twoUp
+            : _ready && _blocks.isEmpty
+                ? Center(child: Text('There is no text in this story.', style: TextStyle(color: t.pageMuted)))
+                : !_twoUp
                 ? page()
                 : Row(children: [
                     Expanded(child: page()),

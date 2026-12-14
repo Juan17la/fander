@@ -1498,7 +1498,9 @@ impl Fander {
                                 .children(list_cards)
                                 .child(section_heading(if wattpad { "Stories" } else { "Works" }, &t))
                         })
-                        .children(cards)
+                        // Cards in a column of their own: as direct children of this one, each gets measured
+                        // with its stats row wrapped one per line and ends up ~150px too tall.
+                        .child(div().flex().flex_col().gap_4().children(cards))
                         .when_some(error, |d, msg| {
                             d.child(
                                 div()

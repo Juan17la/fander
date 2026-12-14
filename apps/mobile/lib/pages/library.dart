@@ -47,8 +47,12 @@ Future<bool> confirmDelete(BuildContext context, List<BookEntry> books) async {
   return true;
 }
 
-bool bookMatches(BookEntry b, String q) =>
-    q.isEmpty || [b.title, b.author, b.site, ...b.tags, ...b.fandoms].any((s) => s.toLowerCase().contains(q));
+/// Every word of `q` (lower case) is somewhere in the title, author, site, a tag or fandom, or the
+/// summary, in any order: "kushina primetime" finds a story by its title and a character.
+bool bookMatches(BookEntry b, String q) {
+  final hay = [b.title, b.author, b.site, b.summary, ...b.tags, ...b.fandoms].map((s) => s.toLowerCase()).toList();
+  return q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every((w) => hay.any((h) => h.contains(w)));
+}
 
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key, required this.onAddStory});
