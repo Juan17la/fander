@@ -192,14 +192,10 @@ impl Fander {
         app.refresh();
         cx.subscribe(&app.group_name, |this, _, _: &crate::input::Submit, cx| this.submit_group_name(cx)).detach();
         cx.observe(&app.group_search, |_, _, cx| cx.notify()).detach();
+        // Look for a newer release now and every 12 hours while the app stays open.
         cx.spawn(async move |this, cx| {
-            let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
-            if let Ok(Some(found)) = found {
-                this.update(cx, |this, cx| {
-                    this.update = Some(found);
-                    cx.notify();
-                })
-                .ok();
+            while this.update(cx, |this, cx| this.check_for_update(false, cx)).is_ok() {
+                cx.background_executor().timer(Duration::from_secs(12 * 3600)).await;
             }
         })
         .detach();
@@ -386,6 +382,30 @@ impl Fander {
 
     pub(crate) fn ao3_cookie(&self) -> Option<String> {
         self.lib.lock().unwrap().setting("ao3_cookie").filter(|c| !c.is_empty())
+    }
+
+    /// Asks GitHub for a newer release. `manual` (Settings > About) always says what it found;
+    /// the automatic checks only show the update pill.
+    pub(crate) fn check_for_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(Some(found)) => {
+                        if manual {
+                            this.notify_user(format!("Fander {} is out. Use the Update button at the top right.", found.0), Tone::Info, cx);
+                        }
+                        this.update = Some(found);
+                    }
+                    Ok(None) if manual => this.notify_user(format!("You have the latest version ({}).", env!("CARGO_PKG_VERSION")), Tone::Success, cx),
+                    Err(e) if manual => this.notify_user(format!("Couldn't check for updates: {e:#}"), Tone::Error, cx),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Re-downloads a story already in the library, keeping the reading position.

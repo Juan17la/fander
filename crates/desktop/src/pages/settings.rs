@@ -381,6 +381,7 @@ impl Fander {
                         .child(div().text_color(t.text).font_weight(FontWeight::SEMIBOLD).child(format!("Fander {}", env!("CARGO_PKG_VERSION"))))
                         .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. Downloads: AO3 directly, other sites through FicHub.")
                         .child("Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).")
+                        .child(div().mt_3().flex().child(outlined_button("about-update", Some(icon::REFRESH), "Check for updates", &t).on_click(cx.listener(|this, _, _, cx| this.check_for_update(true, cx)))))
                         .into_any_element()],
                 )
                 .into_any_element(),

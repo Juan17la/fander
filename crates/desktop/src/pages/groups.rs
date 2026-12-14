@@ -74,7 +74,10 @@ impl Fander {
     pub(crate) fn delete_group(&mut self, id: i64, cx: &mut Context<Self>) {
         let name = self.groups.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_default();
         self.ask(format!("Delete the group \"{name}\"?"), "Its stories stay in your library.", "Delete group", move |this, cx| {
-            let _ = this.lib.lock().unwrap().delete_group(id);
+            let res = this.lib.lock().unwrap().delete_group(id);
+            if let Err(e) = res {
+                return this.notify_user(format!("Couldn't delete the group: {e:#}"), Tone::Error, cx);
+            }
             if this.group_filter == Some(id) {
                 this.group_filter = None;
             }

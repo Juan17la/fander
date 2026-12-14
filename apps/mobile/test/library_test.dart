@@ -1,5 +1,7 @@
 // Mirrors desktop library `matches`.
+import 'package:fander/app_state.dart';
 import 'package:fander/pages/library.dart';
+import 'package:fander/update_check.dart';
 import 'package:fander/src/rust/api/fander.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,5 +21,14 @@ void main() {
     expect(bookMatches(book(), 'naruto'), isFalse);
     expect(bookMatches(book(title: 'Methods of Rationality', fandoms: ['Harry Potter']), 'potter rational'), isTrue, reason: 'words in any order and field');
     expect(bookMatches(book(fandoms: ['Harry Potter']), 'potter naruto'), isFalse, reason: 'every word must match');
+  });
+
+  test('update messages and versions', () {
+    expect(updateMessage('S', 10, 12), '"S": 2 new chapters.');
+    expect(updateMessage('S', 10, 11), '"S": 1 new chapter.');
+    expect(updateMessage('S', 10, 10), '"S" has no new chapters.');
+    expect(updateMessage('S', null, 3), 'Updated "S".');
+    expect(isNewer('0.10.0', '0.9.3'), isTrue);
+    expect(isNewer('0.5.0', '0.5.0'), isFalse);
   });
 }

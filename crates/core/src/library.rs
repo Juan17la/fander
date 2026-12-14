@@ -1,7 +1,7 @@
 //! The local library: book files on disk + a SQLite index (progress, metadata, settings).
 
 use crate::{book, paths, source};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
@@ -46,6 +46,8 @@ pub struct Incoming {
     ext: String,
     source_url: Option<String>,
     meta: Meta,
+    /// When a download began (unix seconds): a story deleted after that isn't added back.
+    started: Option<i64>,
 }
 
 impl Incoming {
@@ -57,6 +59,7 @@ impl Incoming {
 
     /// Downloads a story previously looked up with `source::fetch_info`.
     pub fn from_info(info: &source::StoryInfo, ao3_cookie: Option<&str>) -> Result<Self> {
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).ok();
         let bytes = source::download(info, ao3_cookie)?;
         let ext = info.format();
         let doc = match ext {
@@ -64,6 +67,7 @@ impl Incoming {
             _ => book::parse_epub(&bytes)?,
         };
         let mut inc = Self::new(bytes, ext, Some(info.url.clone()), &doc);
+        inc.started = started;
         // Site metadata is richer than what ends up inside the EPUB.
         let m = &mut inc.meta;
         let pick = |a: &str, b: &mut String| {
@@ -99,7 +103,7 @@ impl Incoming {
 
     /// A book received from another device by sync: its file and the metadata that came with it.
     pub fn from_parts(bytes: Vec<u8>, ext: &str, source_url: Option<String>, meta: Meta) -> Self {
-        Self { bytes, ext: ext.into(), source_url, meta }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None }
     }
 
     fn sync_key(&self) -> String {
@@ -116,7 +120,7 @@ impl Incoming {
             words: doc.word_count() as i64,
             ..Default::default()
         };
-        Self { bytes, ext: ext.into(), source_url, meta }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None }
     }
 }
 
@@ -202,10 +206,18 @@ impl Library {
             Some(url) => self.find_by_url(url)?,
             None => self.find_same_file(&inc)?, // importing a file again keeps the one story
         };
-        let old_file: Option<String> = match existing {
-            Some(id) => self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?,
+        // Deleted while it was downloading (an update in flight): don't bring it back.
+        if existing.is_none()
+            && let Some(started) = inc.started
+            && self.db.query_row("SELECT at FROM removed WHERE key=?1", [inc.sync_key()], |r| r.get::<_, i64>(0)).optional()?.is_some_and(|at| at >= started)
+        {
+            bail!("it was deleted while downloading, so it wasn't added back");
+        }
+        let old: Option<(String, i64, f64)> = match existing {
+            Some(id) => self.db.query_row("SELECT file, chapters, progress FROM books WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?,
             None => None,
         };
+        let old_file = old.as_ref().map(|o| o.0.clone());
         let file = match &old_file {
             Some(f) if f.ends_with(&format!(".{}", inc.ext)) => f.clone(),
             _ => format!("{}.{}", unique_stem(&inc.meta.title), inc.ext),
@@ -235,6 +247,13 @@ impl Library {
                 m.summary, m.rating, m.status, id, m.likes, m.reads, m.cover
             ],
         )?;
+        // New chapters: the part read shrinks, so a finished story shows unread chapters again.
+        if let Some((_, before, progress)) = old
+            && before > 0
+            && m.chapters > before
+        {
+            self.db.execute("UPDATE books SET progress=?1 WHERE id=?2", params![progress * before as f64 / m.chapters as f64, id])?;
+        }
         // Added again after being deleted: sync must not delete it on the other device.
         self.db.execute("DELETE FROM removed WHERE key=?1", [inc.sync_key()])?;
         Ok(id)
@@ -434,6 +453,32 @@ fn unique_stem(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_keep_new_chapters_unread_and_dont_revive_deleted_stories() {
+        let dir = std::env::temp_dir().join(format!("fander-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("books")).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let url = Some("https://x/s".to_string());
+        let story = |chapters| Meta { title: "S".into(), chapters, ..Default::default() };
+        let id = lib.add(Incoming::from_parts(b"a".to_vec(), "txt", url.clone(), story(10))).unwrap();
+        lib.set_progress(id, 9, 5, 1.0).unwrap();
+        lib.add(Incoming::from_parts(b"ab".to_vec(), "txt", url.clone(), story(20))).unwrap();
+        assert_eq!(lib.list().unwrap()[0].progress, 0.5, "10 new chapters of 20 are unread");
+
+        // An update that lands after the story was deleted is dropped.
+        let mut late = Incoming::from_parts(b"abc".to_vec(), "txt", url.clone(), story(21));
+        late.started = Some(0);
+        lib.remove(id).unwrap();
+        assert!(lib.add(late).is_err());
+        assert!(lib.list().unwrap().is_empty());
+        // Downloading it again on purpose, later, works.
+        let mut again = Incoming::from_parts(b"abc".to_vec(), "txt", url, story(21));
+        again.started = Some(i64::MAX);
+        assert!(lib.add(again).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn importing_the_same_file_twice_keeps_one_story() {

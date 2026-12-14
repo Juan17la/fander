@@ -159,7 +159,24 @@ Future<void> manageGroup(BuildContext context, GroupEntry g, {VoidCallback? onDe
               subtitle: Text('Its stories stay in your library.', style: TextStyle(fontSize: 13, color: t.muted)),
               onTap: () async {
                 Navigator.pop(sheet);
-                await deleteGroup(id: g.id);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text('Delete the group "${g.name}"?'),
+                    content: const Text('Its stories stay in your library.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete group')),
+                    ],
+                  ),
+                );
+                if (ok != true) return;
+                try {
+                  await deleteGroup(id: g.id);
+                } catch (e) {
+                  messenger.currentState?.showSnackBar(SnackBar(content: Text("Couldn't delete the group: ${errorText(e)}")));
+                  return;
+                }
                 await app.refreshBooks();
                 onDeleted?.call();
               },

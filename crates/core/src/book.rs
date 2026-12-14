@@ -123,7 +123,12 @@ pub fn open(path: &Path) -> Result<Document> {
 /// the stored file's name, which carries a uniqueness suffix ("My_Fic-18eeb…").
 pub fn open_titled(path: &Path, title: &str) -> Result<Document> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("its file is no longer in the library folder. Download it again, or delete it from the library")
+        }
+        r => r.with_context(|| format!("reading {}", path.display()))?,
+    };
     match ext.as_str() {
         "epub" => parse_epub(&bytes),
         "html" | "htm" | "xhtml" => Ok(parse_html_document(&String::from_utf8_lossy(&bytes), title)),
@@ -496,6 +501,8 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(titled.unwrap(), "My Fic");
         assert_eq!(plain.unwrap(), path.file_stem().unwrap().to_str().unwrap());
+        let gone = open(&path).unwrap_err().to_string();
+        assert!(gone.contains("no longer in the library folder"), "{gone}");
     }
 
     #[test]

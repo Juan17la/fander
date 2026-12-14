@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
+import '../update_check.dart';
 import '../widgets.dart';
 import 'ao3_account.dart';
 import 'languages.dart';
@@ -307,6 +308,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
                       style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
                     ),
+                    const SizedBox(height: 12),
+                    Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: () => checkForUpdate(manual: true), child: const Text('Check for updates'))),
                   ]),
                 ]),
             ]),

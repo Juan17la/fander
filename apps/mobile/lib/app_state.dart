@@ -132,14 +132,17 @@ class AppState extends ChangeNotifier {
       ..removeWhere((j) => j.url == url)
       ..insert(0, job);
     notifyListeners();
+    final before = books.where((b) => b.sourceUrl == url).firstOrNull?.chapters;
     try {
       job.doneId = await (found?.download() ?? rust.addFromUrl(url: url));
-      if (!quiet) _say(job.update ? 'Updated "$title".' : '"$title" is in your library.', Tone.success);
+      await refreshBooks();
+      final after = books.where((b) => b.id == job.doneId).firstOrNull?.chapters;
+      if (!quiet) _say(job.update ? updateMessage(title, before, after) : '"$title" is in your library.', Tone.success);
     } catch (e) {
       job.error = errorText(e);
-      if (!quiet) _say('"$title" failed.', Tone.error);
+      if (!quiet) _say('"$title" failed: ${job.error}', Tone.error);
+      await refreshBooks();
     }
-    await refreshBooks();
   }
 
   void dismissJobs(bool Function(Job j) test) {
@@ -222,4 +225,11 @@ class AppScope extends InheritedNotifier<AppState> {
   const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
 
   static AppState of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}
+
+/// What an update brought: "2 new chapters", none, or just "Updated" when it can't tell (as desktop).
+String updateMessage(String title, int? before, int? after) {
+  if (before == null || after == null || after < before) return 'Updated "$title".';
+  final n = after - before;
+  return n == 0 ? '"$title" has no new chapters.' : '"$title": $n new ${n == 1 ? 'chapter' : 'chapters'}.';
 }

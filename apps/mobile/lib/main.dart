@@ -1,8 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_state.dart';
@@ -17,6 +14,7 @@ import 'pages/stats.dart';
 import 'src/rust/api/fander.dart';
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
+import 'update_check.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -68,6 +66,7 @@ class ShellState extends State<Shell> {
   late int _tab = widget.initialTab;
   bool _railOpen = false;
   final _find = GlobalKey<FindPageState>();
+  late final AppLifecycleListener _resume;
 
   @override
   void initState() {
@@ -77,43 +76,15 @@ class ShellState extends State<Shell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _openSharedLink();
       showRewindIfDue(context); // every January, last year's Rewind, once
-      _checkForUpdate();
+      checkForUpdate();
     });
-  }
-
-  /// Offers the newest GitHub release when it is newer than this build; silent when offline.
-  Future<void> _checkForUpdate() async {
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-      final req = await client.getUrl(Uri.parse('https://api.github.com/repos/Juan17la/fander/releases/latest'));
-      req.headers.set('User-Agent', 'fander-update-check');
-      final json = jsonDecode(await (await req.close()).transform(utf8.decoder).join()) as Map<String, dynamic>;
-      client.close();
-      List<int> nums(String v) => v.split(RegExp(r'[.\-+]')).map(int.tryParse).takeWhile((n) => n != null).cast<int>().toList();
-      final latest = (json['tag_name'] as String).replaceFirst('v', '');
-      final current = (await PackageInfo.fromPlatform()).version;
-      final (a, b) = (nums(latest), nums(current));
-      var newer = false;
-      for (var i = 0; i < a.length || i < b.length; i++) {
-        final (x, y) = (i < a.length ? a[i] : 0, i < b.length ? b[i] : 0);
-        if (x != y) {
-          newer = x > y;
-          break;
-        }
-      }
-      if (!newer || !mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Fander $latest is out'),
-          duration: const Duration(seconds: 12),
-          action: SnackBarAction(label: 'Update', onPressed: () => openInBrowser(json['html_url'] as String)),
-        ),
-      );
-    } catch (_) {}
+    // Back in the app after a while: look again (at most every 12 hours).
+    _resume = AppLifecycleListener(onResume: checkForUpdate);
   }
 
   @override
   void dispose() {
+    _resume.dispose();
     incomingLink.removeListener(_openSharedLink);
     super.dispose();
   }

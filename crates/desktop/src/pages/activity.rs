@@ -29,6 +29,15 @@ impl Job {
     }
 }
 
+/// What an update brought: "2 new chapters", none, or just "Updated" when it can't tell.
+fn update_message(title: &str, before: Option<i64>, after: Option<i64>) -> String {
+    match (before, after) {
+        (Some(b), Some(a)) if a > b => format!("\"{title}\": {} new {}.", a - b, if a - b == 1 { "chapter" } else { "chapters" }),
+        (Some(b), Some(a)) if a == b => format!("\"{title}\" has no new chapters."),
+        _ => format!("Updated \"{title}\"."),
+    }
+}
+
 impl Fander {
     pub(crate) fn is_downloading(&self, url: &str) -> bool {
         self.jobs.iter().any(|j| j.running() && j.url == url)
@@ -54,19 +63,23 @@ impl Fander {
                         Some(info) => Incoming::from_info(&info, cookie.as_deref()),
                         None => Incoming::from_url(&fetch, cookie.as_deref()),
                     }?;
-                    lib.lock().unwrap().add(inc)
+                    let lib = lib.lock().unwrap();
+                    let chapters = |id: Option<i64>| lib.list().ok()?.into_iter().find(|e| Some(e.id) == id).map(|e| e.meta.chapters);
+                    let before = chapters(lib.find_by_url(&fetch)?);
+                    let id = lib.add(inc)?;
+                    Ok::<_, anyhow::Error>((id, before, chapters(Some(id))))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.refresh();
                 let Some(job) = this.jobs.iter_mut().find(|j| j.running() && j.url == url) else { return };
                 let msg = match &res {
-                    Ok(_) if job.update => format!("Updated \"{}\".", job.title),
+                    Ok((_, before, after)) if job.update => update_message(&job.title, *before, *after),
                     Ok(_) => format!("\"{}\" is in your library.", job.title),
                     Err(e) => format!("\"{}\" failed: {e:#}", job.title),
                 };
                 job.state = match res {
-                    Ok(id) => JobState::Done(id),
+                    Ok((id, ..)) => JobState::Done(id),
                     Err(e) => JobState::Failed(format!("{e:#}")),
                 };
                 let failed = matches!(job.state, JobState::Failed(_));
@@ -182,5 +195,16 @@ impl Fander {
                     .child(body),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[::core::prelude::v1::test]
+    fn update_messages_count_new_chapters() {
+        assert_eq!(super::update_message("S", Some(10), Some(12)), "\"S\": 2 new chapters.");
+        assert_eq!(super::update_message("S", Some(10), Some(11)), "\"S\": 1 new chapter.");
+        assert_eq!(super::update_message("S", Some(10), Some(10)), "\"S\" has no new chapters.");
+        assert_eq!(super::update_message("S", None, Some(3)), "Updated \"S\".");
     }
 }
