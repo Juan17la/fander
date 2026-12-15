@@ -223,11 +223,10 @@ pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
 
 /// A story's HTML download: its details (`#preface`) and every chapter (`#chapters`).
 fn otw_story(site: &Otw, id: u64, ao3_cookie: Option<&str>) -> Result<String> {
-    // AO3's CDN keeps a download for minutes after a new chapter is posted: a changing
-    // `updated_at` (as AO3's own links carry) gets a fresh copy. Per minute, so the lookup and the
-    // download right after it share one.
-    let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60 * 60);
-    page(&format!("{}/downloads/{id}/fander.html?updated_at={minute}", site.downloads), ao3_cookie, "id=\"chapters\"")
+    // AO3's CDN keeps a download for minutes after a new chapter is posted. A different
+    // `updated_at` each second (as AO3's own links carry) always gets a fresh copy.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    page(&format!("{}/downloads/{id}/fander.html?updated_at={now}", site.downloads), ao3_cookie, "id=\"chapters\"")
         .with_context(|| format!("Couldn't get work {id} from {}. If it is restricted to logged-in users, log in to AO3 in Settings", site.name))
 }
 

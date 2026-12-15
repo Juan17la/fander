@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="google-site-verification" content="EJHL9kuagbQAfdkhLaUI1e344n2e8ULcpAy5Aib7N40" />
 <title>Fander: a free fanfiction reader that reads to you</title>
-<meta name="description" content="Fander is a free fanfiction reader for Windows, Linux, macOS and Android. Search AO3, Wattpad and SquidgeWorld, read at night without the glare, and let natural offline voices read to you. No account.">
+<meta name="description" content="Fander is a free fanfiction reader for Windows, Linux, macOS and Android. Search AO3 and Wattpad, read at night without the glare, and let natural offline voices read to you. No account.">
 <meta name="keywords" content="Fander, fanfiction reader, fanfic reader, AO3 reader, AO3 downloader, Archive of Our Own, FanFiction.net, EPUB reader, text to speech, read aloud, offline TTS, audiobook, ebook reader">
 <meta name="author" content="Juan17la">
 <meta name="application-name" content="Fander">
@@ -42,7 +42,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Fander",
-  "description": "A free, local-first fanfiction and ebook reader with offline neural read-aloud voices. Searches and downloads from Archive of Our Own, SquidgeWorld and Wattpad. No account and no server.",
+  "description": "A free, local-first fanfiction and ebook reader with offline neural read-aloud voices. Searches Archive of Our Own and Wattpad, and downloads from those, SquidgeWorld, FanFiction.net and more by link. No account and no server.",
   "url": "https://juan17la.github.io/fander/",
   "image": "https://juan17la.github.io/fander/assets/icon-512.png",
   "screenshot": "https://juan17la.github.io/fander/assets/og.jpg",
@@ -55,8 +55,11 @@
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "author": { "@type": "Person", "name": "Juan Diego López Arias", "url": "https://github.com/Juan17la" },
   "featureList": [
-    "Search Archive of Our Own, SquidgeWorld and Wattpad at once",
-    "Download from FanFiction.net and other sites by link",
+    "Search Archive of Our Own and Wattpad at once, with AO3's own tags, filters and author pages",
+    "Download whole AO3 collections, series and bookmarks or Wattpad reading lists into groups",
+    "Download from SquidgeWorld, FanFiction.net and other sites by link",
+    "Generated covers in the colors and drawings of your fandom",
+    "Scroll, pages or two pages side by side, on computer, phone and tablet",
     "Offline neural read-aloud with 54 voices in 9 languages",
     "Offline chapter translation between English, Spanish, Portuguese and French",
     "Adjustable fonts, line spacing, width and page colors",
@@ -83,7 +86,7 @@
     <div class="pitch">
       <h1>One link before bed. Forty chapters later, it is reading to you.</h1>
       <p class="lede">Fander is a free fanfiction reader for Windows, Linux, macOS and Android. Paste a story’s link, read it in the dark without the glare, or close your eyes and listen.</p>
-      <p class="get"><a class="btn big" id="get" href="#download">Download Fander</a> <span class="fine" id="get-note">Version <span data-version>0.3.0</span>, free, no account</span> <a class="hear" href="#listen">Hear it read first</a></p>
+      <p class="get"><a class="btn big" id="get" href="#download">Download Fander</a> <span class="fine" id="get-note">Version <span data-version>0.6.0</span>, free, no account</span> <a class="hear" href="#listen">Hear it read first</a></p>
     </div>
     <figure class="paste">
       <div class="field-in"><svg viewBox="0 0 256 256" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"/></svg>archiveofourown.org/works/…</div>
@@ -103,8 +106,8 @@
   <section class="field peri find" id="find" data-minutes="1325">
     <div class="say">
       <h2>No link yet? Say what you are in the mood for.</h2>
-      <p>Search three sites at once by fandom, relationship, character or tag, and add what you like with one tap. FanFiction.net only lets people search in a browser, so Fander opens it there with your words filled in.</p>
-      <p>Already have a link from FanFiction.net, SpaceBattles, Sufficient Velocity, Royal Road or FictionPress? Paste it and Fander fetches the story.</p>
+      <p>Search Archive of Our Own and Wattpad at once by fandom, relationship, character or tag, using AO3’s own tag names, and add what you like with one tap. Leave out the tags you never want, filter by language and length, and open any writer’s page to see everything they have written.</p>
+      <p>Found a whole collection, series, bookmarks page or reading list? Fander downloads it into a group, one story at a time, kind to the site. Already have a link from SquidgeWorld, FanFiction.net, SpaceBattles, Sufficient Velocity, Royal Road or FictionPress? Paste it and Fander fetches the story.</p>
     </div>
     <p class="clock one"><time datetime="22:05">10:05</time></p>
     <div class="query">
@@ -117,7 +120,6 @@
       <p class="q" id="q-site">Websites</p>
       <div class="chips sites" role="group" aria-labelledby="q-site">
         <button type="button" aria-pressed="true" data-site="Archive of Our Own">Archive of Our Own</button>
-        <button type="button" aria-pressed="true" data-site="SquidgeWorld">SquidgeWorld</button>
         <button type="button" aria-pressed="true" data-site="Wattpad">Wattpad</button>
       </div>
     </div>
@@ -125,10 +127,10 @@
       <ul class="works">
         <li data-site="Archive of Our Own" data-tags="Found Family, Slow Burn"><span class="spine" style="--a:#EBA6E6;--b:#6B2E3A"></span><span class="w"><b>The Long Way Back</b><span>marrowlight, Naruto. Found Family, Slow Burn</span></span><span class="m">Archive of Our Own<span class="dot">, </span><br>40 chapters, 212k words</span></li>
         <li data-site="Wattpad" data-tags="Found Family, Friendship"><span class="spine" style="--a:#A9E9C6;--b:#2E5A41"></span><span class="w"><b>Salt in the Wiring</b><span>corvidhours, My Hero Academia. Found Family, Friendship</span></span><span class="m">Wattpad<span class="dot">, </span><br>33 chapters, 188k words</span></li>
-        <li data-site="SquidgeWorld" data-tags="Slow Burn, Found Family"><span class="spine" style="--a:#EBDCA6;--b:#566B2E"></span><span class="w"><b>Nine Lanterns</b><span>inkandtide, Avatar: The Last Airbender. Slow Burn, Found Family</span></span><span class="m">SquidgeWorld<span class="dot">, </span><br>18 chapters, 96k words</span></li>
+        <li data-site="Archive of Our Own" data-tags="Slow Burn, Found Family"><span class="spine" style="--a:#EBDCA6;--b:#566B2E"></span><span class="w"><b>Nine Lanterns</b><span>inkandtide, Avatar: The Last Airbender. Slow Burn, Found Family</span></span><span class="m">Archive of Our Own<span class="dot">, </span><br>18 chapters, 96k words</span></li>
         <li data-site="Archive of Our Own" data-tags="Slow Burn, Humor" hidden><span class="spine" style="--a:#A6E9EB;--b:#2E516B"></span><span class="w"><b>The Understudy</b><span>paperlarks, Miraculous Ladybug. Slow Burn, Humor</span></span><span class="m">Archive of Our Own<span class="dot">, </span><br>9 chapters, 31k words</span></li>
         <li data-site="Wattpad" data-tags="Humor, Friendship" hidden><span class="spine" style="--a:#EBB9A6;--b:#6B3E2E"></span><span class="w"><b>Second Breakfast Club</b><span>oldtoby, The Lord of the Rings. Humor, Friendship</span></span><span class="m">Wattpad<span class="dot">, </span><br>7 chapters, 22k words</span></li>
-        <li data-site="SquidgeWorld" data-tags="Slow Burn, Hurt/Comfort" hidden><span class="spine" style="--a:#B7A6EB;--b:#3E2E6B"></span><span class="w"><b>Every Door but One</b><span>mothwing, The Magnus Archives. Slow Burn, Hurt/Comfort</span></span><span class="m">SquidgeWorld<span class="dot">, </span><br>14 chapters, 78k words</span></li>
+        <li data-site="Wattpad" data-tags="Slow Burn, Hurt/Comfort" hidden><span class="spine" style="--a:#B7A6EB;--b:#3E2E6B"></span><span class="w"><b>Every Door but One</b><span>mothwing, The Magnus Archives. Slow Burn, Hurt/Comfort</span></span><span class="m">Wattpad<span class="dot">, </span><br>14 chapters, 78k words</span></li>
         <li data-site="Archive of Our Own" data-tags="Humor, Rescue Mission" hidden><span class="spine" style="--a:#A6BCEB;--b:#2E3F6B"></span><span class="w"><b>Orbital Decay</b><span>halfpastvega, Star Trek. Humor, Rescue Mission</span></span><span class="m">Archive of Our Own<span class="dot">, </span><br>12 chapters, 58k words</span></li>
       </ul>
       <p class="none" data-none hidden>None of the samples match. Pick another tag or website.</p>
@@ -153,7 +155,7 @@
         </div></fieldset>
         <label class="range">Text size<input type="range" name="size" min="16" max="30" value="21"></label>
       </form>
-      <p>Four reading fonts, spacing and width too. Scroll the chapter or turn pages. It stays how you set it.</p>
+      <p>Four reading fonts, spacing and width too. Scroll the chapter, scroll through chapters, turn pages, or see two pages side by side on a wide screen or a phone turned sideways. Every page ends on a whole line, and it all stays how you set it.</p>
     </div>
   </section>
 
@@ -162,7 +164,7 @@
       <p class="clock one"><time datetime="00:50">12:50</time></p>
       <div>
         <h2>Put the phone down. Keep the story.</h2>
-        <p>54 voices in 9 languages, made on your own device. After one download of about 130 MB they need no connection, and they carry on into the next chapter by themselves.</p>
+        <p>54 voices in 9 languages, made on your own device. After one download of about 130 MB they need no connection, and they carry on into the next chapter by themselves. Double-click a sentence, or long-press it on the phone, to start from there.</p>
       </div>
     </div>
     <div class="stage">
@@ -191,7 +193,8 @@
     <div class="say">
       <h2>Chapter 13 is where you left it.</h2>
       <p>Start on the laptop, carry on from the phone. Fander syncs stories and your place in them over your own Wi-Fi, with no account in between.</p>
-      <p>It also keeps count, if you like that sort of thing: your hours, your streaks, your most-read ships, and a Rewind every January.</p>
+      <p>Stories you are following are one tap from an update: Fander tells you how many new chapters came in, and a story you had finished comes back to Continue reading. Collections, series and reading lists arrive as groups you can name, search and filter.</p>
+      <p>A story with no cover gets one drawn from its fandom: kunai for Naruto, a summoning circle for High School DxD, hero marks for My Hero Academia, and more. It also keeps count, if you like that sort of thing: your hours, your streaks, your most-read ships, and a Rewind every January.</p>
     </div>
     <figure class="shot"><figcaption>Sample stories</figcaption><picture><source media="(max-width: 36rem) and (prefers-color-scheme: dark)" srcset="assets/screenshots/d-continue.webp" width="615" height="650"><source media="(max-width: 36rem)" srcset="assets/screenshots/l-continue.webp" width="615" height="650"><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/d-library.webp"><img src="assets/screenshots/l-library.webp" width="1240" height="840" loading="lazy" alt="The Fander library on a computer: The Long Way Back waiting at chapter 13 of 40, with a Resume button, above a shelf of sample stories"></picture></figure>
   </section>
@@ -199,14 +202,14 @@
   <section class="field ink get-it" id="download">
     <div class="say">
       <h2>Get it before tonight.</h2>
-      <p>Version <span data-version>0.3.0</span>, released <time data-released datetime="2026-12-09">December 9, 2026</time>. Free, with the <a href="https://github.com/Juan17la/fander">source code</a> in the open.</p>
+      <p>Version <span data-version>0.6.0</span>, released <time data-released datetime="2026-12-14">December 14, 2026</time>. Free, with the <a href="https://github.com/Juan17la/fander">source code</a> in the open.</p>
       <p id="ios" hidden>Fander is not on iPhone or iPad yet. Open this page on a computer or an Android phone to get it.</p>
     </div>
     <ul class="systems">
       <li class="os" data-platform="windows">
         <h3>Windows</h3>
         <p class="os-needs">Windows 10 and 11, 64-bit</p>
-        <a class="btn" data-download="windows" href="https://github.com/Juan17la/fander/releases/download/v0.3.0/fander-v0.3.0-windows-x64.exe">Download for Windows</a>
+        <a class="btn" data-download="windows" href="https://github.com/Juan17la/fander/releases/download/v0.6.0/fander-v0.6.0-windows-x64.exe">Download for Windows</a>
         <p class="os-size"><span data-size="windows">46 MB</span> .exe</p>
         <details>
           <summary>First time opening it</summary>
@@ -219,7 +222,7 @@
       <li class="os" data-platform="macos">
         <h3>macOS</h3>
         <p class="os-needs">Apple Silicon and Intel</p>
-        <a class="btn" data-download="macos" href="https://github.com/Juan17la/fander/releases/download/v0.3.0/fander-v0.3.0-macos-universal.dmg">Download for macOS</a>
+        <a class="btn" data-download="macos" href="https://github.com/Juan17la/fander/releases/download/v0.6.0/fander-v0.6.0-macos-universal.dmg">Download for macOS</a>
         <p class="os-size"><span data-size="macos">37 MB</span> .dmg</p>
         <details>
           <summary>First time opening it</summary>
@@ -232,7 +235,7 @@
       <li class="os" data-platform="linux">
         <h3>Linux</h3>
         <p class="os-needs">x86-64, X11 and Wayland</p>
-        <a class="btn" data-download="linux" href="https://github.com/Juan17la/fander/releases/download/v0.3.0/fander-v0.3.0-linux-x86_64.AppImage">Download for Linux</a>
+        <a class="btn" data-download="linux" href="https://github.com/Juan17la/fander/releases/download/v0.6.0/fander-v0.6.0-linux-x86_64.AppImage">Download for Linux</a>
         <p class="os-size"><span data-size="linux">23 MB</span> .AppImage</p>
         <details>
           <summary>First time opening it</summary>
@@ -245,7 +248,7 @@
       <li class="os" data-platform="android">
         <h3>Android</h3>
         <p class="os-needs">Android 8.0 and newer, 64-bit</p>
-        <a class="btn" data-download="android" href="https://github.com/Juan17la/fander/releases/download/v0.3.0/fander-v0.3.0-android-arm64.apk">Download for Android</a>
+        <a class="btn" data-download="android" href="https://github.com/Juan17la/fander/releases/download/v0.6.0/fander-v0.6.0-android-arm64.apk">Download for Android</a>
         <p class="os-size"><span data-size="android">59 MB</span> .apk</p>
         <details>
           <summary>First time opening it</summary>
@@ -260,10 +263,15 @@
   </section>
 
   <section class="field paper news">
-    <h2>New in <span data-version>0.3.0</span></h2>
-    <ul data-news><li><h3>Find stories</h3><p>Search Archive of Our Own from inside the app by words, fandom and tags, with rating, complete-only and sort filters.</p></li>
-<li><h3>Wi-Fi sync between computer and phone</h3><p>On the computer, Settings > Sync with your phone > Start shows a code; enter it on the phone in Settings > Sync with computer.</p></li>
-<li><h3>Your reading and Rewind</h3><p>The app counts the time you spend reading each story (while you scroll or listen; it stops after 5 idle minutes).</p></li></ul>
+    <h2>New in <span data-version>0.6.0</span></h2>
+    <ul data-news><li><h3>Covers that look like your fandom</h3><p>A story without a cover image gets one in its fandom's color with a drawing from it: kunai and shuriken for Naruto, a summoning circle for High School DxD, hero marks for My Hero Academia, and seventeen more fandoms.</p></li>
+<li><h3>Lists and groups</h3><p>Open an AO3 collection, series or bookmarks page, or a Wattpad reading list, from Find and download all of it into a group, one story at a time with a pause so the site is not hammered.</p></li>
+<li><h3>Author pages</h3><p>Tap a writer's name on any story to see every work they have on AO3 or Wattpad, newest first.</p></li>
+<li><h3>Find, tidied up</h3><p>Result cards are compact, with the cover, title, author, fandom, kudos, hits and last update.</p></li>
+<li><h3>Log in to AO3 with your name and password</h3><p>For works only members can see.</p></li>
+<li><h3>Four ways to read</h3><p>Scroll, Scroll through chapters, Pages and Two pages side by side, on the computer and on the phone and tablet (turn the phone sideways).</p></li>
+<li><h3>A calmer reader</h3><p>The bars float over the text and fade after a few seconds.</p></li>
+<li><h3>Update checks you can ask for</h3><p>Settings > About > Check for updates, on the computer and the phone.</p></li></ul>
   </section>
 
   <section class="field paper faq" id="faq">
@@ -272,7 +280,9 @@
       <details><summary>Is it really free?</summary><p>Yes. No account, no subscription, no ads, and anyone can read the source code.</p></details>
       <details><summary>What does it send, and where?</summary><p>Fander collects nothing. Your device talks to the story site itself, or to FicHub for FanFiction.net and some others. Your library, your place and the read-aloud stay on your device, and syncing goes over your own Wi-Fi. The voices come from GitHub and translation languages from Hugging Face, each downloaded once, if you want them.</p></details>
       <details><summary>What works without a connection?</summary><p>Reading, listening and translating. You need to be online to get a story, and once for the voices (about 130 MB) and for each translation language (about 300 MB).</p></details>
-      <details><summary>Can I read works that need an AO3 login?</summary><p>Yes, if you add your own AO3 session in Settings. You can also bring in EPUB, HTML and TXT files you already have.</p></details>
+      <details><summary>Can I read works that need an AO3 login?</summary><p>Yes. Log in with your AO3 name and password in Settings, under Accounts. The password goes only to AO3 and is never kept; Fander keeps just the session. You can also bring in EPUB, HTML, TXT and Markdown files you already have.</p></details>
+      <details><summary>How do I know a story has new chapters?</summary><p>Open it and press Update, or select several stories in the library and choose Check for new chapters. Fander says how many came in, or that there are none, and keeps your place. Fander itself checks for a new version when it starts and every 12 hours after; Settings, About has a Check for updates button.</p></details>
+      <details><summary>Can I add a cover for my fandom?</summary><p>Yes. The drawings live in the <a href="https://github.com/Juan17la/fander/tree/main/covers">covers folder</a> of the source: one folder per fandom with a small file naming it and its color, and one or more SVG drawings. The README there explains how.</p></details>
     </div>
   </section>
 
