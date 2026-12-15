@@ -19,7 +19,7 @@ impl Fander {
     pub(crate) fn toggle_language(&mut self, code: &'static str, cx: &mut Context<Self>) {
         let on = self.prefs.languages.iter().any(|l| l == code);
         if on && self.prefs.languages.len() == 1 {
-            return self.notify_user("Keep at least one language.", false, cx);
+            return self.notify_user("Keep at least one language.", Tone::Warn, cx);
         }
         self.update_prefs(cx, |p| {
             if on {
@@ -39,7 +39,7 @@ impl Fander {
             return then(self, cx);
         }
         if self.tr_installing.lock().unwrap().is_some() {
-            return self.notify_user("A translation is still downloading…", false, cx);
+            return self.notify_user("A translation is still downloading…", Tone::Warn, cx);
         }
         *self.tr_installing.lock().unwrap() = Some((code, 0));
         let progress = self.tr_installing.clone();
@@ -59,10 +59,10 @@ impl Fander {
                 .await;
             this.update(cx, |this, cx| match res {
                 Ok(()) => {
-                    this.notify_user(format!("Translation into {} installed.", lang_name(code)), false, cx);
+                    this.notify_user(format!("Translation into {} installed.", lang_name(code)), Tone::Success, cx);
                     then(this, cx);
                 }
-                Err(e) => this.notify_user(format!("Translation download failed: {e:#}"), true, cx),
+                Err(e) => this.notify_user(format!("Translation download failed: {e:#}"), Tone::Error, cx),
             })
             .ok();
         })
@@ -78,8 +78,8 @@ impl Fander {
                 this.set_translation(None, cx);
                 this.translator.unload();
                 match translate::remove_model(code) {
-                    Ok(()) => this.notify_user("Translation removed.", false, cx),
-                    Err(e) => this.notify_user(format!("Could not remove it: {e:#}"), true, cx),
+                    Ok(()) => this.notify_user("Translation removed.", Tone::Success, cx),
+                    Err(e) => this.notify_user(format!("Could not remove it: {e:#}"), Tone::Error, cx),
                 }
             },
             cx,

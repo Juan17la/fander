@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "fander-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",
@@ -2313,6 +2313,7 @@ dependencies = [
  "candle-transformers",
  "dirs 6.0.0",
  "ego-tree",
+ "libc",
  "rodio",
  "roxmltree 0.20.0",
  "rusqlite",
@@ -2329,10 +2330,11 @@ dependencies = [
 
 [[package]]
 name = "fander-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "fander-core",
+ "futures",
  "gpui",
  "raw-window-handle",
  "souvlaki",
@@ -5879,7 +5881,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_fander"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "fander-core",

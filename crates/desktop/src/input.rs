@@ -40,6 +40,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct Submit;
+/// The user edited the text (not `set_text`).
+pub struct Changed;
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -59,6 +61,7 @@ pub struct TextInput {
 }
 
 impl EventEmitter<Submit> for TextInput {}
+impl EventEmitter<Changed> for TextInput {}
 
 impl TextInput {
     pub fn new(placeholder: &str, cx: &mut Context<Self>) -> Self {
@@ -81,6 +84,16 @@ impl TextInput {
     pub fn masked(mut self) -> Self {
         self.masked = true;
         self
+    }
+
+    /// Shows or hides what is typed (a password's eye button).
+    pub fn set_masked(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.masked = on;
+        cx.notify();
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
     }
 
     pub fn pill(mut self) -> Self {
@@ -366,6 +379,7 @@ impl EntityInputHandler for TextInput {
         self.content = (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.marked_range.take();
+        cx.emit(Changed);
         cx.notify();
     }
 
@@ -592,7 +606,8 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .h(px(48.))
+            // The pill search sits in toolbars next to 40-px buttons; form fields stay 48.
+            .h(px(if self.pill { 40. } else { 48. }))
             .px_4()
             .gap_3()
             .map(|d| {

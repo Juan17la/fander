@@ -3,7 +3,7 @@
 //! Text offsets sent to Dart are UTF-16 code units (what Dart strings index by), not bytes.
 
 use crate::frb_generated::StreamSink;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use fander_core::{book, library, paths, source, translate, tts};
 use flutter_rust_bridge::frb;
 use std::path::PathBuf;
@@ -59,6 +59,10 @@ pub struct BookEntry {
     pub chapter: i64,
     pub block: i64,
     pub progress: f64,
+    /// Kudos/votes and hits/reads when downloaded (0 if unknown), and the site's cover image link (empty: generated cover).
+    pub likes: i64,
+    pub reads: i64,
+    pub cover: String,
 }
 
 pub fn list_books() -> Result<Vec<BookEntry>> {
@@ -83,6 +87,9 @@ pub fn list_books() -> Result<Vec<BookEntry>> {
                 chapter: e.chapter,
                 block: e.block,
                 progress: e.progress,
+                likes: e.meta.likes,
+                reads: e.meta.reads,
+                cover: e.meta.cover,
             })
             .collect())
     })
@@ -104,8 +111,62 @@ pub fn set_setting(key: String, value: String) -> Result<()> {
     with_lib(|lib| lib.set_setting(&key, &value))
 }
 
+/// Logs in to AO3 with the name (or email) and password the user typed, and keeps the session
+/// (never the password) for searches and downloads. Returns the user name.
+pub fn log_in_ao3(login: String, password: String) -> Result<String> {
+    let (user, cookie) = source::ao3_login(&login, &password)?;
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", &cookie)?;
+        lib.set_setting("ao3_user", &user)
+    })?;
+    Ok(user)
+}
+
+/// Forgets the AO3 session on this device.
+pub fn log_out_ao3() -> Result<()> {
+    with_lib(|lib| {
+        lib.set_setting("ao3_cookie", "")?;
+        lib.set_setting("ao3_user", "")
+    })
+}
+
 fn ao3_cookie() -> Option<String> {
     with_lib(|lib| Ok(lib.setting("ao3_cookie"))).ok().flatten().filter(|c| !c.trim().is_empty())
+}
+
+/// Leaves kudos on an AO3 work (`url` is the book's source link) as the logged-in user. False: already left.
+pub fn ao3_kudos(url: String) -> Result<bool> {
+    source::ao3_kudos(&url, &ao3_cookie().unwrap_or_default())
+}
+
+/// Bookmarks an AO3 work on the user's account.
+pub fn ao3_bookmark(url: String, notes: String, private: bool) -> Result<()> {
+    source::ao3_bookmark(&url, &ao3_cookie().unwrap_or_default(), &notes, private)
+}
+
+/// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
+pub fn ao3_comment(url: String, chapter: u32, text: String) -> Result<()> {
+    source::ao3_comment(&url, chapter as usize, &ao3_cookie().unwrap_or_default(), &text)
+}
+
+/// One comment on an AO3 work: author, "Chapter 3" (empty for one-chapter works), "15 Nov 2018", plain text.
+pub struct CommentInfo {
+    pub author: String,
+    pub chapter: String,
+    pub date: String,
+    pub text: String,
+}
+
+pub struct CommentsPage {
+    pub comments: Vec<CommentInfo>,
+    pub has_more: bool,
+}
+
+/// One page (1-based) of an AO3 work's comments, replies left out.
+pub fn ao3_comments(url: String, page: u32) -> Result<CommentsPage> {
+    let (list, has_more) = source::ao3_comments(&url, page, ao3_cookie().as_deref())?;
+    let comments = list.into_iter().map(|c| CommentInfo { author: c.author, chapter: c.chapter, date: c.date, text: c.text }).collect();
+    Ok(CommentsPage { comments, has_more })
 }
 
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
@@ -140,8 +201,23 @@ pub struct StoryPreview {
     pub words: i64,
     pub chapters: String,
     pub status: String,
+    /// Kudos or votes, hits or reads, and the last update ("YYYY-MM-DD"); 0 or empty if unknown.
+    pub likes: i64,
+    pub reads: i64,
+    pub updated: String,
+    /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
+    pub facts: Vec<String>,
+    /// Cover image link (Wattpad); empty means a generated cover.
+    pub cover: String,
     /// Id of the copy already in the library, if any (downloading updates it).
     pub existing_id: Option<i64>,
+}
+
+/// The story link in what was typed or pasted into the search box, if it is one ("https://" added
+/// when missing); anything else is a search.
+#[frb(sync)]
+pub fn as_link(text: String) -> Option<String> {
+    source::as_link(&text)
 }
 
 pub fn look_up(url: String) -> Result<Lookup> {
@@ -161,6 +237,11 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
         words: i.words as i64,
         chapters: i.chapters.clone(),
         status: i.status.clone(),
+        likes: i.likes as i64,
+        reads: i.reads as i64,
+        updated: i.updated.clone(),
+        facts: i.facts(),
+        cover: i.cover.clone(),
         existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
     }
 }
@@ -170,14 +251,10 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
 /// A website that can be searched.
 pub struct SiteInfo {
     pub name: String,
-    /// What to expect from it, in one sentence.
-    pub note: String,
-    /// False: it refuses apps, so open `search_url` in the browser instead of `search_site`.
-    pub in_app: bool,
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: "_score", "kudos_count",
-/// "revised_at" or "word_count". Relationships, characters and tags are comma-separated.
+/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
+/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
 pub struct SearchQuery {
     pub words: String,
     pub fandom: String,
@@ -187,6 +264,14 @@ pub struct SearchQuery {
     pub rating: String,
     pub complete_only: bool,
     pub sort: String,
+    /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
+    /// `search_crossovers`; authors and summary words to hide (comma-separated).
+    pub exclude: String,
+    pub language: String,
+    pub length: String,
+    pub crossover: String,
+    pub hide_authors: String,
+    pub hide_words: String,
 }
 
 pub struct SearchResults {
@@ -194,11 +279,37 @@ pub struct SearchResults {
     pub works: Vec<StoryPreview>,
     pub total: i64,
     pub has_more: bool,
+    /// Works on this page the user's own filters hid.
+    pub hidden: i64,
 }
 
 #[frb(sync)]
 pub fn search_sites() -> Vec<SiteInfo> {
-    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into(), note: s.note().into(), in_app: s.in_app() }).collect()
+    source::SearchSite::ALL.iter().map(|s| SiteInfo { name: s.name().into() }).collect()
+}
+
+/// Languages a search can ask for: (label, code).
+#[frb(sync)]
+pub fn search_languages() -> Vec<(String, String)> {
+    source::LANGUAGES.iter().map(|(l, c, _)| (l.to_string(), c.to_string())).collect()
+}
+
+/// Lengths a search can ask for: (label, range).
+#[frb(sync)]
+pub fn search_lengths() -> Vec<(String, String)> {
+    source::LENGTHS.iter().map(|(l, r)| (l.to_string(), r.to_string())).collect()
+}
+
+/// AO3's crossover choices: (label, value).
+#[frb(sync)]
+pub fn search_crossovers() -> Vec<(String, String)> {
+    source::CROSSOVERS.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+/// How results can be ordered: (label, sort column). Only AO3 sorts on its side.
+#[frb(sync)]
+pub fn search_sorts() -> Vec<(String, String)> {
+    source::SORTS.iter().map(|(l, c)| (l.to_string(), c.to_string())).collect()
 }
 
 fn site_named(name: &str) -> Result<source::SearchSite> {
@@ -206,20 +317,199 @@ fn site_named(name: &str) -> Result<source::SearchSite> {
 }
 
 fn to_search(q: SearchQuery) -> source::Search {
-    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort } = q;
-    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort }
+    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words } = q;
+    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words }
 }
 
 /// One page (1-based) of results from the site with this name.
 pub fn search_site(site: String, query: SearchQuery, page: u32) -> Result<SearchResults> {
     let r = source::search(site_named(&site)?, &to_search(query), page, ao3_cookie().as_deref())?;
-    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more })
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: r.hidden as i64 })
+}
+
+/// One page (1-based) of one author's works on the site with this name, newest first. `author` is
+/// one name as a result shows it (results with several list them comma-separated).
+pub fn author_works(site: String, author: String, page: u32) -> Result<SearchResults> {
+    let r = source::author_works(site_named(&site)?, &author, page, ao3_cookie().as_deref())?;
+    Ok(SearchResults { works: r.works.iter().map(preview_of).collect(), total: r.total as i64, has_more: r.has_more, hidden: 0 })
+}
+
+// ---------- lists (AO3 collections, series, bookmarks; Wattpad reading lists) ----------
+
+/// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
+/// "Bookmarks", "Reading list").
+pub struct ListLink {
+    pub url: String,
+    pub site: String,
+    pub kind: String,
+}
+
+/// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
+#[frb(sync)]
+pub fn as_list(text: String) -> Option<ListLink> {
+    let l = source::ListRef::parse(&source::as_link(&text)?)?;
+    Some(ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+}
+
+pub struct ListResults {
+    pub name: String,
+    pub owner: String,
+    pub works: Vec<StoryPreview>,
+    pub total: i64,
+    pub has_more: bool,
+}
+
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+pub fn list_works(url: String, page: u32) -> Result<ListResults> {
+    let list = source::ListRef::parse(&url).context("not a list link")?;
+    let p = source::list_works(&list, page, ao3_cookie().as_deref())?;
+    Ok(ListResults { name: p.name, owner: p.owner, works: p.page.works.iter().map(preview_of).collect(), total: p.page.total as i64, has_more: p.page.has_more })
+}
+
+/// A list found by a search or on an author page.
+pub struct ListHit {
+    pub url: String,
+    pub site: String,
+    pub kind: String,
+    pub name: String,
+    pub owner: String,
+    pub works: i64,
+}
+
+fn hit_of(l: source::ListSummary) -> ListHit {
+    ListHit { url: l.list.url(), site: l.list.site().name().into(), kind: l.list.kind().into(), name: l.name, owner: l.owner, works: l.works as i64 }
+}
+
+pub struct ListHits {
+    pub lists: Vec<ListHit>,
+    /// The search page to go on from with Load more; None when there are no more.
+    pub next_page: Option<u32>,
+}
+
+/// An AO3 collection search; empty fields mean any.
+pub struct CollectionQuery {
+    pub words: String,
+    pub fandom: String,
+    /// A value of `collection_sorts`; empty sorts by most works.
+    pub sort: String,
+    /// A value of `collection_challenges`.
+    pub challenge: String,
+    /// "true" closed, "false" open.
+    pub closed: String,
+    /// "true" several fandoms, "false" one.
+    pub multifandom: String,
+}
+
+#[frb(sync)]
+pub fn collection_sorts() -> Vec<(String, String)> {
+    source::COLLECTION_SORTS.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+#[frb(sync)]
+pub fn collection_challenges() -> Vec<(String, String)> {
+    source::CHALLENGES.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+/// AO3 collections with works matching `query`, from search page `page` (1 to start). Asks a few
+/// pages, a second apart, until it has about 20, so a load can take several seconds.
+pub fn search_collections(query: CollectionQuery, page: u32) -> Result<ListHits> {
+    let q = source::CollectionSearch {
+        words: query.words,
+        fandom: query.fandom,
+        sort: query.sort,
+        challenge: query.challenge,
+        closed: query.closed,
+        multifandom: query.multifandom,
+    };
+    let (lists, next_page) = source::search_collections(&q, page, ao3_cookie().as_deref())?;
+    Ok(ListHits { lists: lists.into_iter().map(hit_of).collect(), next_page })
+}
+
+/// One author's own lists: their AO3 series, or Wattpad reading lists.
+pub fn author_lists(site: String, author: String) -> Result<Vec<ListHit>> {
+    Ok(source::author_lists(site_named(&site)?, &author, ao3_cookie().as_deref())?.into_iter().map(hit_of).collect())
+}
+
+// ---------- groups ----------
+
+pub struct GroupEntry {
+    pub id: i64,
+    pub name: String,
+    /// The list's link for a downloaded list; None for one the user made.
+    pub source_url: Option<String>,
+    /// Book ids (i32, since Dart reads 64-bit lists as BigInts).
+    pub books: Vec<i32>,
+}
+
+pub fn list_groups() -> Result<Vec<GroupEntry>> {
+    with_lib(|lib| Ok(lib.groups()?.into_iter().map(|g| GroupEntry { id: g.id, name: g.name, source_url: g.source_url, books: g.books.into_iter().map(|b| b as i32).collect() }).collect()))
+}
+
+/// A new group; for a downloaded list (`source_url`), the group it already has.
+pub fn create_group(name: String, source_url: Option<String>) -> Result<i64> {
+    with_lib(|lib| lib.create_group(&name, source_url.as_deref()))
+}
+
+pub fn rename_group(id: i64, name: String) -> Result<()> {
+    with_lib(|lib| lib.rename_group(id, &name))
+}
+
+/// Deletes the group; its stories stay in the library.
+pub fn delete_group(id: i64) -> Result<()> {
+    with_lib(|lib| lib.delete_group(id))
+}
+
+pub fn add_to_group(group: i64, book: i64) -> Result<()> {
+    with_lib(|lib| lib.add_to_group(group, book))
+}
+
+pub fn remove_from_group(group: i64, book: i64) -> Result<()> {
+    with_lib(|lib| lib.remove_from_group(group, book))
 }
 
 /// The same search on the site itself, for the browser.
 #[frb(sync)]
 pub fn search_url(site: String, query: SearchQuery) -> Result<String> {
     Ok(site_named(&site)?.url(&to_search(query)))
+}
+
+fn tag_kind(kind: &str) -> Result<source::TagKind> {
+    use source::TagKind::*;
+    Ok(match kind {
+        "fandom" => Fandom,
+        "relationship" => Relationship,
+        "character" => Character,
+        "freeform" => Freeform,
+        "any" => Any,
+        _ => bail!("unknown tag kind {kind}"),
+    })
+}
+
+/// AO3's own tag names for `term` (`kind`: "fandom", "relationship", "character", "freeform" or "any").
+/// `fandoms` (comma-separated) narrows relationships and characters. Can take seconds when AO3 is busy.
+pub fn suggest_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    source::suggest_tags(tag_kind(&kind)?, &term, &fandoms)
+}
+
+/// The picked fandoms' most-used tags on AO3, most first: (name, works using it).
+pub struct FandomTags {
+    pub relationships: Vec<(String, i64)>,
+    pub characters: Vec<(String, i64)>,
+    pub freeforms: Vec<(String, i64)>,
+}
+
+/// What AO3's own filters list as the top tags of `fandoms` (comma-separated). Can take seconds
+/// when AO3 is busy; kept on disk, so instant the next time.
+pub fn popular_tags(fandoms: String) -> Result<FandomTags> {
+    let p = source::popular_tags(&fandoms, ao3_cookie().as_deref())?;
+    let list = |l: Vec<(String, u64)>| l.into_iter().map(|(n, c)| (n, c as i64)).collect();
+    Ok(FandomTags { relationships: list(p.relationships), characters: list(p.characters), freeforms: list(p.freeforms) })
+}
+
+/// Instant suggestions from earlier answers, to show while `suggest_tags` asks AO3.
+#[frb(sync)]
+pub fn known_tags(kind: String, term: String, fandoms: String) -> Result<Vec<String>> {
+    Ok(source::known_tags(tag_kind(&kind)?, &term, &fandoms))
 }
 
 impl Lookup {
@@ -687,6 +977,11 @@ pub fn reading_slides(year: i32, rewind: bool) -> Result<Vec<Slide>> {
         .collect())
 }
 
+/// Last year's Rewind, playable from Your reading all of January.
+pub fn rewind_year() -> Result<Option<i32>> {
+    with_lib(|lib| lib.rewind_year())
+}
+
 /// Last year's Rewind, to show once in January.
 pub fn rewind_due() -> Result<Option<i32>> {
     with_lib(|lib| lib.rewind_due())
@@ -694,4 +989,19 @@ pub fn rewind_due() -> Result<Option<i32>> {
 
 pub fn mark_rewind_seen(year: i32) -> Result<()> {
     with_lib(|lib| lib.mark_rewind_seen(year))
+}
+
+/// A generated cover's drawing and colors for a story (the art lives in the repo's covers/ folder).
+pub struct CoverArtView {
+    /// SVG, viewBox 0 0 170 221 (the cover above its author band), drawn in one ink; empty if none.
+    pub svg: String,
+    /// Hue in degrees and lightness 0..1 for the cover's two tones.
+    pub hue: f32,
+    pub shade: f32,
+}
+
+#[frb(sync)]
+pub fn cover_art(fandom: String, title: String) -> CoverArtView {
+    let a = fander_core::covers::cover_art(&fandom, &title);
+    CoverArtView { svg: a.svg.to_string(), hue: a.hue, shade: a.shade }
 }

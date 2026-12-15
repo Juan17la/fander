@@ -29,6 +29,11 @@ void main() {
     expect(parseHex('zzzzzz'), isNull);
     expect(coverColors('abc'), coverColors('abc'));
   });
+  test('book covers: same hash as desktop', () {
+    expect(seedHash('abc'), 0x1A47E90B); // FNV-1a, as desktop seed_hash
+    expect(ratingHue('Explicit'), 0.985);
+    expect(ratingHue('Not Rated'), isNull);
+  });
   test('default seeds resolve to the colors in DESIGN.md (parity with desktop)', () {
     String hex(Color c) => c.toARGB32().toRadixString(16).substring(2).toUpperCase();
     final light = Palette.from(Prefs()..appTheme = AppTheme.light, systemDark: false);

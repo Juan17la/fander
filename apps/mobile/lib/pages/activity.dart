@@ -28,11 +28,40 @@ class ActivityPage extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'Downloads and updates run here in the background, several at a time. Keep adding stories while they finish.',
+          'Downloads and updates run in the background. Keep adding stories meanwhile.',
           style: TextStyle(fontSize: 15, color: t.muted),
         ),
         const SizedBox(height: 20),
-        if (app.jobs.isEmpty)
+        // A whole list going into its group, one story at a time.
+        if (app.listJob case final l? when !l.finished)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                AppIcon(Ic.folder, size: 22, color: t.onSecondaryContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    l.stopping ? 'Stopping "${l.name}"…' : '"${l.name}": ${l.done} of ${l.total}${l.failed > 0 ? ' · ${l.failed} failed' : ''}',
+                    style: TextStyle(fontWeight: FontWeight.w600, color: t.onSecondaryContainer),
+                  ),
+                ),
+                TextButton(
+                  onPressed: l.stopping ? null : app.stopList,
+                  style: TextButton.styleFrom(foregroundColor: t.onSecondaryContainer),
+                  child: const Text('Stop'),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(value: l.total == 0 ? null : l.done / l.total, minHeight: 6, color: t.primary, backgroundColor: t.surface),
+              ),
+            ]),
+          ),
+        if (app.jobs.isEmpty && (app.listJob?.finished ?? true))
           Padding(
             padding: const EdgeInsets.only(top: 48),
             child: Column(

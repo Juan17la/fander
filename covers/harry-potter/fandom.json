@@ -1,0 +1,9 @@
+{
+  "name": "Harry Potter",
+  "match": [
+    "harry potter",
+    "wizarding world",
+    "fantastic beasts"
+  ],
+  "hue": 235
+}

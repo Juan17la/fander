@@ -2,17 +2,20 @@
 //! generated covers.
 
 use crate::assets::icon;
-use crate::theme::alpha;
+use crate::theme::{Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
-use fander_core::library::Entry;
+use fander_core::library::{Entry, Meta};
+use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-fn matches(b: &Entry, q: &str) -> bool {
-    q.is_empty()
-        || [&b.meta.title, &b.meta.author, &b.meta.site].iter().any(|s| s.to_lowercase().contains(q))
-        || b.meta.tags.iter().chain(&b.meta.fandoms).any(|s| s.to_lowercase().contains(q))
+/// Every word of `q` (lower case) is in the title, author, site, a tag or fandom, or the summary,
+/// in any order and in any field: "kushina primetime" finds a story by its title and a character.
+pub(crate) fn matches(b: &Entry, q: &str) -> bool {
+    let m = &b.meta;
+    let hay: Vec<String> = [&m.title, &m.author, &m.site, &m.summary].into_iter().chain(&m.tags).chain(&m.fandoms).map(|s| s.to_lowercase()).collect();
+    q.split_whitespace().all(|w| hay.iter().any(|h| h.contains(w)))
 }
 
 /// Label printed at the top of a cover: first fandom, else the site.
@@ -20,7 +23,143 @@ pub fn cover_label(b: &fander_core::library::Meta) -> String {
     b.fandoms.first().cloned().unwrap_or_else(|| b.site.clone())
 }
 
-fn percent_label(p: f64) -> String {
+/// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
+/// "A & B", so they are the leading run of tags shaped like that.
+/// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+pub fn split_tags(tags: &[String]) -> (Vec<&String>, Vec<&String>) {
+    let n = tags.iter().take_while(|t| t.contains('/') || t.contains(" & ")).count();
+    (tags[..n].iter().collect(), tags[n..].iter().collect())
+}
+
+/// "AO3" is what readers call it; other site names are short already.
+pub fn short_site(site: &str) -> &str {
+    if site == "Archive of Our Own" { "AO3" } else { site }
+}
+
+/// AO3's ratings in a word ("Teen And Up Audiences" -> "Teen"); other sites' as they are.
+pub fn short_rating(rating: &str) -> &str {
+    match rating {
+        "General Audiences" => "General",
+        "Teen And Up Audiences" => "Teen",
+        "Not Rated" => "Not rated",
+        r => r,
+    }
+}
+
+/// "2016-03-16" as "16 Mar 2016"; anything else as it is.
+pub fn day_label(ymd: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let parts: Vec<&str> = ymd.split('-').collect();
+    match parts[..] {
+        [y, m, d] => match (y.parse::<u32>(), m.parse::<usize>(), d.parse::<u32>()) {
+            (Ok(y), Ok(m @ 1..=12), Ok(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
+            _ => ymd.to_string(),
+        },
+        _ => ymd.to_string(),
+    }
+}
+
+/// Site, status and rating, one pill family.
+pub fn badges(m: &Meta, t: &Theme) -> Vec<Div> {
+    let mut out = vec![];
+    if !m.site.is_empty() {
+        out.push(badge(short_site(&m.site).to_string(), t.primary_container, t.on_primary_container));
+    }
+    out.extend(status_badge(&m.status, t));
+    if !m.rating.is_empty() {
+        // Green for all ages, amber for Mature, red for Explicit (the cover hues say the same).
+        let (bg, fg) = match short_rating(&m.rating) {
+            "General" => (t.success_container, t.on_success_container),
+            "Mature" => (t.warning_container, t.on_warning_container),
+            "Explicit" => (t.danger_container, t.on_danger_container),
+            _ => (t.surface_hi, t.muted),
+        };
+        out.push(badge(short_rating(&m.rating).to_string(), bg, fg));
+    }
+    out
+}
+
+pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
+    match status {
+        "" => None,
+        "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container)),
+        _ => Some(badge("In progress", t.secondary_container, t.on_secondary_container)),
+    }
+}
+
+/// Wide card with everything a story can say at a glance: library list rows and search results.
+/// `actions` sits at the top right; `more` facts (a search result's kudos, hits…) follow words and chapters.
+pub fn story_card(m: &Meta, progress: Option<f32>, more: Vec<String>, actions: AnyElement, t: &Theme) -> Div {
+    let (rels, tags) = split_tags(&m.tags);
+    let mut facts = vec![format!("{} words", compact(m.words)), format!("{} {}", m.chapters, if m.chapters == 1 { "chapter" } else { "chapters" })];
+    facts.extend(progress.map(|p| percent_label(p as f64)));
+    facts.extend(more);
+    let more = tags.len().saturating_sub(10);
+    card(t)
+        .p_5()
+        .flex()
+        .gap_5()
+        .child(cover(m, 80., progress, t))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .children(badges(m, t)),
+                        )
+                        .child(actions),
+                )
+                .child(div().font_family("PT Serif").text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(m.title.clone()))
+                .child(div().text_size(px(14.)).text_color(t.muted).truncate().child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }))
+                .when(!m.fandoms.is_empty(), |d| d.child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).truncate().child(m.fandoms.join(", "))))
+                .child(div().text_size(px(13.)).text_color(t.muted).child(facts.join(" · ")))
+                .when(!rels.is_empty(), |d| {
+                    d.child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.muted).line_clamp(2).child(rels.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(" · ")))
+                })
+                .when(!m.summary.trim().is_empty(), |d| {
+                    d.child(div().text_size(px(14.)).line_height(relative(1.5)).text_color(t.muted).line_clamp(3).child(m.summary.replace("\n\n", " ")))
+                })
+                .when(!tags.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(tags.iter().take(10).map(|tag| chip((*tag).clone(), t)))
+                            .when(more > 0, |d| d.child(chip(format!("+{more} more"), t))),
+                    )
+                }),
+        )
+}
+
+/// Round check shown on a story while selecting.
+fn select_mark(picked: bool, t: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(px(28.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| if picked { d.bg(t.primary) } else { d.bg(alpha(t.bg, 0.86)).border_2().border_color(t.outline) })
+        .when(picked, |d| d.child(icon(icon::CHECK, 16., t.on_primary)))
+}
+
+pub(crate) fn percent_label(p: f64) -> String {
     match p {
         p if p <= 0.0 => "New".into(),
         p if p >= 0.995 => "Finished".into(),
@@ -32,26 +171,23 @@ impl Fander {
     pub(crate) fn render_library(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let shown: Vec<(usize, &Entry)> = self.books.iter().enumerate().filter(|(_, b)| matches(b, &q)).collect();
-        let total_words: i64 = self.books.iter().map(|b| b.meta.words).sum();
-        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none()).cloned();
+        let group = self.group_filter.and_then(|id| self.groups.iter().find(|g| g.id == id)).cloned();
+        let shown: Vec<(usize, &Entry)> =
+            self.books.iter().enumerate().filter(|(_, b)| matches(b, &q) && group.as_ref().is_none_or(|g| g.books.contains(&b.id))).collect();
+        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none() && group.is_none()).cloned();
         let shown_ids: Vec<i64> = shown.iter().map(|(_, b)| b.id).collect();
 
         let header = if let Some(sel) = &self.selected {
-            self.selection_bar(sel, shown_ids, cx)
+            self.selection_bar(sel, shown_ids.clone(), cx)
         } else {
             div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_6()
             .child(
-                div().child(large_title("Library", &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(format!(
-                    "{} {} · {} words",
-                    self.books.len(),
-                    if self.books.len() == 1 { "story" } else { "stories" },
-                    compact(total_words)
-                ))),
+                div().child(large_title("Library", &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(format!("{} {}", self.books.len(), if self.books.len() == 1 { "story" } else { "stories" }))),
             )
             .child(
                 div()
@@ -66,7 +202,7 @@ impl Fander {
                         })))
                     })
                     .child(tonal_button("lib-import", Some(icon::IMPORT), "Import", &t).on_click(cx.listener(|this, _, _, cx| this.import_files(cx))))
-                    .child(fab("lib-add", icon::PLUS, "Add story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx)))),
+                    .child(filled_button("lib-add", Some(icon::PLUS), "Add story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx)))),
             )
         };
 
@@ -79,30 +215,58 @@ impl Fander {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(icon(icon::SEARCH, 28., t.subtle))
-                .child(div().text_color(t.muted).child(format!("No stories match \"{q}\".")))
+                .child(icon(if q.is_empty() { icon::FOLDER } else { icon::SEARCH }, 28., t.subtle))
+                .child(div().text_color(t.muted).child(if q.is_empty() {
+                    "Nothing in this group yet. Select stories, then add them to the group.".to_string()
+                } else {
+                    format!("No stories match \"{q}\".")
+                }))
                 .into_any_element()
         } else {
             let mut cards = Vec::with_capacity(shown.len());
             for (ix, b) in shown {
-                cards.push(self.book_card(ix, b, cx));
+                cards.push(if self.library_list { self.book_row(ix, b, cx) } else { self.book_card(ix, b, cx) });
             }
-            div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(36.)).children(cards).into_any_element()
+            if self.library_list {
+                div().flex().flex_col().gap_3().children(cards).into_any_element()
+            } else {
+                div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(36.)).children(cards).into_any_element()
+            }
         };
+        let weak = cx.entity().downgrade();
+        let view = |list: bool| -> Handler {
+            let weak = weak.clone();
+            Rc::new(move |_, cx| {
+                weak.update(cx, |this, cx| {
+                    this.library_list = list;
+                    let _ = this.lib.lock().unwrap().set_setting("library_view", if list { "list" } else { "gallery" });
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let views = segmented("lib-view", vec![("Gallery".into(), !self.library_list, view(false)), ("List".into(), self.library_list, view(true))], &t);
+        let count = shown_ids.len();
 
-        div().id("library").size_full().overflow_y_scroll().child(
+        let top = back_to_top("lib-top", &self.library_scroll, &t);
+        div().relative().size_full().children(top).child(div().id("library").size_full().overflow_y_scroll().track_scroll(&self.library_scroll).on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify())).child(page(
             div()
                 .flex()
                 .flex_col()
                 .gap_8()
-                .px_10()
-                .pt_10()
-                .pb_16()
                 .child(header)
+                .when(!self.books.is_empty(), |d| d.child(self.group_chips(cx)))
                 .when_some(hero, |d, b| d.child(div().flex().flex_col().gap_4().child(section_heading("Continue reading", &t)).child(self.hero(&b, cx))))
-                .when(!self.books.is_empty() && q.is_empty(), |d| d.child(section_heading("All stories", &t)))
+                .when(!self.books.is_empty(), |d| {
+                    let heading = match (&group, q.is_empty()) {
+                        (_, false) => format!("{count} found"),
+                        (Some(g), true) => g.name.clone(),
+                        (None, true) => "All stories".to_string(),
+                    };
+                    d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
+                })
                 .child(body),
-        )
+        )))
     }
 
     fn hero(&self, b: &Entry, cx: &mut Context<Self>) -> Div {
@@ -117,7 +281,7 @@ impl Fander {
             .rounded(px(28.))
             .bg(t.primary_container)
             .text_color(on)
-            .child(cover(&b.meta.title, &b.meta.author, &cover_label(&b.meta), 118., Some(b.progress as f32), &t))
+            .child(cover(&b.meta, 118., Some(b.progress as f32), &t))
             .child(
                 div()
                     .flex()
@@ -183,23 +347,14 @@ impl Fander {
             .flex_col()
             .gap(px(6.))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| match this.selected.as_mut() {
-                Some(sel) => {
-                    match sel.iter().position(|x| *x == id) {
-                        Some(i) => _ = sel.remove(i),
-                        None => sel.push(id),
-                    }
-                    cx.notify();
-                }
-                None => this.open_book(id, cx),
-            }))
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.pick_or_open(id, e.modifiers().control || e.modifiers().shift, cx)))
             .child(
                 div()
                     .relative()
                     .mb_1()
                     .rounded(px(12.))
                     .group_hover("card", |s| s.shadow_lg())
-                    .child(cover(&b.meta.title, &b.meta.author, &cover_label(&b.meta), w, Some(b.progress as f32), &t))
+                    .child(cover(&b.meta, w, Some(b.progress as f32), &t))
                     .when(updating, |d| {
                         d.child(
                             div()
@@ -218,19 +373,7 @@ impl Fander {
                     })
                     .when(selecting, |d| {
                         d.when(picked, |d| d.child(div().absolute().inset_0().rounded(px(12.)).border_4().border_color(t.primary).bg(alpha(t.primary, 0.16))))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_2()
-                                    .left_2()
-                                    .size(px(28.))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .map(|d| if picked { d.bg(t.primary) } else { d.bg(alpha(t.bg, 0.86)).border_2().border_color(t.outline) })
-                                    .when(picked, |d| d.child(icon(icon::CHECK, 16., t.on_primary))),
-                            )
+                            .child(select_mark(picked, &t).absolute().top_2().left_2())
                     })
                     .when(!updating && !selecting, |d| {
                         d.child(
@@ -283,6 +426,67 @@ impl Fander {
             .child(div().flex().gap_1().mt_1().overflow_hidden().children(status).children(b.meta.tags.iter().take(2).map(|tag| chip(truncate(tag, 16), &t))))
     }
 
+    /// Selecting: toggles the story; otherwise opens it, or with Ctrl/Shift starts selecting with it.
+    fn pick_or_open(&mut self, id: i64, multi: bool, cx: &mut Context<Self>) {
+        if multi && self.selected.is_none() {
+            self.selected = Some(vec![]);
+        }
+        match self.selected.as_mut() {
+            Some(sel) => {
+                match sel.iter().position(|x| *x == id) {
+                    Some(i) => _ = sel.remove(i),
+                    None => sel.push(id),
+                }
+                cx.notify();
+            }
+            None => self.open_book(id, cx),
+        }
+    }
+
+    /// List view: the wide card, with the grid card's actions always shown.
+    fn book_row(&self, ix: usize, b: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let (id, title, url) = (b.id, b.meta.title.clone(), b.source_url.clone());
+        let updating = url.as_ref().is_some_and(|u| self.is_downloading(u));
+        let picked = self.selected.as_ref().is_some_and(|s| s.contains(&id));
+        let action = |id: (&'static str, usize), ic: &'static str, tip: &'static str| icon_button(id, ic, &t).tooltip(move |_, cx| cx.new(|_| Tip(tip)).into());
+        let actions = if self.selected.is_some() {
+            select_mark(picked, &t).into_any_element()
+        } else if updating {
+            div().flex().items_center().gap_2().text_size(px(13.)).text_color(t.muted).child(spinner(("row-spin", ix), 18., t.primary, &t)).child("Updating…").into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .mt(px(-8.))
+                .mr(px(-8.))
+                .child(action(("row-info", ix), icon::INFO, "About this story").on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.go(Page::Details(id), cx);
+                })))
+                .when_some(url, |d, url| {
+                    d.child(action(("row-upd", ix), icon::REFRESH, "Check for new chapters").on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.update_book(url.clone(), title.clone(), cx);
+                    })))
+                })
+                .child(action(("row-del", ix), icon::TRASH, "Delete").on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.delete_books(vec![id], cx);
+                })))
+                .into_any_element()
+        };
+        let hover = t.outline;
+        story_card(&b.meta, Some(b.progress as f32), vec![], actions, &t)
+            .id(("row", ix))
+            .cursor_pointer()
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .hover(move |s| s.border_color(hover))
+            .when(picked, |d| d.border_2().border_color(t.primary))
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.pick_or_open(id, e.modifiers().control || e.modifiers().shift, cx)))
+    }
+
     /// Replaces the header while selecting: count, select all, and the bulk actions.
     fn selection_bar(&self, sel: &[i64], shown: Vec<i64>, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -313,13 +517,19 @@ impl Fander {
                 this.selected = Some(if all { vec![] } else { shown.clone() });
                 cx.notify();
             })))
+            .when(n > 0, |d| {
+                let ids = sel.to_vec();
+                d.child(outlined_button("sel-group", Some(icon::FOLDER), "Add to group", &t).on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(ids.clone()), cx)
+                })))
+            })
             .when(!updatable.is_empty(), |d| {
                 d.child(outlined_button("sel-update", Some(icon::REFRESH), "Update", &t).on_click(cx.listener(move |this, _, _, cx| {
                     for (url, title) in updatable.clone() {
                         this.update_book(url, title, cx);
                     }
                     this.selected = None;
-                    this.notify_user("Updating in the background. Follow it in Activity.", false, cx);
+                    this.notify_user("Updating in the background. Follow it in Activity.", Tone::Warn, cx);
                 })))
             })
             .when(n > 0, |d| {
@@ -357,7 +567,7 @@ impl Fander {
                         .flex()
                         .gap_3()
                         .mt_3()
-                        .child(filled_button("empty-add", Some(icon::PLUS), "Add a story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Download, cx))))
+                        .child(filled_button("empty-add", Some(icon::PLUS), "Add a story", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Find, cx))))
                         .child(outlined_button("empty-import", Some(icon::IMPORT), "Import files", &t).on_click(cx.listener(|this, _, _, cx| this.import_files(cx)))),
                 ),
         )
@@ -376,4 +586,19 @@ impl Render for Tip {
 
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn search_words_match_in_any_order_and_field() {
+        let meta = Meta { title: "Primetime".into(), author: "BitterNTR".into(), tags: vec!["Uzumaki Kushina".into()], summary: "A news reporter.".into(), ..Default::default() };
+        let b = Entry { id: 1, meta, source_url: None, path: Default::default(), chapter: 0, block: 0, progress: 0. };
+        for q in ["", "primetime", "kushina primetime", "bitterntr reporter", "UZUMAKI"] {
+            assert!(matches(&b, &q.to_lowercase()), "{q}");
+        }
+        assert!(!matches(&b, "kushina minato"), "every word must match");
+    }
 }

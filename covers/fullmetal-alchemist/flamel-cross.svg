@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 221">
+  <line x1="85" y1="30" x2="85" y2="210" fill="none" stroke="#000" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="55" y1="70" x2="115" y2="70" fill="none" stroke="#000" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="70,30 75,15 85,25 95,15 100,30" fill="#000"/>
+  <polyline points="73.1,80 77.4,83 81.9,86 86.6,89 91.3,92 95.6,95 99.5,98 102.7,101 105,104 106.5,107 107,110 106.5,113 105,116 102.6,119 99.3,122 95.5,125 91.1,128 86.5,131 81.8,134 77.2,137 73,140 69.4,143 66.4,146 64.4,149 63.2,152 63.1,155 63.9,158 65.7,161 68.4,164 71.9,167 76,170 80.4,173 85.1,176 89.8,179 94.2,182 98.3,185 101.7,188 104.4,191 106.1,194 107,197 106.8,200 105.6,203" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="115" cy="70" rx="22" ry="5.2" transform="rotate(-15 115 70)" fill="#000" opacity="0.7"/><ellipse cx="119.8" cy="66" rx="18" ry="5.2" transform="rotate(-33 119.8 66)" fill="#000" opacity="0.7"/><ellipse cx="124.6" cy="62" rx="14" ry="5.2" transform="rotate(-51 124.6 62)" fill="#000" opacity="0.7"/><ellipse cx="129.4" cy="58" rx="10" ry="5.2" transform="rotate(-69 129.4 58)" fill="#000" opacity="0.7"/>
+  <ellipse cx="55" cy="70" rx="22" ry="5.2" transform="rotate(15 55 70)" fill="#000" opacity="0.7"/><ellipse cx="50.2" cy="66" rx="18" ry="5.2" transform="rotate(33 50.2 66)" fill="#000" opacity="0.7"/><ellipse cx="45.4" cy="62" rx="14" ry="5.2" transform="rotate(51 45.4 62)" fill="#000" opacity="0.7"/><ellipse cx="40.6" cy="58" rx="10" ry="5.2" transform="rotate(69 40.6 58)" fill="#000" opacity="0.7"/>
+</svg>

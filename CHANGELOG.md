@@ -2,6 +2,32 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.6.0 (2026-12-14)
+
+### New
+- **Covers that look like your fandom**: a story without a cover image gets one in its fandom's color with a drawing from it: kunai and shuriken for Naruto, a summoning circle for High School DxD, hero marks for My Hero Academia, and seventeen more fandoms. Fandoms without one get a color and pattern of their own. Anyone can add a fandom by dropping an SVG in the `covers/` folder (see `covers/README.md`); no code to change.
+- **Lists and groups**: open an AO3 collection, series or bookmarks page, or a Wattpad reading list, from Find and download all of it into a group, one story at a time with a pause so the site is not hammered. Groups are also yours to make: put a story in several, filter the library by group, rename or delete one (its stories stay).
+- **Author pages**: tap a writer's name on any story to see every work they have on AO3 or Wattpad, newest first.
+- **Find, tidied up**: result cards are compact, with the cover, title, author, fandom, kudos, hits and last update. Filters live in a grouped sheet with the active ones shown as chips. Pick AO3's own tag names with suggestions and a fandom's popular ships, characters and tags; leave out tags, language, length and crossovers; hide authors and words. A story link pasted in the search box opens its preview right there.
+- **Log in to AO3 with your name and password**: for works only members can see. Fander keeps only the session, never the password.
+- **Four ways to read**: Scroll, Scroll through chapters, Pages and Two pages side by side, on the computer and on the phone and tablet (turn the phone sideways). Each page now ends on a whole line, and the right page picks up exactly where the left one ends.
+- **A calmer reader**: the bars float over the text and fade after a few seconds. Read aloud is the headphones button, with a slim pill for voice, previous and next sentence, play and stop. On the phone, long-press a sentence to read from it or just it.
+- **Update checks you can ask for**: Settings > About > Check for updates, on the computer and the phone. Both look again by themselves, every 12 hours.
+
+### Better
+- **A new look on the computer**: the same reader, Find and AO3 account page as the phone, Settings in tabs, and a sidebar that shrinks to icons in a narrow window.
+- **Tablets and big screens**: a side rail instead of the bottom bar, a library you can see as a list, and full details for every story, also for search results.
+- **Story updates say what came in**: "2 new chapters" or "no new chapters". A story you had finished shows its new chapters as unread and comes back to Continue reading. AO3 updates get a fresh copy straight away instead of one cached from minutes before.
+- **Read aloud keeps "Mr. Smith" and “Really?” she asked. whole**: abbreviations and dialogue tags no longer split a sentence.
+- **Importing is more forgiving**: text files with any line endings, EPUBs with relative paths or a contents page, Markdown, tables and poems. Importing the same file twice keeps one story.
+- **Library search matches every word** in any order across title, author, tags, fandoms and summary.
+- Deleting a story that is still updating keeps it deleted. A story whose file is gone says so and suggests downloading it again. Deleting a group asks first on the phone.
+- A story with no text says so, and summaries no longer overlap the tags.
+- Fander is now released under the MIT license.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.5.0 (2026-12-11)
 
 ### New

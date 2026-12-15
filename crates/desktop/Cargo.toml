@@ -2,6 +2,7 @@
 name = "fander-desktop"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "fander"
@@ -13,6 +14,7 @@ gpui = "0.2.2"
 anyhow = "1"
 unicode-segmentation = "1"
 # OS media controls: MPRIS on Linux (pure-Rust D-Bus, no libdbus needed), SMTC on Windows.
+futures = "0.3" # one-shot channel for the cover image client
 souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
 
 [target.'cfg(windows)'.dependencies]

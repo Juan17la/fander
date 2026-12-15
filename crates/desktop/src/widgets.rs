@@ -1,7 +1,8 @@
 //! Reusable Material-style building blocks with their motion: buttons, FAB, nav items,
 //! chips, segmented buttons, slider, switch, progress, skeletons, spinner, waveform, covers.
 
-use crate::theme::{Theme, alpha, cover_colors, mix};
+use crate::assets::icon as ic;
+use crate::theme::{Theme, alpha, fandom_cover, mix, seed_hash};
 use fander_core::book::Style;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -85,30 +86,6 @@ pub fn text_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: im
         .text_color(t.primary)
         .hover(move |s| s.bg(hover))
         .when_some(ic, |d, ic| d.child(icon(ic, 18., t.primary)))
-        .child(label.into())
-}
-
-/// Extended floating action button (rounded square, primary container).
-pub fn fab(id: impl Into<ElementId>, ic: &'static str, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
-    let hover = mix(t.primary_container, t.on_primary_container, 0.08);
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_3()
-        .h(px(52.))
-        .pl_4()
-        .pr_5()
-        .rounded(px(16.))
-        .bg(t.primary_container)
-        .text_color(t.on_primary_container)
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .shadow_md()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(icon(ic, 22., t.on_primary_container))
         .child(label.into())
 }
 
@@ -391,7 +368,8 @@ pub fn slider(id: &'static str, value: f32, range: Range<f32>, step: f32, width:
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| a(v, w, cx))
                 .on_mouse_move(move |e: &MouseMoveEvent, w, cx| {
-                    if e.pressed_button == Some(MouseButton::Left) {
+                    // Only on a new step: every callback saves prefs, and firing per pixel froze the app while dragging.
+                    if e.pressed_button == Some(MouseButton::Left) && (v - value).abs() > step / 2. {
                         b(v, w, cx)
                     }
                 })
@@ -445,12 +423,62 @@ pub fn swatch(id: impl Into<ElementId>, color: Hsla, selected: bool, t: &Theme) 
         )
 }
 
-/// Generated two-tone pastel cover: a pastel field with the serif title and fandom label,
-/// a deep band with the author, a soft spine, and a reading-progress strip.
-pub fn cover(title: &str, author: &str, label: &str, w: f32, progress: Option<f32>, t: &Theme) -> Div {
-    let (light, deep) = cover_colors(title);
+/// What a message means, which sets its color: red errors, green done, amber "check this", neutral info.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warn,
+    Error,
+}
+
+impl Tone {
+    /// (background, text, icon) for a toast or banner in this tone.
+    pub fn colors(self, t: &Theme) -> (Hsla, Hsla, &'static str) {
+        match self {
+            Tone::Info => (t.text, t.bg, ic::INFO),
+            Tone::Success => (t.success_container, t.on_success_container, ic::DONE),
+            Tone::Warn => (t.warning_container, t.on_warning_container, ic::WARNING),
+            Tone::Error => (t.danger_container, t.on_danger_container, ic::WARNING),
+        }
+    }
+}
+
+/// A book's cover: the site's own image when it has one (Wattpad), else a generated two-tone one.
+/// Generated: the fandom picks the hue and a drawing (covers/ folder), the letter badge says the rating, scattered figures say how loved it
+/// is (dots from 100 kudos, sparkles from 1k, a big star from 10k), the band carries the author and
+/// the kudos. The generated cover also shows while the image loads or if it fails.
+pub fn cover(m: &fander_core::library::Meta, w: f32, progress: Option<f32>, t: &Theme) -> Div {
+    let label = crate::pages::library::cover_label(m);
+    let (light, deep, art) = fandom_cover(&label, &m.title);
     let h = w * 1.5;
     let s = w / 170.;
+    let band = 34. * s;
+    // Same seed as the colors, so a cover always looks the same.
+    let mut r = seed_hash(&m.title);
+    let mut rand = move || {
+        r = r.wrapping_mul(1103515245).wrapping_add(12345);
+        (r >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let loved = m.likes.max(m.reads / 20);
+    let (count, small, big) = match loved {
+        0..100 => (0, 0., 0.),
+        100..1000 => (6, 4., 9.),
+        1000..10000 => (5, 10., 22.),
+        _ => (7, 9., 20.),
+    };
+    let faint = alpha(deep, 0.16);
+    let mut figures: Vec<AnyElement> = (0..count)
+        .map(|_| {
+            let (x, y, size) = (rand() * (w - 12.), rand() * (h - band - 12.), (small + rand() * (big - small)) * s);
+            let el = if loved < 1000 { div().size(px(size)).rounded_full().bg(faint) } else { div().child(icon(ic::SPARKLE, size, faint)) };
+            el.absolute().left(px(x)).top(px(y)).into_any_element()
+        })
+        .collect();
+    if loved >= 10000 {
+        figures.push(div().absolute().right(px(-14. * s)).top(px(h * 0.28)).child(icon(ic::SPARKLE, 76. * s, alpha(deep, 0.2))).into_any_element());
+    }
+    let letter = crate::theme::rating_hue(&m.rating).and_then(|_| m.rating.trim().chars().next());
     div()
         .relative()
         .flex_none()
@@ -462,6 +490,10 @@ pub fn cover(title: &str, author: &str, label: &str, w: f32, progress: Option<f3
         .shadow_md()
         .flex()
         .flex_col()
+        .when(!art.is_empty(), |d| {
+            d.child(div().absolute().top_0().left_0().w(px(w)).h(px(h - band)).child(svg().path(format!("covers/{art}")).size_full().text_color(alpha(deep, 0.2))))
+        })
+        .children(figures)
         .child(
             div()
                 .flex_1()
@@ -469,7 +501,25 @@ pub fn cover(title: &str, author: &str, label: &str, w: f32, progress: Option<f3
                 .flex_col()
                 .justify_between()
                 .p(px(14. * s))
-                .child(div().text_size(px(9.5 * s)).font_weight(FontWeight::BOLD).text_color(alpha(deep, 0.8)).line_clamp(2).child(label.to_string()))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6. * s))
+                        .child(div().flex_1().text_size(px(9.5 * s)).font_weight(FontWeight::BOLD).text_color(alpha(deep, 0.8)).line_clamp(2).child(label))
+                        .when_some(letter, |d, l| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(5. * s))
+                                    .rounded(px(5. * s))
+                                    .bg(alpha(deep, 0.85))
+                                    .text_size(px(9.5 * s))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(light)
+                                    .child(l.to_string()),
+                            )
+                        }),
+                )
                 .child(
                     div()
                         .font_family("PT Serif")
@@ -478,21 +528,26 @@ pub fn cover(title: &str, author: &str, label: &str, w: f32, progress: Option<f3
                         .line_height(relative(1.12))
                         .text_color(deep)
                         .line_clamp(5)
-                        .child(title.to_string()),
+                        .child(m.title.clone()),
                 ),
         )
         .child(
             div()
-                .h(px(34. * s))
+                .h(px(band))
                 .flex()
                 .items_center()
+                .gap(px(6. * s))
                 .px(px(14. * s))
                 .bg(deep)
                 .text_size(px(10. * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(alpha(light, 0.95))
-                .child(div().truncate().child(author.to_string())),
+                .child(div().flex_1().truncate().child(m.author.clone()))
+                .when(m.likes > 0 && w >= 90., |d| {
+                    d.child(div().flex_none().flex().items_center().gap(px(3. * s)).child(icon(ic::HEART_FILL, 10. * s, alpha(light, 0.95))).child(fander_core::compact(m.likes)))
+                }),
         )
+        .when(m.cover.starts_with("https://"), |d| d.child(img(m.cover.clone()).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
         .when_some(progress.filter(|p| *p > 0.), |d, p| {
             d.child(
                 div()
@@ -537,15 +592,7 @@ pub fn runs(styles: &[(Range<usize>, Style)], mark: Option<Range<usize>>, mark_b
         .collect()
 }
 
-/// "12.3k", "1.2M".
-pub fn compact(n: i64) -> String {
-    match n {
-        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
-        n if n >= 10_000 => format!("{}k", n / 1000),
-        n if n >= 1_000 => format!("{:.1}k", n as f64 / 1e3),
-        n => n.to_string(),
-    }
-}
+pub use fander_core::compact;
 
 #[cfg(test)]
 mod tests {
@@ -577,4 +624,58 @@ mod tests {
         assert_eq!(ease_out(1.), 1.);
         assert!(ease_out(0.5) > 0.5, "decelerates");
     }
+}
+
+/// Round "back to top" button for the bottom-right corner of a page scrolled by `scroll`, shown
+/// once the page is about two screens down. The page must re-render on scroll for it to appear.
+pub fn back_to_top(id: &'static str, scroll: &ScrollHandle, t: &Theme) -> Option<Div> {
+    let height = scroll.bounds().size.height;
+    let from = -scroll.offset().y;
+    if height <= px(0.) || from < height * 2. {
+        return None;
+    }
+    let (handle, reduce) = (scroll.clone(), t.reduce_motion);
+    let hover = mix(t.primary_container, t.on_primary_container, 0.08);
+    let button = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(48.))
+        .rounded_full()
+        .bg(t.primary_container)
+        .shadow_md()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(icon(ic::UP, 22., t.on_primary_container))
+        .on_click(move |_, _, cx| {
+            let handle = handle.clone();
+            let x = handle.offset().x;
+            if reduce {
+                handle.set_offset(point(x, px(0.)));
+                return cx.refresh_windows();
+            }
+            // A short eased glide instead of a jump; gpui scroll handles don't animate by themselves.
+            cx.spawn(async move |cx| {
+                let start = handle.offset().y;
+                for step in 1..=18 {
+                    cx.background_executor().timer(Duration::from_millis(16)).await;
+                    handle.set_offset(point(x, start * (1. - ease_out(step as f32 / 18.))));
+                    if cx.update(|cx| cx.refresh_windows()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        });
+    Some(div().absolute().right(px(32.)).bottom(px(32.)).child(button))
+}
+
+/// Width of every page's column, so titles and content start at the same place on every page.
+pub const PAGE_MAX: f32 = 1040.;
+
+/// A page's scrolling content: one centred column of `PAGE_MAX`, the same padding everywhere.
+/// Narrower content (forms, details) sits at its left edge, under the title.
+pub fn page(content: impl IntoElement) -> Div {
+    div().flex().justify_center().px_10().pt_10().pb_16().child(div().w_full().max_w(px(PAGE_MAX)).child(content))
 }

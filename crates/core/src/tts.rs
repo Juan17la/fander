@@ -310,6 +310,16 @@ struct Job {
     last_err: Option<String>,
 }
 
+/// Generation runs flat out until `AHEAD` pieces are ready; at normal priority that starved the UI
+/// on phones (stutter, slow unlock) for the first minutes of reading aloud. Nice 10 lets the UI win.
+fn lower_priority() {
+    // On Linux and Android setpriority with who=0 applies to the calling thread only.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+}
+
 /// Pieces kept ready or generating ahead of playback.
 const AHEAD: usize = 6;
 /// Pieces generated at once. One generation runs at or below real time on a phone or a busy
@@ -393,7 +403,10 @@ fn worker(rx: Receiver<Cmd>, state: &Mutex<SpeakState>) -> Result<()> {
                 }
             };
             let (text, voice, speed) = (j.items[j.next].clone(), j.voice, j.speed);
-            j.pending.push_back((j.next, std::thread::spawn(move || generate(&tts, &text, voice, speed))));
+            j.pending.push_back((j.next, std::thread::spawn(move || {
+                lower_priority();
+                generate(&tts, &text, voice, speed)
+            })));
             j.next += 1;
         }
         if failed {

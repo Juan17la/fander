@@ -90,16 +90,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  CollectionQuery dco_decode_box_autoadd_collection_query(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ListLink dco_decode_box_autoadd_list_link(dynamic raw);
+
+  @protected
   SearchQuery dco_decode_box_autoadd_search_query(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  CollectionQuery dco_decode_collection_query(dynamic raw);
+
+  @protected
+  CommentInfo dco_decode_comment_info(dynamic raw);
+
+  @protected
+  CommentsPage dco_decode_comments_page(dynamic raw);
+
+  @protected
+  CoverArtView dco_decode_cover_art_view(dynamic raw);
 
   @protected
   DownloadProgress dco_decode_download_progress(dynamic raw);
@@ -109,6 +127,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FandomTags dco_decode_fandom_tags(dynamic raw);
+
+  @protected
+  GroupEntry dco_decode_group_entry(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -129,7 +153,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BookEntry> dco_decode_list_book_entry(dynamic raw);
 
   @protected
+  List<CommentInfo> dco_decode_list_comment_info(dynamic raw);
+
+  @protected
+  List<GroupEntry> dco_decode_list_group_entry(dynamic raw);
+
+  @protected
+  ListHit dco_decode_list_hit(dynamic raw);
+
+  @protected
+  ListHits dco_decode_list_hits(dynamic raw);
+
+  @protected
   List<Language> dco_decode_list_language(dynamic raw);
+
+  @protected
+  ListLink dco_decode_list_link(dynamic raw);
+
+  @protected
+  List<ListHit> dco_decode_list_list_hit(dynamic raw);
 
   @protected
   List<NarrationItem> dco_decode_list_narration_item(dynamic raw);
@@ -142,6 +184,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  ListResults dco_decode_list_results(dynamic raw);
 
   @protected
   List<SiteInfo> dco_decode_list_site_info(dynamic raw);
@@ -180,7 +231,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ListLink? dco_decode_opt_box_autoadd_list_link(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
+
+  @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
   SearchQuery dco_decode_search_query(dynamic raw);
@@ -293,16 +353,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  CollectionQuery sse_decode_box_autoadd_collection_query(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  ListLink sse_decode_box_autoadd_list_link(SseDeserializer deserializer);
+
+  @protected
   SearchQuery sse_decode_box_autoadd_search_query(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  CollectionQuery sse_decode_collection_query(SseDeserializer deserializer);
+
+  @protected
+  CommentInfo sse_decode_comment_info(SseDeserializer deserializer);
+
+  @protected
+  CommentsPage sse_decode_comments_page(SseDeserializer deserializer);
+
+  @protected
+  CoverArtView sse_decode_cover_art_view(SseDeserializer deserializer);
 
   @protected
   DownloadProgress sse_decode_download_progress(SseDeserializer deserializer);
@@ -312,6 +392,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FandomTags sse_decode_fandom_tags(SseDeserializer deserializer);
+
+  @protected
+  GroupEntry sse_decode_group_entry(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -332,7 +418,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BookEntry> sse_decode_list_book_entry(SseDeserializer deserializer);
 
   @protected
+  List<CommentInfo> sse_decode_list_comment_info(SseDeserializer deserializer);
+
+  @protected
+  List<GroupEntry> sse_decode_list_group_entry(SseDeserializer deserializer);
+
+  @protected
+  ListHit sse_decode_list_hit(SseDeserializer deserializer);
+
+  @protected
+  ListHits sse_decode_list_hits(SseDeserializer deserializer);
+
+  @protected
   List<Language> sse_decode_list_language(SseDeserializer deserializer);
+
+  @protected
+  ListLink sse_decode_list_link(SseDeserializer deserializer);
+
+  @protected
+  List<ListHit> sse_decode_list_list_hit(SseDeserializer deserializer);
 
   @protected
   List<NarrationItem> sse_decode_list_narration_item(
@@ -347,6 +451,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<(String, PlatformInt64)> sse_decode_list_record_string_i_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ListResults sse_decode_list_results(SseDeserializer deserializer);
 
   @protected
   List<SiteInfo> sse_decode_list_site_info(SseDeserializer deserializer);
@@ -387,7 +504,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  ListLink? sse_decode_opt_box_autoadd_list_link(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  (String, PlatformInt64) sse_decode_record_string_i_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SearchQuery sse_decode_search_query(SseDeserializer deserializer);
@@ -510,11 +640,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_collection_query(
+    CollectionQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_list_link(
+    ListLink self,
     SseSerializer serializer,
   );
 
@@ -528,6 +670,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_collection_query(
+    CollectionQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_comment_info(CommentInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_comments_page(CommentsPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cover_art_view(CoverArtView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_download_progress(
     DownloadProgress self,
     SseSerializer serializer,
@@ -538,6 +695,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fandom_tags(FandomTags self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group_entry(GroupEntry self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -564,7 +727,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_comment_info(
+    List<CommentInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_group_entry(
+    List<GroupEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_hit(ListHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_hits(ListHits self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_language(List<Language> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_link(ListLink self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_list_hit(List<ListHit> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_narration_item(
@@ -589,6 +776,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_record_string_i_64(
+    List<(String, PlatformInt64)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_results(ListResults self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_site_info(List<SiteInfo> self, SseSerializer serializer);
@@ -636,7 +838,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_list_link(
+    ListLink? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_record_string_i_64(
+    (String, PlatformInt64) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_search_query(SearchQuery self, SseSerializer serializer);
