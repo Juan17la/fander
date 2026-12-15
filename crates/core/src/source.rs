@@ -103,6 +103,8 @@ pub struct StoryInfo {
     pub reads: u64,
     /// Last update, "YYYY-MM-DD" (empty if unknown).
     pub updated: String,
+    /// Cover image link (Wattpad); empty when the site has none.
+    pub cover: String,
     /// FicHub's EPUB. Empty for the other sites: their stories are saved as HTML.
     download_url: String,
 }
@@ -221,7 +223,10 @@ pub fn download(info: &StoryInfo, ao3_cookie: Option<&str>) -> Result<Vec<u8>> {
 
 /// A story's HTML download: its details (`#preface`) and every chapter (`#chapters`).
 fn otw_story(site: &Otw, id: u64, ao3_cookie: Option<&str>) -> Result<String> {
-    page(&format!("{}/downloads/{id}/fander.html", site.downloads), ao3_cookie, "id=\"chapters\"")
+    // AO3's CDN keeps a download for minutes after a new chapter is posted. A different
+    // `updated_at` each second (as AO3's own links carry) always gets a fresh copy.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    page(&format!("{}/downloads/{id}/fander.html?updated_at={now}", site.downloads), ao3_cookie, "id=\"chapters\"")
         .with_context(|| format!("Couldn't get work {id} from {}. If it is restricted to logged-in users, log in to AO3 in Settings", site.name))
 }
 
@@ -280,7 +285,7 @@ fn wattpad_story(id: u64) -> Result<serde_json::Value> {
     Ok(serde_json::from_str(&page(&url, None, "\"parts\"")?)?)
 }
 
-const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled,voteCount,readCount,lastPublishedPart(createDate)";
+const WATTPAD_FIELDS: &str = "id,title,user(name),description,completed,numParts,length,tags,mature,isPaywalled,voteCount,readCount,lastPublishedPart(createDate),cover";
 
 fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
     let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
@@ -301,6 +306,7 @@ fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
         likes: s["voteCount"].as_u64().unwrap_or(0),
         reads: s["readCount"].as_u64().unwrap_or(0),
         updated: text(&s["lastPublishedPart"]["createDate"]).chars().take(10).collect(),
+        cover: text(&s["cover"]),
         download_url: String::new(),
     }
 }
@@ -369,6 +375,219 @@ fn logged_in_as(page: &str) -> Result<String> {
     }
     let why = doc.select(&sel(".flash.error, #error")).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
     bail!("{}", why.filter(|w| !w.is_empty()).unwrap_or_else(|| "AO3 didn't log you in. Check your user name and password.".into()))
+}
+
+/// Leaves kudos on an AO3 work as the logged-in user. False: they were already left.
+pub fn ao3_kudos(work_url: &str, ao3_cookie: &str) -> Result<bool> {
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&format!("/works/{id}?view_adult=true"))?;
+    // Already among the work's kudos: AO3 would only refuse.
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let me = page.select(&sel("#greeting a[href^='/users/']")).find_map(|a| a.value().attr("href")?.strip_prefix("/users/")?.split('/').next().map(String::from));
+    if me.is_some_and(|me| page.select(&sel(&format!("#kudos a[href='/users/{me}']"))).next().is_some()) {
+        return Ok(false);
+    }
+    let id = id.to_string();
+    // The `.js` answer says what went wrong ("already left kudos") instead of redirecting.
+    let (status, body) = s.post("/kudos.js", &token, &[("kudo[commentable_id]", &id), ("kudo[commentable_type]", "Work")])?;
+    if status == 201 {
+        return Ok(true);
+    }
+    let why = kudos_errors(&body);
+    if why.iter().any(|w| w.contains("already left kudos") || w.contains("taken")) {
+        return Ok(false);
+    }
+    if why.iter().any(|w| w.contains("own work")) {
+        bail!("You can't leave kudos on your own story.");
+    }
+    bail!("{}", if why.is_empty() { "AO3 didn't take the kudos. You may have left kudos on this story already.".into() } else { why.join(" ") })
+}
+
+/// Every message in AO3's `{"errors": …}` answer, whatever its shape (field map or list).
+fn kudos_errors(body: &str) -> Vec<String> {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(m) => out.push(m.trim_start_matches('^').to_string()),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if let Ok(j) = serde_json::from_str::<serde_json::Value>(body) {
+        walk(&j["errors"], &mut out);
+    }
+    out
+}
+
+/// An image from the web (a story cover), for the desktop's image loader.
+pub fn fetch_image(url: &str) -> Result<Vec<u8>> {
+    if !url.starts_with("https://") {
+        bail!("Not an https link: {url}");
+    }
+    get(&agent(), url, None)
+}
+
+/// One comment on an AO3 work, as its comment pages show it (replies left out).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Comment {
+    pub author: String,
+    /// "Chapter 3"; empty for one-chapter works.
+    pub chapter: String,
+    /// "15 Nov 2018".
+    pub date: String,
+    /// Plain text, paragraphs separated by blank lines.
+    pub text: String,
+}
+
+/// One page (1-based, 20 or so) of an AO3 work's comments, newest pages last, and whether more follow.
+pub fn ao3_comments(work_url: &str, page_no: u32, ao3_cookie: Option<&str>) -> Result<(Vec<Comment>, bool)> {
+    let id = ao3_work_id(work_url)?;
+    // shortcut: AO3's own comment-page links use the full-work view, so each page carries the whole story too; the lighter XHR endpoint answers bots with 429.
+    let url = format!("{}/works/{id}?view_adult=true&view_full_work=true&show_comments=true&page={}", AO3.home, page_no.max(1));
+    let body = String::from_utf8_lossy(&get(&agent(), &url, ao3_cookie)?).into_owned();
+    if !body.contains("id=\"main\"") {
+        bail!("AO3 answered with an unexpected page.");
+    }
+    Ok(parse_comments(&body))
+}
+
+fn parse_comments(page: &str) -> (Vec<Comment>, bool) {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let comments = doc
+        .select(&sel("#comments_placeholder > ol.thread > li.comment"))
+        .map(|c| {
+            let byline = c.select(&sel("h4.byline")).next();
+            // A linked name, a guest's plain name, or bare text ("Account Deleted").
+            let author = byline
+                .into_iter()
+                .flat_map(|b| b.children())
+                .find_map(|n| match ElementRef::wrap(n) {
+                    Some(e) => (e.value().name() == "a" || (e.value().name() == "span" && e.value().attr("class").is_none())).then(|| clean(e)),
+                    None => n.value().as_text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+                })
+                .unwrap_or_default();
+            let date = ["span.date", "abbr.month", "span.year"].iter().filter_map(|s| c.select(&sel(&format!("h4 .posted {s}"))).next().map(clean)).collect::<Vec<_>>().join(" ");
+            let text = c
+                .select(&sel("blockquote.userstuff"))
+                .next()
+                .map(|q| crate::book::parse_html(&q.inner_html()).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n"))
+                .unwrap_or_default();
+            Comment { author, chapter: c.select(&sel("h4 span.parent a")).next().map(clean).unwrap_or_default(), date, text }
+        })
+        .collect();
+    (comments, doc.select(&sel("#comments_placeholder ol.pagination li.next a")).next().is_some())
+}
+
+/// Bookmarks an AO3 work on the user's account, with their notes (may be empty).
+pub fn ao3_bookmark(work_url: &str, ao3_cookie: &str, notes: &str, private: bool) -> Result<()> {
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&format!("/works/{id}?view_adult=true"))?;
+    let pseud = pseud_in(&page, "bookmark[pseud_id]").ok_or_else(|| anyhow!("AO3 shows no bookmark form for this work. You may have bookmarked it already."))?;
+    let private = if private { "1" } else { "0" };
+    let form = [("bookmark[pseud_id]", pseud.as_str()), ("bookmark[bookmarker_notes]", notes.trim()), ("bookmark[tag_string]", ""), ("bookmark[collection_names]", ""), ("bookmark[private]", private), ("bookmark[rec]", "0"), ("commit", "Create")];
+    s.expect_redirect(s.post(&format!("/works/{id}/bookmarks"), &token, &form)?)
+}
+
+/// Comments on one chapter (0-based, in the order of the download) of an AO3 work.
+pub fn ao3_comment(work_url: &str, chapter: usize, ao3_cookie: &str, text: &str) -> Result<()> {
+    if text.trim().is_empty() {
+        bail!("Write something first.");
+    }
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (_, index) = s.form_page(&format!("/works/{id}/navigate"))?;
+    let chapter_id = chapter_ids(&index).get(chapter).copied().ok_or_else(|| anyhow!("AO3 has no chapter {} for this work any more.", chapter + 1))?;
+    let (token, page) = s.form_page(&format!("/works/{id}/chapters/{chapter_id}?view_adult=true"))?;
+    let pseud = pseud_in(&page, "comment[pseud_id]").ok_or_else(|| anyhow!("AO3 doesn't let you comment on this work (comments may be off)."))?;
+    let form = [("comment[pseud_id]", pseud.as_str()), ("comment[comment_content]", text.trim()), ("commit", "Comment")];
+    s.expect_redirect(s.post(&format!("/chapters/{chapter_id}/comments"), &token, &form)?)
+}
+
+fn ao3_work_id(url: &str) -> Result<u64> {
+    match detect(url)? {
+        Site::Otw(site, id) if site == &AO3 => Ok(id),
+        _ => bail!("Kudos, bookmarks and comments only work for AO3 stories."),
+    }
+}
+
+/// AO3's chapter ids in order, from a work's chapter index (`/works/ID/navigate`).
+fn chapter_ids(page: &scraper::Html) -> Vec<u64> {
+    let sel = scraper::Selector::parse("ol.chapter.index a[href*='/chapters/']").unwrap();
+    page.select(&sel).filter_map(|a| a.value().attr("href")?.rsplit('/').next()?.parse().ok()).collect()
+}
+
+/// The pseud a form posts as: its only one, or the one AO3 preselects (the default).
+fn pseud_in(page: &scraper::Html, field: &str) -> Option<String> {
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let el = page.select(&sel(&format!("[name='{field}']"))).next()?;
+    if el.value().name() != "select" {
+        return el.value().attr("value").map(String::from);
+    }
+    el.select(&sel("option[selected]")).next().or_else(|| el.select(&sel("option")).next())?.value().attr("value").map(String::from)
+}
+
+/// One action on AO3 as the logged-in user. Its own cookie jar, seeded with the saved log-in, so
+/// the session AO3 renews on the first page (with its form token) is the one the post goes with.
+struct Ao3Session(Agent);
+
+impl Ao3Session {
+    fn new(cookie: &str) -> Result<Self> {
+        if cookie.trim().is_empty() {
+            bail!("Log in to AO3 in Settings first.");
+        }
+        let agent: Agent = Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(60))).build().into();
+        let uri: ureq::http::Uri = AO3.home.parse()?;
+        let mut jar = agent.cookie_jar_lock();
+        for c in cookie.split(';').map(str::trim).filter(|c| !c.is_empty()) {
+            jar.insert(ureq::Cookie::parse(c.to_string(), &uri)?, &uri)?;
+        }
+        jar.release();
+        Ok(Self(agent))
+    }
+
+    fn status(resp: &ureq::http::Response<ureq::Body>) -> Result<u16> {
+        let status = resp.status().as_u16();
+        if status == 429 || status >= 500 {
+            bail!("AO3 is busy (HTTP {status}). Try again in a minute.");
+        }
+        Ok(status)
+    }
+
+    /// A page of the logged-in user's, with the form token AO3 put in it.
+    fn form_page(&self, path: &str) -> Result<(String, scraper::Html)> {
+        let mut resp = self.0.get(&format!("{}{path}", AO3.home)).header("User-Agent", USER_AGENT).call().context("AO3 unreachable")?;
+        let status = Self::status(&resp)?;
+        let page = scraper::Html::parse_document(&resp.body_mut().read_to_string()?);
+        let logged_in = page.select(&scraper::Selector::parse("body.logged-in").unwrap()).next().is_some();
+        if status != 200 || !logged_in {
+            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that work (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
+        }
+        let token = page.select(&scraper::Selector::parse("meta[name=csrf-token]").unwrap()).next().and_then(|m| m.value().attr("content")).map(String::from);
+        Ok((token.ok_or_else(|| anyhow!("AO3's pages have changed; Fander can't post there for now."))?, page))
+    }
+
+    fn post(&self, path: &str, token: &str, form: &[(&str, &str)]) -> Result<(u16, String)> {
+        let mut fields = vec![("authenticity_token", token)];
+        fields.extend_from_slice(form);
+        let mut resp = self.0.post(&format!("{}{path}", AO3.home)).header("User-Agent", USER_AGENT).header("X-CSRF-Token", token).send_form(fields).context("AO3 unreachable")?;
+        Ok((Self::status(&resp)?, resp.body_mut().read_to_string()?))
+    }
+
+    /// AO3 redirects after a form it took; otherwise it shows the form again with what was wrong.
+    fn expect_redirect(&self, (status, body): (u16, String)) -> Result<()> {
+        if (300..400).contains(&status) {
+            return Ok(());
+        }
+        let page = scraper::Html::parse_document(&body);
+        let why = page.select(&scraper::Selector::parse("#error, .flash.error, .error").unwrap()).next().map(|e| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
+        bail!("{}", why.filter(|w| !w.is_empty()).unwrap_or_else(|| format!("AO3 didn't take it (HTTP {status}).")))
+    }
 }
 
 /// The ratings a search can ask for, mildest first.
@@ -812,6 +1031,243 @@ pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&st
     Ok(found)
 }
 
+/// Where one author's works are listed, page `page`; None for "Anonymous" or no name. `author` is
+/// one name as a work shows it: AO3 writes a pseud as "Pseud (user)".
+fn author_works_url(site: SearchSite, author: &str, page: u32) -> Option<String> {
+    let author = author.trim();
+    if author.is_empty() || author == "Anonymous" {
+        return None;
+    }
+    let page = page.max(1);
+    Some(match site {
+        SearchSite::Ao3 => match author.strip_suffix(')').and_then(|a| a.rsplit_once(" (")) {
+            Some((pseud, user)) => format!("{}/users/{}/pseuds/{}/works?page={page}", AO3.home, encode(user), encode(pseud)),
+            None => format!("{}/users/{}/works?page={page}", AO3.home, encode(author)),
+        },
+        SearchSite::Wattpad => format!(
+            "https://www.wattpad.com/api/v3/users/{}/stories?offset={}&limit=20&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
+            encode(author),
+            (page - 1) * 20
+        ),
+    })
+}
+
+/// One page (1-based) of an author's works, newest first, 20 a page. AO3 shows logged-in users
+/// the works it hides from guests, as in searches.
+pub fn author_works(site: SearchSite, author: &str, page_no: u32, ao3_cookie: Option<&str>) -> Result<SearchPage> {
+    let url = author_works_url(site, author, page_no).ok_or_else(|| anyhow!("This work has no author page."))?;
+    match site {
+        SearchSite::Ao3 => Ok(parse_otw_search(&AO3, &page(&url, ao3_cookie, " Works by ")?)),
+        SearchSite::Wattpad => parse_wattpad_search(&page(&url, None, "\"stories\"")?),
+    }
+}
+
+/// A list of works on a site: an AO3 collection, series or user's bookmarks, or a Wattpad reading list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListRef {
+    Collection(String),
+    Series(u64),
+    Bookmarks(String),
+    Wattpad(u64),
+}
+
+impl ListRef {
+    /// The list a link points to, if it is one (any page or sub-page of it).
+    pub fn parse(url: &str) -> Option<Self> {
+        let url = url.trim();
+        let rest = url.split_once("://").map_or(url, |x| x.1);
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = host.trim_start_matches("www.");
+        let path = path.split(['?', '#']).next().unwrap_or("");
+        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        let digits = |s: &str| s.split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok());
+        match (host, parts.as_slice()) {
+            ("archiveofourown.org", ["collections", name, ..]) => Some(Self::Collection(name.to_string())),
+            ("archiveofourown.org", ["series", id, ..]) => digits(id).map(Self::Series),
+            ("archiveofourown.org", ["users", user, .., "bookmarks"]) => Some(Self::Bookmarks(user.to_string())),
+            ("wattpad.com", ["list", id, ..]) => digits(id).map(Self::Wattpad),
+            _ => None,
+        }
+    }
+
+    /// The list's own page, for the browser; also names a downloaded list's group.
+    pub fn url(&self) -> String {
+        match self {
+            Self::Collection(name) => format!("{}/collections/{name}", AO3.home),
+            Self::Series(id) => format!("{}/series/{id}", AO3.home),
+            Self::Bookmarks(user) => format!("{}/users/{user}/bookmarks", AO3.home),
+            Self::Wattpad(id) => format!("https://www.wattpad.com/list/{id}"),
+        }
+    }
+
+    pub fn site(&self) -> SearchSite {
+        if matches!(self, Self::Wattpad(_)) { SearchSite::Wattpad } else { SearchSite::Ao3 }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Collection(_) => "Collection",
+            Self::Series(_) => "Series",
+            Self::Bookmarks(_) => "Bookmarks",
+            Self::Wattpad(_) => "Reading list",
+        }
+    }
+}
+
+/// One page of a list: its name and owner, and the works.
+#[derive(Debug, Clone, Default)]
+pub struct ListPage {
+    pub name: String,
+    pub owner: String,
+    pub page: SearchPage,
+}
+
+/// One page (1-based, 20 works) of a list, in the list's own order. AO3 shows logged-in users the
+/// works it hides from guests, as in searches.
+pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Result<ListPage> {
+    let page_no = page_no.max(1);
+    let url = match list {
+        ListRef::Collection(_) | ListRef::Bookmarks(_) => format!("{}/works?page={page_no}", list.url()).replace("/bookmarks/works?", "/bookmarks?"),
+        ListRef::Series(_) => format!("{}?page={page_no}", list.url()),
+        ListRef::Wattpad(id) => {
+            let stories = page(
+                &format!("https://www.wattpad.com/api/v3/lists/{id}/stories?limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl", (page_no - 1) * 20),
+                None,
+                "\"stories\"",
+            )?;
+            let about: serde_json::Value = serde_json::from_str(&page(&format!("https://www.wattpad.com/api/v3/lists/{id}?fields=id,name,user(name)"), None, "\"name\"")?)?;
+            let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
+            return Ok(ListPage { name: text(&about["name"]), owner: text(&about["user"]["name"]), page: parse_wattpad_search(&stories)? });
+        }
+    };
+    let body = page(&url, ao3_cookie, "</html>")?;
+    let doc = scraper::Html::parse_document(&body);
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let clean = |e: scraper::ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let heading = doc.select(&sel("h2.heading")).next().map(clean).unwrap_or_default();
+    let (name, owner) = match list {
+        // "1 - 20 of 345 Works in Yuletide"
+        ListRef::Collection(id) => (heading.split_once(" Works in ").map_or(id.clone(), |x| x.1.to_string()), String::new()),
+        ListRef::Series(_) => (heading.clone(), doc.select(&sel("dl.series.meta a[rel=author]")).map(clean).collect::<Vec<_>>().join(", ")),
+        ListRef::Bookmarks(user) => (format!("Bookmarks by {user}"), user.clone()),
+        ListRef::Wattpad(_) => unreachable!(),
+    };
+    Ok(ListPage { name, owner, page: parse_otw_search(&AO3, &body) })
+}
+
+/// A list found by a search or on an author page.
+#[derive(Debug, Clone)]
+pub struct ListSummary {
+    pub list: ListRef,
+    pub name: String,
+    pub owner: String,
+    pub works: u64,
+}
+
+/// An AO3 collection search. Empty fields mean any.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionSearch {
+    /// Words in the title.
+    pub words: String,
+    /// A fandom (or any tag) the collection is about.
+    pub fandom: String,
+    /// One of `COLLECTION_SORTS`; empty sorts by most works.
+    pub sort: String,
+    /// "GiftExchange", "PromptMeme" or "no_challenge" (AO3's own values).
+    pub challenge: String,
+    /// "true" (closed) or "false" (open to new works).
+    pub closed: String,
+    /// "true" (several fandoms) or "false" (one).
+    pub multifandom: String,
+}
+
+/// How collections can be ordered: (label, AO3 sort column), all biggest or newest first.
+pub const COLLECTION_SORTS: [(&str, &str); 4] = [("Most works", "works_count"), ("Most bookmarks", "bookmarked_items_count"), ("Newest", "created_at"), ("Title", "title.keyword")];
+pub const CHALLENGES: [(&str, &str); 4] = [("Any", ""), ("Gift exchange", "GiftExchange"), ("Prompt meme", "PromptMeme"), ("No challenge", "no_challenge")];
+
+/// Enough to fill a screen: one load asks more pages (a pause between them) until it has this many.
+const COLLECTIONS_WANTED: usize = 20;
+/// ...but asks at most this many pages, so a load never takes long.
+const COLLECTION_PAGES: u32 = 4;
+
+/// AO3 collections with works matching `q`, starting at search page `from` (1-based). Collections
+/// with no works are left out; when they thin a page out, the next pages are asked too (one at a
+/// time, a second apart). Returns the collections and the page to go on from, if any.
+pub fn search_collections(q: &CollectionSearch, from: u32, ao3_cookie: Option<&str>) -> Result<(Vec<ListSummary>, Option<u32>)> {
+    let mut found = vec![];
+    let mut next = Some(from.max(1));
+    while let Some(n) = next.filter(|n| *n < from.max(1) + COLLECTION_PAGES && found.len() < COLLECTIONS_WANTED) {
+        if n > from.max(1) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let (lists, more) = parse_list_blurbs(&page(&collections_url(q, n), ao3_cookie, "collection")?, "li.collection.blurb", "/collections/");
+        found.extend(lists);
+        next = more.then_some(n + 1);
+    }
+    Ok((found, next))
+}
+
+fn collections_url(q: &CollectionSearch, page: u32) -> String {
+    let sort = if q.sort.is_empty() { "works_count" } else { &q.sort };
+    let direction = if sort == "title.keyword" { "asc" } else { "desc" };
+    let mut url = format!("{}/collections?page={page}&collection_search%5Bsort_column%5D={sort}&collection_search%5Bsort_direction%5D={direction}", AO3.home);
+    for (key, val) in [("title", &q.words), ("tag", &q.fandom), ("challenge_type", &q.challenge), ("closed", &q.closed), ("multifandom", &q.multifandom)] {
+        if !val.trim().is_empty() {
+            url += &format!("&collection_search%5B{key}%5D={}", encode(val));
+        }
+    }
+    url
+}
+
+/// An author's own lists: AO3 series, or Wattpad reading lists (the first 50).
+pub fn author_lists(site: SearchSite, author: &str, ao3_cookie: Option<&str>) -> Result<Vec<ListSummary>> {
+    let url = author_works_url(site, author, 1).ok_or_else(|| anyhow!("This work has no author page."))?;
+    Ok(match site {
+        SearchSite::Ao3 => {
+            let url = url.replacen("/works?", "/series?", 1);
+            parse_list_blurbs(&page(&url, ao3_cookie, "</html>")?, "li.series.blurb", "/series/").0
+        }
+        SearchSite::Wattpad => {
+            let url = format!("https://www.wattpad.com/api/v3/users/{}/lists?limit=50&fields=lists(id,name,numStories,user(name))", encode(author));
+            let json: serde_json::Value = serde_json::from_str(&page(&url, None, "\"lists\"")?)?;
+            json["lists"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|l| {
+                    Some(ListSummary {
+                        list: ListRef::Wattpad(l["id"].as_u64()?),
+                        name: l["name"].as_str().unwrap_or("").trim().to_string(),
+                        owner: l["user"]["name"].as_str().unwrap_or(author).to_string(),
+                        works: l["numStories"].as_u64().unwrap_or(0),
+                    })
+                })
+                .filter(|l| l.works > 0)
+                .collect()
+        }
+    })
+}
+
+/// AO3 collection or series blurbs: name (its first link under `prefix`), owner and works count.
+fn parse_list_blurbs(page: &str, blurb: &str, prefix: &str) -> (Vec<ListSummary>, bool) {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let found = doc
+        .select(&sel(blurb))
+        .filter_map(|b| {
+            let link = b.select(&sel(&format!("h4.heading a[href^='{prefix}']"))).next()?;
+            let list = ListRef::parse(&format!("{}{}", AO3.home, link.value().attr("href")?))?;
+            let owner = b.select(&sel("h4.heading a.owner, h4.heading a[rel=author]")).map(clean).collect::<Vec<_>>().join(", ");
+            let works = b.select(&sel("dd.works")).next().map(clean).and_then(|n| n.replace(',', "").parse().ok()).unwrap_or(0);
+            Some(ListSummary { list, name: clean(link), owner, works })
+        })
+        .filter(|l| l.works > 0)
+        .collect();
+    (found, doc.select(&sel("a[rel=next], li.next a")).next().is_some())
+}
+
 /// The address of the tag's own page of works when the search is a single tag and nothing else
 /// (its default order, newest update first, is the same as "Updated").
 fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
@@ -873,12 +1329,14 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
     let sel = |s: &str| Selector::parse(s).unwrap();
     let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let works = doc
-        .select(&sel("li.work.blurb"))
+        // Bookmark pages wrap works in their own blurbs; bookmarked series have no /works/ link and drop out.
+        .select(&sel("li.work.blurb, li.bookmark.blurb"))
         .filter_map(|w| {
             let one = |s: &str| w.select(&sel(s)).next().map(clean).unwrap_or_default();
             let all = |s: &str| w.select(&sel(s)).map(clean).collect::<Vec<_>>();
-            let link = w.select(&sel("h4.heading a[href^='/works/']")).next()?;
-            let id = link.value().attr("href")?.trim_start_matches("/works/").split(|c: char| !c.is_ascii_digit()).next()?.to_string();
+            // "/works/123", or "/collections/<name>/works/123" inside a collection.
+            let link = w.select(&sel("h4.heading a[href*='/works/']")).next()?;
+            let id = link.value().attr("href")?.rsplit("/works/").next()?.split(|c: char| !c.is_ascii_digit()).next().filter(|d| !d.is_empty())?.to_string();
             let chapters = one("dd.chapters");
             let mut tags = all("li.relationships a.tag");
             tags.extend(all("li.characters a.tag"));
@@ -903,18 +1361,22 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
                 updated: iso_date(&one("p.datetime")),
                 status: status_of(&chapters).into(),
                 chapters,
+                cover: String::new(),
                 download_url: String::new(),
             })
         })
         .collect();
-    // "52,232 Found" on searches, "1 - 20 of 78,244 Works in …" on tag pages.
+    // "52,232 Found" on searches, "1 - 20 of 78,244 Works in …" on tag and author pages, just
+    // "8 Works by …" when they fit on one page.
     let count = |h: &str| -> Option<u64> { h.split_whitespace().next()?.replace(',', "").parse().ok() };
     let total = doc
         .select(&sel("h3.heading"))
         .map(clean)
         .find(|h| h.contains("Found"))
         .and_then(|h| count(&h))
-        .or_else(|| doc.select(&sel("h2.heading")).map(clean).find_map(|h| count(h.split_once(" of ")?.1)))
+        .or_else(|| doc.select(&sel("h2.heading")).map(clean).find(|h| h.contains(" Works ") || h.contains(" Bookmarks ")).and_then(|h| count(h.split_once(" of ").map_or(h.as_str(), |x| x.1))))
+        // A series page: "Works: 3" in the series' own stats.
+        .or_else(|| doc.select(&sel("dl.series.meta dl.stats dd.works, dl.stats dd.works")).next().and_then(|d| clean(d).replace(',', "").parse().ok()))
         .unwrap_or(0);
     // Searches mark the link rel="next", tag pages only by its list item.
     SearchPage { works, total, has_more: doc.select(&sel("a[rel=next], li.next a")).next().is_some(), hidden: 0 }
@@ -1077,6 +1539,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn comments_and_kudos_errors() {
+        // Trimmed from a real AO3 comment page: a user, a guest, a deleted account, a reply (left out).
+        let page = r##"<div id="main"><div id="comments_placeholder"><ol class="pagination"><li class="next"><a href="?page=2">Next</a></li></ol><ol class="thread">
+<li class="odd comment group" id="comment_1"><h4 class="heading byline"><a href="/users/Ann/pseuds/Ann">Ann</a><span class='parent'> on <a href="/works/1/chapters/9">Chapter 1</a></span>
+<span class="posted datetime"><abbr class="day">Thu</abbr> <span class="date">15</span> <abbr class="month">Nov</abbr> <span class="year">2018</span></span></h4>
+<blockquote class="userstuff"><p>Loved it.</p><p>More!</p></blockquote></li>
+<li><ol class="thread"><li class="comment" id="comment_9"><h4 class="byline"><a href="/users/Author">Author</a></h4><blockquote class="userstuff"><p>Thanks</p></blockquote></li></ol></li>
+<li class="even guest comment group" id="comment_2"><h4 class="heading byline"><span>Val</span><span class="role"> (Guest)</span><span class='parent'> on <a href="/works/1/chapters/9">Chapter 2</a></span></h4><blockquote class="userstuff"><p>Hi</p></blockquote></li>
+<li class="odd comment group" id="comment_3"><h4 class="heading byline">
+  Account Deleted
+  <span class='parent'> on <a href="#">Chapter 3</a></span></h4><blockquote class="userstuff"><p>Old</p></blockquote></li>
+</ol></div></div>"##;
+        let (comments, more) = parse_comments(page);
+        assert!(more);
+        assert_eq!(comments.iter().map(|c| c.author.as_str()).collect::<Vec<_>>(), ["Ann", "Val", "Account Deleted"]);
+        assert_eq!(comments[0], Comment { author: "Ann".into(), chapter: "Chapter 1".into(), date: "15 Nov 2018".into(), text: "Loved it.\n\nMore!".into() });
+        assert_eq!(kudos_errors(r#"{"errors":{"ip_address":["^You have already left kudos here. :)"]}}"#), ["You have already left kudos here. :)"]);
+        assert_eq!(kudos_errors(r#"{"errors":["^You can't leave kudos on your own work."]}"#), ["You can't leave kudos on your own work."]);
+        assert!(kudos_errors("<html>").is_empty());
+    }
+
+    #[test]
+    fn chapter_ids_and_pseuds() {
+        let nav = scraper::Html::parse_document(r#"<ol class="chapter index group"><li><a href="/works/9/chapters/11">1. A</a></li><li><a href="/works/9/chapters/12">2. B</a></li></ol>"#);
+        assert_eq!(chapter_ids(&nav), [11, 12]);
+        let one = scraper::Html::parse_document(r#"<form><input type="hidden" name="comment[pseud_id]" value="5"></form>"#);
+        assert_eq!(pseud_in(&one, "comment[pseud_id]").as_deref(), Some("5"));
+        let many = scraper::Html::parse_document(r#"<select name="bookmark[pseud_id]"><option value="1">a</option><option selected value="2">b</option></select>"#);
+        assert_eq!(pseud_in(&many, "bookmark[pseud_id]").as_deref(), Some("2"));
+        assert!(ao3_work_id("https://squidgeworld.org/works/3").is_err());
+        assert_eq!(ao3_work_id("https://archiveofourown.org/works/3/chapters/4").unwrap(), 3);
+    }
+
+    #[test]
     fn links_in_the_search_box() {
         assert_eq!(as_link(" https://archiveofourown.org/works/1 ").unwrap(), "https://archiveofourown.org/works/1");
         assert_eq!(as_link("www.wattpad.com/story/7-x").unwrap(), "https://www.wattpad.com/story/7-x");
@@ -1177,6 +1673,96 @@ mod tests {
             let doc = crate::book::parse_html_document(&String::from_utf8_lossy(&bytes), "");
             println!("  {} by {}: looked up in {looked_up:?}, saved in {:?}, {} chapters, {} words (site says {}, {})", info.title, info.author, t.elapsed(), doc.chapters.len(), doc.word_count(), info.chapters, info.words);
             assert_eq!((&w.title, &w.url), (&info.title, &info.url));
+        }
+    }
+
+    #[test]
+    fn collection_search_urls() {
+        let q = CollectionSearch { words: "naruto fics".into(), challenge: "PromptMeme".into(), ..Default::default() };
+        let url = collections_url(&q, 2);
+        assert!(url.starts_with("https://archiveofourown.org/collections?page=2&collection_search%5Bsort_column%5D=works_count&collection_search%5Bsort_direction%5D=desc"), "{url}");
+        assert!(url.contains("&collection_search%5Btitle%5D=naruto%20fics") && url.contains("&collection_search%5Bchallenge_type%5D=PromptMeme") && !url.contains("closed"));
+        assert!(collections_url(&CollectionSearch { sort: "title.keyword".into(), ..Default::default() }, 1).contains("sort_direction%5D=asc"));
+    }
+
+    #[test]
+    fn list_links() {
+        assert_eq!(ListRef::parse("https://archiveofourown.org/collections/yuletide/works?page=2"), Some(ListRef::Collection("yuletide".into())));
+        assert_eq!(ListRef::parse("archiveofourown.org/series/1996009"), Some(ListRef::Series(1996009)));
+        assert_eq!(ListRef::parse("https://archiveofourown.org/users/GingerAnn/pseuds/Ginger/bookmarks"), Some(ListRef::Bookmarks("GingerAnn".into())));
+        assert_eq!(ListRef::parse("https://www.wattpad.com/list/1869525651-beyond-the-ordinary"), Some(ListRef::Wattpad(1869525651)));
+        assert_eq!(ListRef::parse("https://archiveofourown.org/works/16549325"), None);
+        assert_eq!(ListRef::parse("https://www.wattpad.com/story/81573543-text-me"), None);
+        assert_eq!(ListRef::Series(7).url(), "https://archiveofourown.org/series/7");
+        // A series page counts its works in its own stats; bookmarked series are skipped.
+        let series = r#"<h2 class="heading">My series</h2><dl class="series meta group"><dd><dl class="stats"><dt class="works">Works:</dt><dd class="works">3</dd></dl></dd></dl>"#;
+        assert_eq!(parse_otw_search(&AO3, series).total, 3);
+        let marks = r#"<h2 class="heading">1 - 20 of 75 Bookmarks by x</h2>
+            <li class="bookmark blurb group"><h4 class="heading"><a href="/series/4">A series</a></h4></li>
+            <li class="bookmark blurb group"><h4 class="heading"><a href="/works/9">A work</a> by <a rel="author" href="/users/y">y</a></h4></li>"#;
+        let found = parse_otw_search(&AO3, marks);
+        assert_eq!((found.total, found.works.len(), found.works[0].title.as_str()), (75, 1, "A work"));
+        let coll = r#"<h2 class="heading">1 - 20 of 42,935 Works in Yuletide</h2>
+            <li class="work blurb group"><h4 class="heading"><a href="/collections/yuletide/works/77">Gift</a></h4></li>"#;
+        let found = parse_otw_search(&AO3, coll);
+        assert_eq!((found.total, found.works[0].url.as_str()), (42935, "https://archiveofourown.org/works/77"));
+        let blurbs = r#"<li class="collection picture blurb group"><h4 class="heading"><a href="/collections/naruto_fics">Naruto Fics</a>
+            <span class="name">(naruto_fics)</span> by <a class="owner" href="/users/o">o</a></h4><dl class="stats"><dd class="works"><a>1,204</a></dd></dl></li>
+            <li class="collection picture blurb group"><h4 class="heading"><a href="/collections/empty">Empty</a></h4><dl class="stats"><dd class="works"><a>0</a></dd></dl></li>"#;
+        let (lists, _) = parse_list_blurbs(blurbs, "li.collection.blurb", "/collections/");
+        assert_eq!(lists.len(), 1);
+        assert_eq!((&lists[0].list, lists[0].name.as_str(), lists[0].owner.as_str(), lists[0].works), (&ListRef::Collection("naruto_fics".into()), "Naruto Fics", "o", 1204));
+    }
+
+    /// Lists on each site, live: `cargo test -p fander-core live_lists -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_lists() {
+        for list in [ListRef::Wattpad(1869525651), ListRef::Series(1996009), ListRef::Bookmarks("GingerAnn".into())] {
+            let t = Instant::now();
+            let p = list_works(&list, 1, None).unwrap();
+            println!("{list:?}: \"{}\" by {}: {} of {} in {:?}, more: {}", p.name, p.owner, p.page.works.len(), p.page.total, t.elapsed(), p.page.has_more);
+            assert!(!p.page.works.is_empty() && !p.name.is_empty());
+        }
+        let q = CollectionSearch { words: "naruto".into(), ..Default::default() };
+        let t = Instant::now();
+        let (found, next) = search_collections(&q, 1, None).unwrap();
+        println!("collections: {} in {:?} (next page: {next:?}), first: {:?}", found.len(), t.elapsed(), found.first());
+        let q = CollectionSearch { fandom: "Naruto".into(), challenge: "GiftExchange".into(), ..Default::default() };
+        let (gifts, _) = search_collections(&q, 1, None).unwrap();
+        println!("Naruto gift exchanges: {}, first: {:?}", gifts.len(), gifts.first());
+        let first = found.first().unwrap().list.clone();
+        let p = list_works(&first, 1, None).unwrap();
+        println!("{first:?}: \"{}\": {} of {}", p.name, p.page.works.len(), p.page.total);
+        println!("series by GingerAnn: {:?}", author_lists(SearchSite::Ao3, "GingerAnn", None).unwrap());
+        println!("lists by wattpad: {}", author_lists(SearchSite::Wattpad, "wattpad", None).unwrap().len());
+    }
+
+    #[test]
+    fn author_pages() {
+        let url = |site, a| author_works_url(site, a, 2);
+        assert_eq!(url(SearchSite::Ao3, "Stand_of_Fish").unwrap(), "https://archiveofourown.org/users/Stand_of_Fish/works?page=2");
+        assert_eq!(url(SearchSite::Ao3, "Fishy Pen (Stand_of_Fish)").unwrap(), "https://archiveofourown.org/users/Stand_of_Fish/pseuds/Fishy%20Pen/works?page=2");
+        assert_eq!(url(SearchSite::Ao3, "Anonymous"), None);
+        assert_eq!(url(SearchSite::Ao3, " "), None);
+        assert!(url(SearchSite::Wattpad, "Mendokusai_xxx").unwrap().starts_with("https://www.wattpad.com/api/v3/users/Mendokusai_xxx/stories?offset=20&limit=20&"));
+        // One page of works: the heading has no "of".
+        let page = r#"<h2 class="heading">8 Works by <a href="/users/x">x</a></h2><ol class="work index group"></ol>"#;
+        assert_eq!(parse_otw_search(&AO3, page).total, 8);
+        let page = r#"<h2 class="heading">1 - 20 of 45 Works by <a href="/users/x">x</a></h2>"#;
+        assert_eq!(parse_otw_search(&AO3, page).total, 45);
+    }
+
+    /// An author's works on each site, live: `cargo test -p fander-core live_author -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_author() {
+        for (site, author) in [(SearchSite::Wattpad, "Mendokusai_xxx"), (SearchSite::Ao3, "Stand_of_Fish")] {
+            let t = Instant::now();
+            let r = author_works(site, author, 1, None).unwrap();
+            println!("{}: {} of {} in {:?}, more: {}", site.name(), r.works.len(), r.total, t.elapsed(), r.has_more);
+            assert!(!r.works.is_empty() && r.total >= r.works.len() as u64);
+            assert!(r.works.iter().all(|w| w.author.contains(author)));
         }
     }
 
@@ -1428,3 +2014,5 @@ mod tests {
         assert!(!parse_otw_search(&AO3, "<html></html>").has_more);
     }
 }
+
+

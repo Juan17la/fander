@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `hit_of`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -47,6 +47,36 @@ Future<String> logInAo3({required String login, required String password}) =>
 
 /// Forgets the AO3 session on this device.
 Future<void> logOutAo3() => RustLib.instance.api.crateApiFanderLogOutAo3();
+
+/// Leaves kudos on an AO3 work (`url` is the book's source link) as the logged-in user. False: already left.
+Future<bool> ao3Kudos({required String url}) =>
+    RustLib.instance.api.crateApiFanderAo3Kudos(url: url);
+
+/// Bookmarks an AO3 work on the user's account.
+Future<void> ao3Bookmark({
+  required String url,
+  required String notes,
+  required bool private,
+}) => RustLib.instance.api.crateApiFanderAo3Bookmark(
+  url: url,
+  notes: notes,
+  private: private,
+);
+
+/// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
+Future<void> ao3Comment({
+  required String url,
+  required int chapter,
+  required String text,
+}) => RustLib.instance.api.crateApiFanderAo3Comment(
+  url: url,
+  chapter: chapter,
+  text: text,
+);
+
+/// One page (1-based) of an AO3 work's comments, replies left out.
+Future<CommentsPage> ao3Comments({required String url, required int page}) =>
+    RustLib.instance.api.crateApiFanderAo3Comments(url: url, page: page);
 
 /// Imports an EPUB/HTML/TXT file; returns the new book id.
 Future<PlatformInt64> importFile({required String path}) =>
@@ -92,6 +122,79 @@ Future<SearchResults> searchSite({
   site: site,
   query: query,
   page: page,
+);
+
+/// One page (1-based) of one author's works on the site with this name, newest first. `author` is
+/// one name as a result shows it (results with several list them comma-separated).
+Future<SearchResults> authorWorks({
+  required String site,
+  required String author,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderAuthorWorks(
+  site: site,
+  author: author,
+  page: page,
+);
+
+/// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
+ListLink? asList({required String text}) =>
+    RustLib.instance.api.crateApiFanderAsList(text: text);
+
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+Future<ListResults> listWorks({required String url, required int page}) =>
+    RustLib.instance.api.crateApiFanderListWorks(url: url, page: page);
+
+List<(String, String)> collectionSorts() =>
+    RustLib.instance.api.crateApiFanderCollectionSorts();
+
+List<(String, String)> collectionChallenges() =>
+    RustLib.instance.api.crateApiFanderCollectionChallenges();
+
+/// AO3 collections with works matching `query`, from search page `page` (1 to start). Asks a few
+/// pages, a second apart, until it has about 20, so a load can take several seconds.
+Future<ListHits> searchCollections({
+  required CollectionQuery query,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderSearchCollections(
+  query: query,
+  page: page,
+);
+
+/// One author's own lists: their AO3 series, or Wattpad reading lists.
+Future<List<ListHit>> authorLists({
+  required String site,
+  required String author,
+}) =>
+    RustLib.instance.api.crateApiFanderAuthorLists(site: site, author: author);
+
+Future<List<GroupEntry>> listGroups() =>
+    RustLib.instance.api.crateApiFanderListGroups();
+
+/// A new group; for a downloaded list (`source_url`), the group it already has.
+Future<PlatformInt64> createGroup({required String name, String? sourceUrl}) =>
+    RustLib.instance.api.crateApiFanderCreateGroup(
+      name: name,
+      sourceUrl: sourceUrl,
+    );
+
+Future<void> renameGroup({required PlatformInt64 id, required String name}) =>
+    RustLib.instance.api.crateApiFanderRenameGroup(id: id, name: name);
+
+/// Deletes the group; its stories stay in the library.
+Future<void> deleteGroup({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiFanderDeleteGroup(id: id);
+
+Future<void> addToGroup({
+  required PlatformInt64 group,
+  required PlatformInt64 book,
+}) => RustLib.instance.api.crateApiFanderAddToGroup(group: group, book: book);
+
+Future<void> removeFromGroup({
+  required PlatformInt64 group,
+  required PlatformInt64 book,
+}) => RustLib.instance.api.crateApiFanderRemoveFromGroup(
+  group: group,
+  book: book,
 );
 
 /// The same search on the site itself, for the browser.
@@ -257,11 +360,17 @@ Future<List<Slide>> readingSlides({required int year, required bool rewind}) =>
       rewind: rewind,
     );
 
+/// Last year's Rewind, playable from Your reading all of January.
+Future<int?> rewindYear() => RustLib.instance.api.crateApiFanderRewindYear();
+
 /// Last year's Rewind, to show once in January.
 Future<int?> rewindDue() => RustLib.instance.api.crateApiFanderRewindDue();
 
 Future<void> markRewindSeen({required int year}) =>
     RustLib.instance.api.crateApiFanderMarkRewindSeen(year: year);
+
+CoverArtView coverArt({required String fandom, required String title}) =>
+    RustLib.instance.api.crateApiFanderCoverArt(fandom: fandom, title: title);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Book>>
 abstract class Book implements RustOpaqueInterface {
@@ -360,6 +469,11 @@ class BookEntry {
   final PlatformInt64 block;
   final double progress;
 
+  /// Kudos/votes and hits/reads when downloaded (0 if unknown), and the site's cover image link (empty: generated cover).
+  final PlatformInt64 likes;
+  final PlatformInt64 reads;
+  final String cover;
+
   const BookEntry({
     required this.id,
     required this.title,
@@ -377,6 +491,9 @@ class BookEntry {
     required this.chapter,
     required this.block,
     required this.progress,
+    required this.likes,
+    required this.reads,
+    required this.cover,
   });
 
   @override
@@ -396,7 +513,10 @@ class BookEntry {
       path.hashCode ^
       chapter.hashCode ^
       block.hashCode ^
-      progress.hashCode;
+      progress.hashCode ^
+      likes.hashCode ^
+      reads.hashCode ^
+      cover.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -418,7 +538,133 @@ class BookEntry {
           path == other.path &&
           chapter == other.chapter &&
           block == other.block &&
-          progress == other.progress;
+          progress == other.progress &&
+          likes == other.likes &&
+          reads == other.reads &&
+          cover == other.cover;
+}
+
+/// An AO3 collection search; empty fields mean any.
+class CollectionQuery {
+  final String words;
+  final String fandom;
+
+  /// A value of `collection_sorts`; empty sorts by most works.
+  final String sort;
+
+  /// A value of `collection_challenges`.
+  final String challenge;
+
+  /// "true" closed, "false" open.
+  final String closed;
+
+  /// "true" several fandoms, "false" one.
+  final String multifandom;
+
+  const CollectionQuery({
+    required this.words,
+    required this.fandom,
+    required this.sort,
+    required this.challenge,
+    required this.closed,
+    required this.multifandom,
+  });
+
+  @override
+  int get hashCode =>
+      words.hashCode ^
+      fandom.hashCode ^
+      sort.hashCode ^
+      challenge.hashCode ^
+      closed.hashCode ^
+      multifandom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CollectionQuery &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          fandom == other.fandom &&
+          sort == other.sort &&
+          challenge == other.challenge &&
+          closed == other.closed &&
+          multifandom == other.multifandom;
+}
+
+/// One comment on an AO3 work: author, "Chapter 3" (empty for one-chapter works), "15 Nov 2018", plain text.
+class CommentInfo {
+  final String author;
+  final String chapter;
+  final String date;
+  final String text;
+
+  const CommentInfo({
+    required this.author,
+    required this.chapter,
+    required this.date,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      author.hashCode ^ chapter.hashCode ^ date.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommentInfo &&
+          runtimeType == other.runtimeType &&
+          author == other.author &&
+          chapter == other.chapter &&
+          date == other.date &&
+          text == other.text;
+}
+
+class CommentsPage {
+  final List<CommentInfo> comments;
+  final bool hasMore;
+
+  const CommentsPage({required this.comments, required this.hasMore});
+
+  @override
+  int get hashCode => comments.hashCode ^ hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommentsPage &&
+          runtimeType == other.runtimeType &&
+          comments == other.comments &&
+          hasMore == other.hasMore;
+}
+
+/// A generated cover's drawing and colors for a story (the art lives in the repo's covers/ folder).
+class CoverArtView {
+  /// SVG, viewBox 0 0 170 221 (the cover above its author band), drawn in one ink; empty if none.
+  final String svg;
+
+  /// Hue in degrees and lightness 0..1 for the cover's two tones.
+  final double hue;
+  final double shade;
+
+  const CoverArtView({
+    required this.svg,
+    required this.hue,
+    required this.shade,
+  });
+
+  @override
+  int get hashCode => svg.hashCode ^ hue.hashCode ^ shade.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoverArtView &&
+          runtimeType == other.runtimeType &&
+          svg == other.svg &&
+          hue == other.hue &&
+          shade == other.shade;
 }
 
 class DownloadProgress {
@@ -467,6 +713,38 @@ class FandomTags {
           freeforms == other.freeforms;
 }
 
+class GroupEntry {
+  final PlatformInt64 id;
+  final String name;
+
+  /// The list's link for a downloaded list; None for one the user made.
+  final String? sourceUrl;
+
+  /// Book ids (i32, since Dart reads 64-bit lists as BigInts).
+  final Int32List books;
+
+  const GroupEntry({
+    required this.id,
+    required this.name,
+    this.sourceUrl,
+    required this.books,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ sourceUrl.hashCode ^ books.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupEntry &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          sourceUrl == other.sourceUrl &&
+          books == other.books;
+}
+
 class Language {
   final String code;
 
@@ -485,6 +763,123 @@ class Language {
           runtimeType == other.runtimeType &&
           code == other.code &&
           name == other.name;
+}
+
+/// A list found by a search or on an author page.
+class ListHit {
+  final String url;
+  final String site;
+  final String kind;
+  final String name;
+  final String owner;
+  final PlatformInt64 works;
+
+  const ListHit({
+    required this.url,
+    required this.site,
+    required this.kind,
+    required this.name,
+    required this.owner,
+    required this.works,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      site.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      owner.hashCode ^
+      works.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListHit &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          site == other.site &&
+          kind == other.kind &&
+          name == other.name &&
+          owner == other.owner &&
+          works == other.works;
+}
+
+class ListHits {
+  final List<ListHit> lists;
+
+  /// The search page to go on from with Load more; None when there are no more.
+  final int? nextPage;
+
+  const ListHits({required this.lists, this.nextPage});
+
+  @override
+  int get hashCode => lists.hashCode ^ nextPage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListHits &&
+          runtimeType == other.runtimeType &&
+          lists == other.lists &&
+          nextPage == other.nextPage;
+}
+
+/// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
+/// "Bookmarks", "Reading list").
+class ListLink {
+  final String url;
+  final String site;
+  final String kind;
+
+  const ListLink({required this.url, required this.site, required this.kind});
+
+  @override
+  int get hashCode => url.hashCode ^ site.hashCode ^ kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListLink &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          site == other.site &&
+          kind == other.kind;
+}
+
+class ListResults {
+  final String name;
+  final String owner;
+  final List<StoryPreview> works;
+  final PlatformInt64 total;
+  final bool hasMore;
+
+  const ListResults({
+    required this.name,
+    required this.owner,
+    required this.works,
+    required this.total,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      owner.hashCode ^
+      works.hashCode ^
+      total.hashCode ^
+      hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListResults &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          owner == other.owner &&
+          works == other.works &&
+          total == other.total &&
+          hasMore == other.hasMore;
 }
 
 /// One spoken piece: where it is on the page and what the voice says.
@@ -783,6 +1178,9 @@ class StoryPreview {
   /// The same in the site's words, e.g. "1.2k kudos", "34k hits", "Updated 2024-04-10".
   final List<String> facts;
 
+  /// Cover image link (Wattpad); empty means a generated cover.
+  final String cover;
+
   /// Id of the copy already in the library, if any (downloading updates it).
   final PlatformInt64? existingId;
 
@@ -802,6 +1200,7 @@ class StoryPreview {
     required this.reads,
     required this.updated,
     required this.facts,
+    required this.cover,
     this.existingId,
   });
 
@@ -822,6 +1221,7 @@ class StoryPreview {
       reads.hashCode ^
       updated.hashCode ^
       facts.hashCode ^
+      cover.hashCode ^
       existingId.hashCode;
 
   @override
@@ -844,6 +1244,7 @@ class StoryPreview {
           reads == other.reads &&
           updated == other.updated &&
           facts == other.facts &&
+          cover == other.cover &&
           existingId == other.existingId;
 }
 

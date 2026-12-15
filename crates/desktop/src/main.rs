@@ -39,10 +39,14 @@ pub enum Page {
     Stats,
     /// About one story: summary, tags, stats.
     Details(i64),
+    /// The AO3 account: log in, or who is logged in and Log out.
+    Ao3,
 }
 
 /// In-app confirmation dialog (replaces the OS prompt so it matches the app).
 pub struct Confirm {
+    /// Deleting something: trash icon and a red button.
+    pub danger: bool,
     pub title: SharedString,
     pub detail: SharedString,
     pub action: SharedString,
@@ -66,7 +70,7 @@ pub struct Fander {
     focus: FocusHandle,
     refocus: bool,
     /// (message, is_error, shown at, id that replays the arrival)
-    toast: Option<(SharedString, bool, Instant, usize)>,
+    toast: Option<(SharedString, widgets::Tone, Instant, usize)>,
     toasts_shown: usize,
     /// A newer release on GitHub: (version, page).
     update: Option<(String, String)>,
@@ -80,12 +84,30 @@ pub struct Fander {
     pub(crate) jobs: Vec<pages::activity::Job>,
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
+    /// Library groups, and the one the Library shows (None: all stories).
+    pub(crate) groups: Vec<fander_core::library::Group>,
+    pub(crate) group_filter: Option<i64>,
+    /// The group dialog (pick groups for stories, new group, rename), and its name box.
+    pub(crate) group_dialog: Option<pages::groups::GroupDialog>,
+    pub(crate) group_name: Entity<TextInput>,
+    /// Search box of the group's "Add stories" dialog.
+    pub(crate) group_search: Entity<TextInput>,
+    /// A whole list downloading into its group, or the last one.
+    pub(crate) list_job: Option<pages::lists::ListJob>,
     /// Library shows wide rows instead of the cover grid (remembered).
     pub(crate) library_list: bool,
     pub(crate) confirm: Option<Confirm>,
     pub(crate) stats: pages::stats::StatsState,
     /// Rewind playing over everything (the yearly recap).
     pub(crate) rewind: Option<pages::stats::Rewind>,
+    /// AO3 works the user left kudos on this session (source links).
+    pub(crate) kudos_left: std::collections::HashSet<String>,
+    /// AO3 works bookmarked this session (source links).
+    pub(crate) bookmarked: std::collections::HashSet<String>,
+    /// Comments of the AO3 story whose details are open.
+    pub(crate) comments: Option<pages::comments::Comments>,
+    /// The Library page's scroll position (for its back-to-top button).
+    pub(crate) library_scroll: ScrollHandle,
     /// Wi-Fi sync server while Settings > Sync is on, and how many syncs it has seen.
     pub(crate) sync: Option<(fander_core::sync::Server, u32)>,
     /// Whether the OS is in dark mode (for the System theme).
@@ -146,11 +168,21 @@ impl Fander {
             opening: None,
             jobs: vec![],
             selected: None,
+            groups: vec![],
+            group_filter: None,
+            group_dialog: None,
+            group_name: cx.new(|cx| TextInput::new("Group name, e.g. Comfort reads", cx)),
+            group_search: cx.new(|cx| TextInput::new("Search your stories", cx).leading(icon::SEARCH)),
+            list_job: None,
             library_list: lib_list,
             confirm: None,
             sync: None,
             stats: Default::default(),
             rewind: None,
+            kudos_left: Default::default(),
+            comments: None,
+            bookmarked: Default::default(),
+            library_scroll: ScrollHandle::new(),
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -158,14 +190,12 @@ impl Fander {
             _appearance: appearance,
         };
         app.refresh();
+        cx.subscribe(&app.group_name, |this, _, _: &crate::input::Submit, cx| this.submit_group_name(cx)).detach();
+        cx.observe(&app.group_search, |_, _, cx| cx.notify()).detach();
+        // Look for a newer release now and every 12 hours while the app stays open.
         cx.spawn(async move |this, cx| {
-            let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
-            if let Ok(Some(found)) = found {
-                this.update(cx, |this, cx| {
-                    this.update = Some(found);
-                    cx.notify();
-                })
-                .ok();
+            while this.update(cx, |this, cx| this.check_for_update(false, cx)).is_ok() {
+                cx.background_executor().timer(Duration::from_secs(12 * 3600)).await;
             }
         })
         .detach();
@@ -192,10 +222,58 @@ impl Fander {
                     app.submit_find(cx);
                 }
                 "settings" => app.page = Page::Settings,
+                // settings-0 .. settings-5: one tab each.
+                p if p.starts_with("settings-") => {
+                    app.page = Page::Settings;
+                    app.settings.tab = p[9..].parse().unwrap_or(0);
+                }
+                "details" => {
+                    if let Some(id) = app.books.iter().find(|b| !b.meta.summary.is_empty()).or(app.books.first()).map(|b| b.id) {
+                        app.page = Page::Details(id);
+                    }
+                }
+                "activity" => app.page = Page::Activity,
+                "ao3" => app.page = Page::Ao3,
+                "author" => app.open_author(fander_core::source::SearchSite::Wattpad, "Mendokusai_xxx".into(), cx),
+                "list" => app.open_list(fander_core::source::ListRef::Wattpad(1869525651), String::new(), String::new(), cx),
+                "find-lists" => {
+                    app.page = Page::Find;
+                    app.find.words.update(cx, |i, cx| i.set_text("naruto", cx));
+                    app.dev_lists(cx);
+                }
+                "group-dialog" => {
+                    app.page = Page::Library;
+                    let ids = app.books.iter().take(1).map(|b| b.id).collect();
+                    app.open_group_dialog(pages::groups::GroupDialog::Pick(ids), cx);
+                }
+                "group-add" => {
+                    app.page = Page::Library;
+                    if let Some(g) = app.groups.first().map(|g| g.id) {
+                        app.group_filter = Some(g);
+                        app.open_group_dialog(pages::groups::GroupDialog::Add(g), cx);
+                    }
+                }
+                "library-top" => {
+                    // Scrolled far down, so the back-to-top button shows.
+                    app.page = Page::Library;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(800)).await;
+                        this.update(cx, |this, cx| {
+                            this.library_scroll.set_offset(point(px(0.), px(-100_000.)));
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
                 "stats" => app.open_stats(None, cx),
                 "rewind" => {
                     let y = app.lib.lock().unwrap().this_year().unwrap_or_default();
                     app.open_rewind(y, cx);
+                    // FANDER_DEV_REWIND_AT=3: start on that card.
+                    if let (Some(r), Some(at)) = (app.rewind.as_mut(), std::env::var("FANDER_DEV_REWIND_AT").ok().and_then(|v| v.parse::<usize>().ok())) {
+                        r.at = at.min(r.slides.len() - 1);
+                    }
                 }
                 "onboarding" => app.page = Page::Onboarding,
                 "opening" => app.opening = Some("Harry Potter and the Methods of Rationality".into()),
@@ -203,7 +281,7 @@ impl Fander {
                     app.page = Page::Find;
                     app.download.lookup = pages::download::Lookup::Loading;
                 }
-                "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" => {
+                "reader" | "typography" | "voices" | "contents" | "translate" | "narrating" | "read-aloud" | "bookmark" => {
                     app.page = Page::Library;
                     if let Some(b) = app.books.first() {
                         let id = b.id;
@@ -213,13 +291,40 @@ impl Fander {
                             "voices" => Some(pages::reader::Panel::Voices),
                             "contents" => Some(pages::reader::Panel::Contents),
                             "translate" => Some(pages::reader::Panel::Translate),
+                            "read-aloud" => Some(pages::reader::Panel::ReadAloud),
+                            "bookmark" => Some(pages::reader::Panel::Bookmark),
                             _ => None,
                         };
                         #[cfg(debug_assertions)]
-                        if page == "narrating" {
+                        if page == "narrating" || page == "read-aloud" {
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(Duration::from_millis(900)).await;
                                 this.update(cx, |this, cx| this.dev_fake_narration(cx)).ok();
+                            })
+                            .detach();
+                        }
+                        // FANDER_DEV_KEYS=right,right,left / FANDER_DEV_SCROLL=400x60: act on the open reader.
+                        if let Ok(keys) = std::env::var("FANDER_DEV_KEYS") {
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_millis(1500)).await;
+                                for key in keys.split(',') {
+                                    this.update(cx, |this, cx| this.on_key(key, cx)).ok();
+                                    cx.background_executor().timer(Duration::from_millis(600)).await;
+                                }
+                            })
+                            .detach();
+                        }
+                        if let Some((by, n)) = std::env::var("FANDER_DEV_SCROLL").ok().and_then(|v| {
+                            let (by, n) = v.split_once('x')?;
+                            Some((by.parse::<f32>().ok()?, n.parse::<u32>().ok()?))
+                        }) {
+                            // "400x60": 60 wheel steps of 400 px (the list only measures what it has drawn).
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(Duration::from_millis(1500)).await;
+                                for _ in 0..n {
+                                    this.update(cx, |this, cx| this.dev_scroll(by, cx)).ok();
+                                    cx.background_executor().timer(Duration::from_millis(40)).await;
+                                }
                             })
                             .detach();
                         }
@@ -244,16 +349,18 @@ impl Fander {
         app
     }
 
+    /// Books and groups (deleting a book takes it out of its groups).
     pub(crate) fn refresh(&mut self) {
-        match self.lib.lock().unwrap().list() {
-            Ok(b) => self.books = b,
-            Err(e) => self.toast = Some((format!("Library error: {e:#}").into(), true, Instant::now(), 0)),
+        let lib = self.lib.lock().unwrap();
+        match lib.list().and_then(|b| Ok((b, lib.groups()?))) {
+            Ok((b, g)) => (self.books, self.groups) = (b, g),
+            Err(e) => self.toast = Some((format!("Library error: {e:#}").into(), widgets::Tone::Error, Instant::now(), 0)),
         }
     }
 
-    pub(crate) fn notify_user(&mut self, msg: impl Into<SharedString>, error: bool, cx: &mut Context<Self>) {
+    pub(crate) fn notify_user(&mut self, msg: impl Into<SharedString>, tone: widgets::Tone, cx: &mut Context<Self>) {
         self.toasts_shown += 1;
-        self.toast = Some((msg.into(), error, Instant::now(), self.toasts_shown));
+        self.toast = Some((msg.into(), tone, Instant::now(), self.toasts_shown));
         cx.notify();
     }
 
@@ -275,6 +382,30 @@ impl Fander {
 
     pub(crate) fn ao3_cookie(&self) -> Option<String> {
         self.lib.lock().unwrap().setting("ao3_cookie").filter(|c| !c.is_empty())
+    }
+
+    /// Asks GitHub for a newer release. `manual` (Settings > About) always says what it found;
+    /// the automatic checks only show the update pill.
+    pub(crate) fn check_for_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async { fander_core::update::newer_release(env!("CARGO_PKG_VERSION")) }).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(Some(found)) => {
+                        if manual {
+                            this.notify_user(format!("Fander {} is out. Use the Update button at the top right.", found.0), Tone::Info, cx);
+                        }
+                        this.update = Some(found);
+                    }
+                    Ok(None) if manual => this.notify_user(format!("You have the latest version ({}).", env!("CARGO_PKG_VERSION")), Tone::Success, cx),
+                    Err(e) if manual => this.notify_user(format!("Couldn't check for updates: {e:#}"), Tone::Error, cx),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Re-downloads a story already in the library, keeping the reading position.
@@ -308,8 +439,8 @@ impl Fander {
             this.update(cx, |this, cx| {
                 this.refresh();
                 match errors.is_empty() {
-                    true => this.notify_user("Imported.", false, cx),
-                    false => this.notify_user(errors.join("; "), true, cx),
+                    true => this.notify_user("Imported.", Tone::Success, cx),
+                    false => this.notify_user(errors.join("; "), Tone::Error, cx),
                 }
             })
             .ok();
@@ -326,7 +457,20 @@ impl Fander {
         on_yes: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.confirm = Some(Confirm { title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
+        self.confirm = Some(Confirm { danger: true, title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
+        cx.notify();
+    }
+
+    /// Like `ask`, for a question that deletes nothing (no trash icon, no red button).
+    pub(crate) fn ask_plain(
+        &mut self,
+        title: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        action: impl Into<SharedString>,
+        on_yes: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm = Some(Confirm { danger: false, title: title.into(), detail: detail.into(), action: action.into(), on_yes: Box::new(on_yes) });
         cx.notify();
     }
 
@@ -353,7 +497,7 @@ impl Fander {
         self.ask(title, detail, "Delete", move |this, cx| {
             let errors: Vec<String> = ids.iter().filter_map(|id| this.lib.lock().unwrap().remove(*id).err().map(|e| format!("{e:#}"))).collect();
             if !errors.is_empty() {
-                this.notify_user(format!("Delete failed: {}", errors.join("; ")), true, cx);
+                this.notify_user(format!("Delete failed: {}", errors.join("; ")), Tone::Error, cx);
             }
             this.selected = None;
             this.refresh();
@@ -374,7 +518,7 @@ impl Fander {
             return then(self, cx);
         }
         if self.installing.lock().unwrap().is_some() {
-            return self.notify_user("The voice is still downloading…", false, cx);
+            return self.notify_user("The voice is still downloading…", Tone::Warn, cx);
         }
         *self.installing.lock().unwrap() = Some(0);
         let progress = self.installing.clone();
@@ -394,11 +538,11 @@ impl Fander {
                 .await;
             this.update(cx, |this, cx| match res {
                 Ok(()) => {
-                    this.notify_user("Offline voice installed.", false, cx);
+                    this.notify_user("Offline voice installed.", Tone::Success, cx);
                     this.speaker.warm_up(this.prefs.voice);
                     then(this, cx);
                 }
-                Err(e) => this.notify_user(format!("Voice download failed: {e:#}"), true, cx),
+                Err(e) => this.notify_user(format!("Voice download failed: {e:#}"), Tone::Error, cx),
             })
             .ok();
         })
@@ -409,7 +553,7 @@ impl Fander {
         if self.installing.lock().unwrap().is_some() || self.tr_installing.lock().unwrap().is_some() {
             cx.notify();
         }
-        if self.toast.as_ref().is_some_and(|(_, err, at, _)| at.elapsed() > Duration::from_secs(if *err { 8 } else { 4 })) {
+        if self.toast.as_ref().is_some_and(|(_, err, at, _)| at.elapsed() > Duration::from_secs(if matches!(err, widgets::Tone::Error | widgets::Tone::Warn) { 8 } else { 4 })) {
             self.toast = None;
             cx.notify();
         }
@@ -426,7 +570,7 @@ impl Fander {
         let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
         let nav = |id, ic, ic_sel, label: &'static str, page: Page, this: &Self, cx: &mut Context<Self>| {
-            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_)));
+            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))) || (page == Page::Settings && this.page == Page::Ao3);
             let item = if rail {
                 nav_item(id, ic, ic_sel, "", selected, &t).w(px(56.)).px_0().gap_0().justify_center().tooltip(move |_, cx| cx.new(|_| pages::library::Tip(label)).into())
             } else {
@@ -496,7 +640,7 @@ impl Fander {
                             Some(pct) => d
                                 .child(div().text_size(px(12.)).child(format!("Downloading… {pct}%")))
                                 .child(progress_bar(pct as f32 / 100., t.on_tertiary_container, theme::alpha(t.on_tertiary_container, 0.18), 4.)),
-                            None => d.child(div().text_size(px(12.)).child("Needed for read-aloud. About 130 MB, once.")).child(
+                            None => d.child(div().text_size(px(12.)).child("For read-aloud. A 130 MB download, once.")).child(
                                 div().flex().child(
                                     text_button("sb-voice", Some(icon::DOWNLOAD), "Download", &t)
                                         .ml(px(-12.))
@@ -538,7 +682,7 @@ impl Fander {
                         .flex_col()
                         .gap_3()
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(icon(icon::TRASH, 24., t.on_danger_container))
+                        .when(c.danger, |d| d.child(icon(icon::TRASH, 24., t.on_danger_container)))
                         .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).line_clamp(3).child(c.title.clone()))
                         .child(div().text_size(px(14.)).text_color(t.muted).child(c.detail.clone()))
                         .child(
@@ -550,9 +694,7 @@ impl Fander {
                                 .child(text_button("confirm-no", None, "Cancel", &t).on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))))
                                 .child(
                                     filled_button("confirm-yes", None, c.action.clone(), &t)
-                                        .bg(t.danger_container)
-                                        .text_color(t.on_danger_container)
-                                        .hover(move |s| s.bg(danger_hover))
+                                        .when(c.danger, |b| b.bg(t.danger_container).text_color(t.on_danger_container).hover(move |s| s.bg(danger_hover)))
                                         .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
                                 ),
                         )
@@ -591,10 +733,10 @@ impl Fander {
     }
 
     fn render_toast(&self) -> Option<impl IntoElement> {
-        let (msg, err, _, n) = self.toast.clone()?;
+        let (msg, tone, _, n) = self.toast.clone()?;
         let t = self.theme;
-        // Inverse surface, like a Material snackbar.
-        let (bg, fg) = (t.text, t.bg);
+        // Info on the inverse surface, like a Material snackbar; the rest in their tone's color.
+        let (bg, fg, ic) = tone.colors(&t);
         Some(
             div().absolute().bottom(px(24.)).left_0().right_0().flex().justify_center().child(
                 div()
@@ -609,7 +751,7 @@ impl Fander {
                     .text_color(fg)
                     .shadow_lg()
                     .text_size(px(14.))
-                    .child(icon(if err { icon::WARNING } else { icon::DONE }, 18., if err { t.danger_container } else { t.primary_container }))
+                    .child(icon(ic, 18., fg))
                     .child(msg)
                     .with_animation(("toast", n), Animation::new(Duration::from_millis(260)).with_easing(ease_out), {
                         let rise = if t.reduce_motion { 0. } else { 16. };
@@ -627,7 +769,7 @@ impl Render for Fander {
         }
         let t = self.theme;
         let body = if self.reader.is_some() {
-            self.render_reader(cx).into_any_element()
+            self.render_reader(window.viewport_size().width >= px(1000.), cx).into_any_element()
         } else if let Some(title) = self.opening.clone() {
             self.render_reader_skeleton(&title, cx).into_any_element()
         } else if self.page == Page::Onboarding {
@@ -639,6 +781,7 @@ impl Render for Fander {
                 Page::Settings => self.render_settings(cx).into_any_element(),
                 Page::Stats => self.render_stats(cx).into_any_element(),
                 Page::Details(id) => self.render_details(id, cx).into_any_element(),
+                Page::Ao3 => self.render_ao3(cx).into_any_element(),
                 _ => self.render_library(cx).into_any_element(),
             };
             let key: ElementId = match self.page {
@@ -647,6 +790,7 @@ impl Render for Fander {
                 Page::Settings => "page-set".into(),
                 Page::Stats => ("page-stats", self.stats.year as usize).into(),
                 Page::Details(id) => ("page-info", id as usize).into(),
+                Page::Ao3 => "page-ao3".into(),
                 _ => "page-lib".into(),
             };
             div()
@@ -691,8 +835,9 @@ impl Render for Fander {
             .children(csd.map(|_| self.render_titlebar(window, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
             .children(self.render_update(cx))
-            .children(self.render_rewind(cx))
+            .children(self.render_rewind(window, cx))
             .children(self.render_confirm(cx))
+            .children(self.render_group_dialog(cx))
             .children(self.render_toast())
             .when(csd.is_some_and(|tiling| !tiling.is_tiled()), |d| d.children(resize_edges()))
     }
@@ -794,7 +939,7 @@ actions!(fander, [Quit]);
 
 fn main() {
     fander_core::translate::init_threads();
-    Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
+    Application::new().with_assets(assets::Assets).with_http_client(std::sync::Arc::new(assets::CoverClient)).run(|cx: &mut App| {
         assets::load_fonts(cx);
         input::bind_keys(cx);
         // macOS app menu (Cmd+Q); other platforms ignore menus.
@@ -802,7 +947,17 @@ fn main() {
         cx.set_menus(vec![Menu { name: "Fander".into(), items: vec![MenuItem::action("Quit Fander", Quit)] }]);
         #[cfg(target_os = "macos")]
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        let bounds = Bounds::centered(None, size(px(1240.), px(840.)), cx);
+        #[allow(unused_mut)]
+        let mut start = size(px(1240.), px(840.));
+        // Dev-only: FANDER_DEV_SIZE=860x600 opens at that size (small-window screenshots).
+        #[cfg(debug_assertions)]
+        if let Some((w, h)) = std::env::var("FANDER_DEV_SIZE").ok().and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+        }) {
+            start = size(px(w), px(h));
+        }
+        let bounds = Bounds::centered(None, start, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

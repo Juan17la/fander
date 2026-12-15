@@ -2,7 +2,7 @@
 //! Library stories add read / update / delete; search results add "Add to library".
 
 use crate::assets::icon;
-use crate::pages::library::{cover_label, split_tags, status_badge};
+use crate::pages::library::{badges, split_tags};
 use crate::theme::Theme;
 use crate::widgets::*;
 use crate::{Fander, Page};
@@ -12,14 +12,15 @@ use gpui::*;
 
 /// The page itself. `reading` is (chapter, progress) for a library story; `back` and `actions`
 /// come from the caller.
-pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String>, back: impl IntoElement, actions: impl IntoElement, t: &Theme) -> Stateful<Div> {
+/// `author` replaces the plain "by …" line (search results link it to the author's page).
+pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyElement>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, t: &Theme) -> Stateful<Div> {
     let t = *t;
     let stat = |ic: &'static str, text: String| div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text);
     let section = |title: &'static str, body: Div| div().flex().flex_col().gap_3().child(section_heading(title, &t)).child(body);
     let chips = |items: Vec<&String>| div().flex().flex_wrap().gap_2().children(items.into_iter().map(|s| chip(s.clone(), &t)));
     let (rels, tags) = split_tags(&m.tags);
 
-    let top = card(&t).p_6().flex().gap_8().child(cover(&m.title, &m.author, &cover_label(m), 200., reading.map(|r| r.1 as f32), &t)).child(
+    let top = card(&t).p_6().flex().gap_8().child(cover(m, 200., reading.map(|r| r.1 as f32), &t)).child(
         div()
             .flex()
             .flex_col()
@@ -31,12 +32,10 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .when(!m.site.is_empty(), |d| d.child(badge(m.site.clone(), t.primary_container, t.on_primary_container)))
-                    .children(status_badge(&m.status, &t))
-                    .when(!m.rating.is_empty(), |d| d.child(chip(m.rating.clone(), &t))),
+                    .children(badges(m, &t)),
             )
             .child(div().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(m.title.clone()))
-            .child(div().text_size(px(15.)).text_color(t.muted).child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }))
+            .child(author.unwrap_or_else(|| div().text_size(px(15.)).text_color(t.muted).child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }).into_any_element()))
             .child(
                 div()
                     .flex()
@@ -54,16 +53,15 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String
         section(
             "Summary",
             card(&t).p_6().flex().flex_col().gap_3().children(
-                m.summary.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).map(|p| div().text_size(px(15.)).line_height(relative(1.6)).child(p.replace('\n', " "))),
+                m.summary.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).map(|p| div().w_full().min_w_0().text_size(px(15.)).line_height(relative(1.6)).child(p.replace('\n', " "))),
             ),
         )
     });
     let rels = (!rels.is_empty()).then(|| section("Relationships", chips(rels)));
     let tags = (!tags.is_empty()).then(|| section("Tags", chips(tags)));
-    let source = source.map(|u| div().text_size(px(13.)).text_color(t.muted).child(format!("Source: {u}")));
 
     div().id("details").size_full().overflow_y_scroll().child(
-        div().flex().justify_center().px_10().pt_8().pb_16().child(
+        page(
             div()
                 .flex()
                 .flex_col()
@@ -81,6 +79,25 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<String
 }
 
 impl Fander {
+    /// "Source: <link>" that opens the story in the browser, with a button that copies the link.
+    pub(crate) fn source_link(&self, url: String, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let (open, copy) = (url.clone(), url.clone());
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(13.))
+            .text_color(t.muted)
+            .child("Source:")
+            .child(div().id("source-open").min_w_0().text_color(t.primary).cursor_pointer().hover(|s| s.underline()).child(url).on_click(move |_, _, cx| cx.open_url(&open)))
+            .child(icon_button("source-copy", icon::PASTE, &t).on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                this.notify_user("Link copied", Tone::Info, cx);
+            })))
+            .into_any_element()
+    }
+
     pub(crate) fn render_details(&mut self, id: i64, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let back = text_button("info-back", Some(icon::BACK), "Library", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Library, cx)));
@@ -105,7 +122,17 @@ impl Fander {
                         .when(!updating, |b| b.on_click(cx.listener(move |this, _, _, cx| this.update_book(url.clone(), title.clone(), cx)))),
                 )
             })
+            .child(
+                outlined_button("info-groups", Some(icon::FOLDER), if self.groups.iter().any(|g| g.books.contains(&id)) { "Groups" } else { "Add to group" }, &t)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(vec![id]), cx))),
+            )
+            .children(self.groups.iter().filter(|g| g.books.contains(&id)).map(|g| chip(g.name.clone(), &t).text_color(t.text)))
             .child(text_button("info-delete", Some(icon::TRASH), "Delete", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_books(vec![id], cx))));
-        details_view(m, Some((b.chapter, b.progress)), b.source_url.clone(), back, actions, &t).into_any_element()
+        let author = self.author_links(&m.site, &m.author, 15., "info-author", cx);
+        let source = b.source_url.clone().map(|u| {
+            let comments = self.comments_section(&u, m.chapters, cx);
+            div().flex().flex_col().gap_6().child(self.source_link(u, cx)).children(comments).into_any_element()
+        });
+        details_view(m, Some((b.chapter, b.progress)), source, back, actions, author, &t).into_any_element()
     }
 }

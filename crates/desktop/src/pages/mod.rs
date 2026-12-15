@@ -1,9 +1,12 @@
 pub mod activity;
+pub mod comments;
 pub mod details;
 pub mod download;
 pub mod find;
+pub mod groups;
 pub mod languages;
 pub mod library;
+pub mod lists;
 pub mod onboarding;
 pub mod reader;
 pub mod settings;

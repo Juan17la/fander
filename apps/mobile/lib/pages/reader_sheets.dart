@@ -60,8 +60,8 @@ class ContentsSheet extends StatelessWidget {
         Expanded(
           // Positioned list so long books open the sheet at the current chapter.
           child: ScrollablePositionedList.builder(
-            initialScrollIndex: current,
-            initialAlignment: 0.3,
+            // From the top, with two chapters above the current one for context (never a lone chapter mid-sheet).
+            initialScrollIndex: (current - 2).clamp(0, titles.isEmpty ? 0 : titles.length - 1),
             itemCount: titles.length,
             itemBuilder: (_, i) {
               final sel = i == current;
@@ -168,20 +168,33 @@ class TypographyControls extends StatelessWidget {
               _PageSwatch(theme: pt, selected: p.pageTheme == pt, onTap: () => app.updatePrefs((p) => p.pageTheme = pt)),
           ]),
           const _GroupLabel('Layout'),
-          SegmentedButton<ReadMode>(
+          SegmentedButton<bool>(
             showSelectedIcon: false,
             segments: const [
-              ButtonSegment(value: ReadMode.scroll, label: Text('Scroll')),
-              ButtonSegment(value: ReadMode.pages, label: Text('Pages')),
+              ButtonSegment(value: false, label: Text('Scroll')),
+              ButtonSegment(value: true, label: Text('Pages')),
             ],
-            selected: {p.mode},
-            onSelectionChanged: (s) => app.updatePrefs((p) => p.mode = s.first),
+            selected: {p.mode.paged},
+            onSelectionChanged: (s) => app.updatePrefs((p) => p.mode = s.first ? ReadMode.pages : ReadMode.scroll),
           ),
-          if (p.mode == ReadMode.pages)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('Swipe, or tap the left or right edge, to turn pages.', style: TextStyle(fontSize: 12, color: t.muted)),
+          const SizedBox(height: 4),
+          if (p.mode.paged)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Two pages side by side'),
+              subtitle: Text(MediaQuery.sizeOf(context).width >= 600 ? 'Like an open book.' : 'Shows when the screen is wide: turn the phone sideways or use a tablet.'),
+              value: p.mode == ReadMode.twoPages,
+              onChanged: (on) => app.updatePrefs((p) => p.mode = on ? ReadMode.twoPages : ReadMode.pages),
+            )
+          else
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Scroll through chapters'),
+              subtitle: const Text('The next chapter follows on, no stop at the end.'),
+              value: p.mode == ReadMode.continuous,
+              onChanged: (on) => app.updatePrefs((p) => p.mode = on ? ReadMode.continuous : ReadMode.scroll),
             ),
+          if (p.mode.paged) Text('Swipe, or tap the left or right edge, to turn pages.', style: TextStyle(fontSize: 12, color: t.muted)),
         ]);
   }
 }
@@ -322,7 +335,7 @@ class VoiceList extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Text(
-          'All voices run on this phone, no internet needed. Tap the speaker to hear one. Showing your languages (Settings › Languages).',
+          'Offline voices in your languages. Tap the speaker to hear one.',
           style: TextStyle(fontSize: 12, color: t.muted),
         ),
       ),
@@ -360,6 +373,195 @@ class SpeedSheet extends StatelessWidget {
             selected: {...[0.8, 1.0, 1.25, 1.5].where((v) => (v - speed).abs() < 0.01)},
             onSelectionChanged: (s) => s.isEmpty ? null : onChanged(s.first),
           ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// AO3 works the user left kudos on, or bookmarked, this session (source links).
+final kudosLeft = <String>{}, bookmarked = <String>{};
+
+void _snack(BuildContext context, String msg, [Tone tone = Tone.info]) => showTone(context, msg, tone);
+
+/// The reader's heart: leaves kudos on the AO3 work in one tap, as the logged-in user.
+Future<void> leaveKudos(BuildContext context, String url) async {
+  if (AppScope.of(context).ao3User.isEmpty) return _snack(context, 'Log in to AO3 in Settings to leave kudos.', Tone.warn);
+  (String, Tone) said;
+  try {
+    said = await ao3Kudos(url: url) ? ('Kudos left. Thank you!', Tone.success) : ('You already left kudos on this story.', Tone.info);
+    kudosLeft.add(url);
+  } catch (e) {
+    said = (errorText(e), Tone.error);
+  }
+  if (context.mounted) _snack(context, said.$1, said.$2);
+}
+
+/// Bookmarks the AO3 work on the user's account, with optional notes.
+class BookmarkSheet extends StatefulWidget {
+  const BookmarkSheet({super.key, required this.url});
+  final String url;
+
+  @override
+  State<BookmarkSheet> createState() => _BookmarkSheetState();
+}
+
+class _BookmarkSheetState extends State<BookmarkSheet> {
+  final _note = TextEditingController();
+  bool _private = false, _sending = false;
+  String? _error; // shown in the sheet: a snack bar would sit behind it
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await ao3Bookmark(url: widget.url, notes: _note.text, private: _private);
+      bookmarked.add(widget.url);
+      if (!mounted) return;
+      Navigator.pop(context);
+      _snack(context, 'Bookmarked on AO3.', Tone.success);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _Ao3Form(
+        title: 'Bookmark on AO3',
+        error: _error,
+        children: [
+          TextField(controller: _note, decoration: const InputDecoration(hintText: 'Notes (optional)'), maxLines: 4, minLines: 2),
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Private'), subtitle: const Text('Only you see it'), value: _private, onChanged: (v) => setState(() => _private = v)),
+          FilledButton(onPressed: _sending ? null : _save, child: _sending ? const Busy('Saving…') : const Text('Bookmark')),
+        ],
+      );
+}
+
+/// A comment on a chapter, posted to AO3 as the logged-in user. From the reader: the open
+/// chapter. From a story's details: [chapters] > 1 lets the user pick which.
+class CommentSheet extends StatefulWidget {
+  const CommentSheet({super.key, required this.url, required this.chapter, this.chapters = 1});
+  final String url;
+  final int chapter; // 0-based
+  final int chapters;
+
+  @override
+  State<CommentSheet> createState() => _CommentSheetState();
+}
+
+class _CommentSheetState extends State<CommentSheet> {
+  final _text = TextEditingController();
+  bool _sending = false;
+  String? _error; // shown in the sheet: a snack bar would sit behind it
+  late int _chapter = widget.chapter;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _post() async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await ao3Comment(url: widget.url, chapter: _chapter, text: _text.text);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+      _snack(context, 'Comment posted on chapter ${_chapter + 1}.', Tone.success);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _Ao3Form(
+        title: 'Comment on chapter ${_chapter + 1}',
+        error: _error,
+        children: [
+          if (widget.chapters > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(children: [
+                Expanded(child: Text('Chapter', style: TextStyle(color: Palette.of(context).muted))),
+                IconButton(
+                  tooltip: 'Previous chapter',
+                  onPressed: _chapter > 0 ? () => setState(() => _chapter--) : null,
+                  icon: const AppIcon(Ic.caretLeft, size: 20),
+                ),
+                SizedBox(width: 72, child: Text('${_chapter + 1} of ${widget.chapters}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
+                IconButton(
+                  tooltip: 'Next chapter',
+                  onPressed: _chapter + 1 < widget.chapters ? () => setState(() => _chapter++) : null,
+                  icon: const AppIcon(Ic.caretRight, size: 20),
+                ),
+              ]),
+            ),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Say something about this chapter'),
+            maxLines: 8,
+            minLines: 4,
+          ),
+          const SizedBox(height: 12),
+          // Enabled once something is written.
+          ListenableBuilder(
+            listenable: _text,
+            builder: (_, _) => FilledButton(
+              onPressed: _sending || _text.text.trim().isEmpty ? null : _post,
+              child: _sending ? const Busy('Posting…') : const Text('Post comment'),
+            ),
+          ),
+        ],
+      );
+}
+
+/// Title and fields of the AO3 sheets, above the keyboard; a log-in hint when logged out.
+class _Ao3Form extends StatelessWidget {
+  const _Ao3Form({required this.title, required this.children, this.error});
+  final String title;
+  final List<Widget> children;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final loggedIn = AppScope.of(context).ao3User.isNotEmpty;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          _SheetTitle(title, inset: false),
+          if (error case final e?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                AppIcon(Ic.warning, size: 18, color: t.danger),
+                const SizedBox(width: 8),
+                Expanded(child: Text(e, style: TextStyle(color: t.danger))),
+              ]),
+            ),
+          if (loggedIn) ...children else Text('Log in to AO3 in Settings › Accounts to do this as yourself.', style: TextStyle(color: t.muted)),
         ]),
       ),
     );

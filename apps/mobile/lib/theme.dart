@@ -12,7 +12,15 @@ enum AppTheme { system, light, dark }
 
 enum PageTheme { auto, night, black, sepia, paper }
 
-enum ReadMode { scroll, pages }
+/// Scroll one chapter at a time, scroll straight through every chapter, turn pages, or two pages side by side.
+enum ReadMode {
+  scroll,
+  continuous,
+  pages,
+  twoPages;
+
+  bool get paged => this == pages || this == twoPages;
+}
 
 /// Reading fonts bundled with the app: (family, label).
 const fonts = [
@@ -88,7 +96,7 @@ class Prefs {
       ..lineHeight = num('line_height', 1.65)
       ..width = num('width', 720)
       ..pageTheme = PageTheme.values.firstWhere((p) => p.name == v['page_theme'], orElse: () => PageTheme.auto)
-      ..mode = v['mode'] == 'pages' ? ReadMode.pages : ReadMode.scroll
+      ..mode = ReadMode.values.firstWhere((m) => m.name == v['mode'], orElse: () => ReadMode.scroll)
       ..readAloud = v['read_aloud'] != '0'
       ..voice = num('voice', defaultVoice.toDouble()).toInt().clamp(0, 53)
       ..speed = num('speed', 1).clamp(0.5, 2.0)
@@ -159,6 +167,11 @@ class Palette extends ThemeExtension<Palette> {
     required this.onTertiaryContainer,
     required this.dangerContainer,
     required this.onDangerContainer,
+    required this.danger,
+    required this.successContainer,
+    required this.onSuccessContainer,
+    required this.warningContainer,
+    required this.onWarningContainer,
     required this.pageBg,
     required this.pageText,
     required this.pageMuted,
@@ -171,6 +184,9 @@ class Palette extends ThemeExtension<Palette> {
   final Color primary, onPrimary, primaryContainer, onPrimaryContainer;
   final Color secondary, secondaryContainer, onSecondaryContainer;
   final Color tertiaryContainer, onTertiaryContainer, dangerContainer, onDangerContainer;
+
+  /// Red text/icons on ordinary surfaces (errors); green (done) and amber (check this) containers.
+  final Color danger, successContainer, onSuccessContainer, warningContainer, onWarningContainer;
   final Color pageBg, pageText, pageMuted;
 
   static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
@@ -190,7 +206,9 @@ class Palette extends ThemeExtension<Palette> {
     final pri = _family(p.primary, dark);
     final sec = _family(p.secondary, dark);
     final ter = _family(0x9FD9C2, dark); // fixed mint tertiary
-    final dan = _family(0xFF8A8A, dark);
+    final dan = _family(0xE5484D, dark);
+    final suc = _family(0x30A46C, dark);
+    final war = _family(0xE09B13, dark);
     final page = switch ((p.pageTheme, dark)) {
       (PageTheme.auto, true) || (PageTheme.night, _) => (n(0.085, 0.10), n(0.86, 0.06), n(0.62, 0.05), true),
       (PageTheme.black, _) => (const Color(0xFF000000), const Color(0xFFD9D6D0), const Color(0xFF85858A), true),
@@ -219,6 +237,11 @@ class Palette extends ThemeExtension<Palette> {
       onTertiaryContainer: ter.$4,
       dangerContainer: dan.$3,
       onDangerContainer: dan.$4,
+      danger: dan.$1,
+      successContainer: suc.$3,
+      onSuccessContainer: suc.$4,
+      warningContainer: war.$3,
+      onWarningContainer: war.$4,
       pageBg: page.$1,
       pageText: page.$2,
       pageMuted: page.$3,
@@ -346,6 +369,11 @@ class Palette extends ThemeExtension<Palette> {
       onTertiaryContainer: onTertiaryContainer,
       dangerContainer: dangerContainer,
       onDangerContainer: onDangerContainer,
+      danger: danger,
+      successContainer: successContainer,
+      onSuccessContainer: onSuccessContainer,
+      warningContainer: warningContainer,
+      onWarningContainer: onWarningContainer,
       pageBg: pageBg,
       pageText: pageText,
       pageMuted: pageMuted,
@@ -397,12 +425,27 @@ double contrast(Color a, Color b) {
   return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
 }
 
-/// Deterministic two-tone cover colors for a title (FNV-1a, same as desktop): (light, deep).
-(Color, Color) coverColors(String seed) {
+/// FNV-1a, the same number as desktop `seed_hash` for the same string.
+int seedHash(String seed) {
   var h = 2166136261;
   for (final b in utf8.encode(seed)) {
     h = ((h ^ b) * 16777619) & 0xFFFFFFFF;
   }
+  return h;
+}
+
+/// Hue (0..1) for an AO3 rating, or a Wattpad "Mature" flag; null when unrated or unknown.
+double? ratingHue(String rating) => switch (rating.split(',').first.trim()) {
+      'General Audiences' || 'General' => 0.36,
+      'Teen And Up Audiences' || 'Teen' => 0.12,
+      'Mature' => 0.07,
+      'Explicit' => 0.985,
+      _ => null,
+    };
+
+/// Deterministic two-tone cover colors for a title (FNV-1a, same as desktop): (light, deep).
+(Color, Color) coverColors(String seed) {
+  final h = seedHash(seed);
   final hue = (h % 360) / 360;
   final hue2 = (hue + 0.06 + ((h >> 9) % 8) / 100) % 1;
   return (_tone(hue * 360, 0.62, 0.80), _tone(hue2 * 360, 0.38, 0.30));

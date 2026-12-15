@@ -23,9 +23,32 @@ pub enum PageTheme {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Scroll one chapter at a time, scroll straight through every chapter, turn pages, or two pages
+/// side by side (as the phone app's layouts; the same names are stored).
 pub enum ReadMode {
     Scroll,
+    Continuous,
     Pages,
+    TwoPages,
+}
+
+impl ReadMode {
+    pub fn paged(self) -> bool {
+        matches!(self, Self::Pages | Self::TwoPages)
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Scroll => "scroll",
+            Self::Continuous => "continuous",
+            Self::Pages => "pages",
+            Self::TwoPages => "twoPages",
+        }
+    }
+
+    fn from_key(key: Option<&str>) -> Self {
+        [Self::Continuous, Self::Pages, Self::TwoPages].into_iter().find(|m| Some(m.key()) == key).unwrap_or(Self::Scroll)
+    }
 }
 
 pub const PAGE_THEMES: [(PageTheme, &str); 5] = [
@@ -138,7 +161,7 @@ impl Prefs {
                 Some("paper") => PageTheme::Paper,
                 _ => PageTheme::Auto,
             },
-            mode: if get("mode").as_deref() == Some("pages") { ReadMode::Pages } else { ReadMode::Scroll },
+            mode: ReadMode::from_key(get("mode").as_deref()),
             read_aloud: get("read_aloud").as_deref() != Some("0"),
             voice: (num("voice", d.voice as f32) as i32).clamp(0, tts::VOICES.len() as i32 - 1),
             speed: num("speed", 1.0).clamp(0.5, 2.0),
@@ -180,7 +203,7 @@ impl Prefs {
                 }
                 .into(),
             ),
-            ("mode", if self.mode == ReadMode::Pages { "pages" } else { "scroll" }.into()),
+            ("mode", self.mode.key().into()),
             ("read_aloud", if self.read_aloud { "1" } else { "0" }.into()),
             ("voice", self.voice.to_string()),
             ("speed", self.speed.to_string()),
@@ -233,6 +256,12 @@ pub struct Theme {
     pub on_tertiary_container: Hsla,
     pub danger_container: Hsla,
     pub on_danger_container: Hsla,
+    /// Red text/icons on ordinary surfaces (errors).
+    pub danger: Hsla,
+    pub success_container: Hsla,
+    pub on_success_container: Hsla,
+    pub warning_container: Hsla,
+    pub on_warning_container: Hsla,
     pub reduce_motion: bool,
     pub page_bg: Hsla,
     pub page_text: Hsla,
@@ -289,7 +318,9 @@ impl Theme {
         let (secondary, _, secondary_container, on_secondary_container) = family(c(p.secondary), dark);
         let mint = c(0x9FD9C2); // fixed mint tertiary (status: Complete, voices card)
         let (_, _, tertiary_container, on_tertiary_container) = family(mint, dark);
-        let (_, _, danger_container, on_danger_container) = family(c(0xFF8A8A), dark);
+        let (danger, _, danger_container, on_danger_container) = family(c(0xE5484D), dark);
+        let (_, _, success_container, on_success_container) = family(c(0x30A46C), dark);
+        let (_, _, warning_container, on_warning_container) = family(c(0xE09B13), dark);
 
         let page = match (p.page_theme, dark) {
             (PageTheme::Auto, true) | (PageTheme::Night, _) => (n(0.085, 0.10), n(0.86, 0.06), n(0.62, 0.05), true),
@@ -319,6 +350,11 @@ impl Theme {
             on_tertiary_container,
             danger_container,
             on_danger_container,
+            danger,
+            success_container,
+            on_success_container,
+            warning_container,
+            on_warning_container,
             reduce_motion: p.reduce_motion,
             page_bg: page.0,
             page_text: page.1,
@@ -365,10 +401,34 @@ pub fn alpha(color: Hsla, a: f32) -> Hsla {
 
 /// Deterministic pastel cover colors for a title, as (light, deep) for a two-tone cover.
 pub fn cover_colors(seed: &str) -> (Hsla, Hsla) {
-    let h = seed.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let h = seed_hash(seed);
     let hue = (h % 360) as f32 / 360.;
     let hue2 = (hue + 0.06 + (h >> 9) as f32 % 8. / 100.).fract();
     (hsla(hue, 0.62, 0.80, 1.), hsla(hue2, 0.38, 0.30, 1.))
+}
+
+/// A book's cover colors (light, deep) and drawing (a path served by `Assets`), from its fandom's
+/// art in the repo's covers/ folder; the same as mobile's `fandomCoverColors`.
+pub fn fandom_cover(fandom: &str, title: &str) -> (Hsla, Hsla, &'static str) {
+    let a = fander_core::covers::cover_art(fandom, title);
+    let h = a.hue / 360.;
+    (hsla(h, 0.62, 0.74 + a.shade * 0.07, 1.), hsla((h + 8. / 360.).fract(), 0.5, 0.22 + a.shade * 0.05, 1.), a.path)
+}
+
+/// Hue (0..1) for an AO3 rating, or a Wattpad "Mature" flag; None when unrated or unknown.
+pub fn rating_hue(rating: &str) -> Option<f32> {
+    Some(match rating.split(',').next().unwrap_or("").trim() {
+        "General Audiences" | "General" => 0.36,
+        "Teen And Up Audiences" | "Teen" => 0.12,
+        "Mature" => 0.07,
+        "Explicit" => 0.985,
+        _ => return None,
+    })
+}
+
+/// FNV-1a: stable per string on every platform (mobile's `coverColors` uses the same).
+pub fn seed_hash(seed: &str) -> u32 {
+    seed.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
 }
 
 /// Parses "#RRGGBB" / "RRGGBB".
@@ -398,6 +458,7 @@ mod tests {
         assert_eq!(parse_hex("12345"), None);
         assert_eq!(parse_hex("zzzzzz"), None);
         assert_eq!(cover_colors("abc").0, cover_colors("abc").0, "stable per title");
+        assert_eq!(seed_hash("abc"), 0x1A47E90B, "FNV-1a, as mobile seedHash");
     }
 
     /// Every swatch, in both themes, keeps readable text on its roles.

@@ -2,6 +2,7 @@
 //! later, the Flutter app (via flutter_rust_bridge). No UI types in here.
 
 pub mod book;
+pub mod covers;
 pub mod library;
 mod marian;
 pub mod paths;

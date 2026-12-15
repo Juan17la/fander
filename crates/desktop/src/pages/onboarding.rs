@@ -74,13 +74,13 @@ impl Fander {
             3 => ("How do you like to read?", "Font, size, page color and layout. The preview updates as you choose.".into(), self.ob_reading(&t, cx).into_any_element(), "Continue"),
             4 => (
                 "Which languages do you read?",
-                "Pick every language you want stories in. Their voices come with the voice pack. To have stories translated into one, download its translation: about 300 MB each, only for the languages you pick. You can change this any time in Settings.".into(),
+                "Pick the languages you read. Their voices come with the voice pack; translating into one is an optional 300 MB download.".into(),
                 card(&t).flex().flex_col().children(self.language_rows(&t, cx)).into_any_element(),
                 "Continue",
             ),
             5 => (
                 "Read aloud, or just read?",
-                "54 natural voices that run on your computer, no internet needed afterwards. Prefer reading on your own? Turn it off and the player controls stay out of your way. You can change this any time in Settings.".into(),
+                "54 natural voices that run offline on this computer. Rather read on your own? Turn it off to hide the player.".into(),
                 self.ob_voice(&t, cx).into_any_element(),
                 "Continue",
             ),
@@ -130,13 +130,13 @@ impl Fander {
                     .overflow_y_scroll()
                     .child(div().min_h_full().py_6().flex().items_center().justify_center().child(arrive(page, ("ob-step", step), &t))),
             )
-            .child(
+            // Back and Continue sit under the step's column, where the eye already is.
+            .child(div().flex().justify_center().px_10().pb_8().child(
                 div()
+                    .w(px(600.))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_10()
-                    .pb_8()
                     .when(step > 0, |d| d.child(text_button("ob-back", Some(icon::BACK), "Back", &t).on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx)))))
                     .child(div().flex_1())
                     .when(step == 1 || step == 5, |d| {
@@ -146,7 +146,7 @@ impl Fander {
                         })))
                     })
                     .child(filled_button("ob-next", None, next_label, &t).on_click(cx.listener(|this, _, _, cx| this.onboarding_next(cx)))),
-            )
+            ))
     }
 
     /// A live miniature of the product: a page whose highlight steps from sentence to

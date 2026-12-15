@@ -112,11 +112,10 @@ impl Fander {
     fn preview(&self, info: &StoryInfo, existing: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let busy = self.is_downloading(&info.url);
-        let label = info.fandoms.first().cloned().unwrap_or_else(|| info.site.clone());
         let stat = |ic: &'static str, text: String| {
             div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text)
         };
-        card(&t).p_6().flex().gap_8().child(cover(&info.title, &info.author, &label, 170., None, &t)).child(
+        card(&t).p_6().flex().gap_8().child(cover(&crate::pages::find::meta_of(info), 170., None, &t)).child(
             div()
                 .flex()
                 .flex_col()

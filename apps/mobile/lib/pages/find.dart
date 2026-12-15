@@ -13,9 +13,11 @@ import '../share.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'author.dart';
 import 'details.dart';
+import 'list.dart';
 import 'link_lookup.dart';
-import 'settings.dart' show Ao3Account;
+import 'ao3_account.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
 final _sorts = searchSorts();
@@ -155,6 +157,15 @@ class FindPageState extends State<FindPage> {
   final _resultsKey = GlobalKey();
   final _scroll = ScrollController();
 
+  /// Bumped on every setState, so the open filter sheet follows the page (suggestions, picks).
+  final _changed = ValueNotifier(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _changed.value++;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -162,6 +173,10 @@ class FindPageState extends State<FindPage> {
       final names = (saved ?? '').split(',').toSet().intersection(_chosen);
       if (mounted && names.isNotEmpty) setState(() => _chosen = names);
     });
+    // The Filters count and chips follow these boxes as they're typed in.
+    for (final c in [_hideAuthors, _hideWords]) {
+      c.addListener(() => setState(() {}));
+    }
     getSetting(key: _hideAuthorsSetting).then((v) => _hideAuthors.text = v ?? '');
     getSetting(key: _hideWordsSetting).then((v) => _hideWords.text = v ?? '');
   }
@@ -172,6 +187,9 @@ class FindPageState extends State<FindPage> {
     _hideAuthors.dispose();
     _hideWords.dispose();
     _scroll.dispose();
+    _changed.dispose();
+    _lFandom.wait?.cancel();
+    _lFandom.text.dispose();
     for (final b in _boxes) {
       b.wait?.cancel();
       b.text.dispose();
@@ -215,10 +233,11 @@ class FindPageState extends State<FindPage> {
         ..failed = null;
     });
     if (b == _boxes[0]) _loadPopular();
-    if (_query != null) _find(show: false);
+    if (_boxes.contains(b) && _query != null) _find(show: false);
   }
 
   void _unpick(_TagBox b, String name) {
+    if (!_boxes.contains(b)) return setState(() => b.picked.remove(name));
     _set(() => b.picked.remove(name));
     if (b == _boxes[0]) _loadPopular();
   }
@@ -261,6 +280,15 @@ class FindPageState extends State<FindPage> {
 
   /// Starts a new search on every chosen site at once; `show` brings the results into view.
   void _find({bool show = true}) {
+    // A collection, series, bookmarks or reading list link opens the list.
+    if (asList(text: _words.text) case final l?) {
+      FocusScope.of(context).unfocus();
+      return openList(context, l.url, l.kind, l.site);
+    }
+    if (_lists) {
+      _findLists();
+      return;
+    }
     if (asLink(text: _words.text) case final url?) {
       FocusScope.of(context).unfocus();
       _lookUp(url);
@@ -392,6 +420,96 @@ class FindPageState extends State<FindPage> {
     }
   }
 
+  /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
+  bool _lists = false;
+  var _hits = <ListHit>[];
+  bool _searchedLists = false, _hitLoading = false;
+  int? _hitNext; // the AO3 page Load more goes on from
+  String? _hitError;
+
+  /// Lists filters: sort, fandom, challenge type, open or closed, one or several fandoms.
+  String _lSort = '', _lChallenge = '', _lClosed = '', _lMulti = '';
+  // Picked from AO3's own tag names, like the story filters: AO3 matches them exactly.
+  final _lFandom = _TagBox('fandom', 'Fandom', 'Type to pick, e.g. Naruto');
+  static final _lSorts = collectionSorts();
+  static final _lChallenges = collectionChallenges();
+
+  int get _listFilters => [_lFandom.picked.join(', '), _lChallenge, _lClosed, _lMulti].where((v) => v.isNotEmpty).length;
+
+  /// A search gathers about 20 collections (asking AO3 a few pages, a second apart, when empty
+  /// ones thin a page out), so Load more can take a few seconds.
+  Future<void> _findLists({bool more = false}) async {
+    final words = _words.text.trim();
+    if (words.isEmpty && _lFandom.picked.isEmpty) return _say('Type part of a collection name or pick a fandom, or paste a list link.');
+    FocusScope.of(context).unfocus();
+    setState(() {
+      if (!more) {
+        _hits = [];
+        _hitNext = 1;
+      }
+      _hitLoading = true;
+      _hitError = null;
+    });
+    if (!more) _showResults();
+    try {
+      final q = CollectionQuery(words: words, fandom: _lFandom.picked.join(', '), sort: _lSort, challenge: _lChallenge, closed: _lClosed, multifandom: _lMulti);
+      final found = await searchCollections(query: q, page: _hitNext ?? 1);
+      _hits = [..._hits, ...found.lists];
+      _hitNext = found.nextPage;
+      _searchedLists = true;
+    } catch (e) {
+      _hitError = errorText(e);
+    }
+    if (mounted) setState(() => _hitLoading = false);
+  }
+
+  /// Lists filters, applied by Search.
+  void _openListFilters() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        backgroundColor: Palette.of(context).surface,
+        // Follows the page's state (suggestions, picks) and scrolls above the keyboard.
+        builder: (sheet) => ValueListenableBuilder(valueListenable: _changed, builder: (sheet, _, _) {
+          final t = Palette.of(sheet);
+          Widget row(String title, List<(String, String)> items, String on, ValueChanged<String> pick) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (label, value) in items) ChoiceChip(label: Text(label), selected: on == value, onSelected: (_) => setState(() => pick(value))),
+                ]),
+              ]);
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Collection filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
+                Padding(padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text('Fandom', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted))),
+                _tagBox(_lFandom),
+                row('Type', _lChallenges, _lChallenge, (v) => _lChallenge = v),
+                row('Taking new works', const [('Any', ''), ('Open', 'false'), ('Closed', 'true')], _lClosed, (v) => _lClosed = v),
+                row('Fandoms', const [('Any', ''), ('One fandom', 'false'), ('Several', 'true')], _lMulti, (v) => _lMulti = v),
+                const SizedBox(height: 20),
+                SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheet);
+                      _findLists();
+                    },
+                    icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
+                    label: const Text('Search'),
+                  ),
+                ),
+              ]),
+              ),
+            ),
+          );
+        }),
+      );
+
   /// Filters apply straight away once there is a search to redo.
   void _set(VoidCallback change) {
     setState(change);
@@ -406,205 +524,355 @@ class FindPageState extends State<FindPage> {
     }
   }
 
+  Widget _label(String text) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.of(context).muted)));
+
+  Widget _field(TextEditingController c, String hint, [String? icon, Widget? suffix]) => TextField(
+        controller: c,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _find(),
+        onTapOutside: (_) => FocusScope.of(context).unfocus(),
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: Palette.of(context).muted)),
+          suffixIcon: suffix,
+        ),
+      );
+
+  /// Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
+  /// Filters, in the tertiary tone so it stands apart from the site chips; shows how many are on.
+  Widget _filtersChip(int on, VoidCallback open) {
+    final t = Palette.of(context);
+    return ActionChip(
+      avatar: AppIcon(Ic.funnel, size: 18, color: t.onTertiaryContainer),
+      label: Text(on == 0 ? 'Filters' : 'Filters · $on'),
+      backgroundColor: t.tertiaryContainer,
+      side: BorderSide.none,
+      labelStyle: TextStyle(color: t.onTertiaryContainer, fontWeight: FontWeight.w700),
+      onPressed: open,
+    );
+  }
+
+  Widget _tagBox(_TagBox b) {
+    final t = Palette.of(context);
+    final typed = b.text.text.trim();
+    final status = b.busy
+        ? 'Asking AO3…'
+        : b.failed != null
+            ? '${b.failed} Tap to try again, or press Done to use "$typed" as typed.'
+            : b.suggestions.isEmpty
+                ? 'AO3 has no tag like that. Try fewer letters or another spelling.'
+                : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (b.picked.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final name in b.picked) InputChip(label: Text(name), onDeleted: () => _unpick(b, name), deleteButtonTooltipMessage: 'Remove $name'),
+          ]),
+        ),
+      TextField(
+        controller: b.text,
+        textInputAction: TextInputAction.done,
+        onChanged: (_) => _ask(b),
+        // Scrolls the box up far enough that the suggestions below it clear the keyboard.
+        scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 320),
+        onSubmitted: (_) {
+          if (b.text.text.trim().isEmpty) return;
+          if (_takeTyped(b, first: true) case final msg?) _say(msg);
+        },
+        onTapOutside: (_) => FocusScope.of(context).unfocus(),
+        decoration: InputDecoration(
+          hintText: b.hint,
+          suffixIcon: b.busy ? const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
+        ),
+      ),
+      if (typed.length >= 2)
+        Container(
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.outline)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final name in b.suggestions.take(8)) ListTile(dense: true, title: Text(name), onTap: () => _pick(b, name)),
+            // AO3's list can leave out a real tag even when typed exactly ("Naruto"), so offer the text itself last.
+            if (!b.busy && !b.suggestions.any((n) => n.toLowerCase() == typed.toLowerCase()))
+              ListTile(dense: true, title: Text('Use "$typed" as typed', style: TextStyle(color: t.muted)), onTap: () => _pick(b, typed)),
+            if (status != null)
+              InkWell(
+                onTap: b.failed == null ? null : () => _ask(b),
+                child: Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), child: Text(status, style: TextStyle(fontSize: 13, color: t.muted))),
+              ),
+          ]),
+        ),
+      // Under relationships, characters and tags: what the picked fandoms use most.
+      if (_popular case (final fandoms, final found) when _boxes.indexOf(b) >= 1 && _boxes.indexOf(b) <= 3 && typed.isEmpty) ...[
+        const SizedBox(height: 8),
+        if (found == null)
+          Row(children: [
+            const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 8),
+            Text('Asking AO3 what is popular…', style: TextStyle(fontSize: 13, color: t.muted)),
+          ])
+        else ...[
+          Text('Popular in ${fandoms.split(', ').first.split(' - ').first}', style: TextStyle(fontSize: 13, color: t.muted)),
+          const SizedBox(height: 6),
+          // One row to swipe: long ship names would stack eight lines deep on a phone.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final (name, n) in [found.relationships, found.characters, found.freeforms][_boxes.indexOf(b) - 1].where((e) => !b.picked.contains(e.$1)).take(8))
+                Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(label: Text('$name · ${compact(n)}'), onPressed: () => _pick(b, name))),
+            ]),
+          ),
+        ],
+      ],
+    ]);
+  }
+
+  Widget _choices(List<(String, String)> items, String selected, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (label, value) in items) ChoiceChip(label: Text(label), selected: selected == value, onSelected: (_) => _set(() => pick(value))),
+      ]);
+
+  static String _named(List<(String, String)> items, String value) => items.firstWhere((e) => e.$2 == value, orElse: () => (value, value)).$1;
+
+  /// Every filter that is on, as (chip text, how to turn it off): shown under the Filters button.
+  List<(String, VoidCallback)> get _active => [
+        for (final (i, b) in _boxes.indexed)
+          for (final name in b.picked) (i == 4 ? 'Without $name' : name, () => _unpick(b, name)),
+        if (_rating.isNotEmpty) (_named(_ratings, _rating), () => _set(() => _rating = '')),
+        if (_sort != '_score') ('Sort: ${_named(_sorts, _sort)}', () => _set(() => _sort = '_score')),
+        if (_complete) ('Complete only', () => _set(() => _complete = false)),
+        if (_language.isNotEmpty) (_named(_languages, _language), () => _set(() => _language = '')),
+        if (_length.isNotEmpty) (_named(_lengths, _length), () => _set(() => _length = '')),
+        if (_crossover.isNotEmpty) ('Crossovers: ${_named(_crossovers, _crossover).toLowerCase()}', () => _set(() => _crossover = '')),
+        if (_hideAuthors.text.trim().isNotEmpty) ('Hiding authors: ${_hideAuthors.text.trim()}', () => _clearHidden(_hideAuthors, _hideAuthorsSetting)),
+        if (_hideWords.text.trim().isNotEmpty) ('Hiding words: ${_hideWords.text.trim()}', () => _clearHidden(_hideWords, _hideWordsSetting)),
+      ];
+
+  void _clearHidden(TextEditingController c, String setting) {
+    _set(c.clear);
+    setSetting(key: setting, value: '');
+  }
+
+  /// All the filters, grouped, in a tall sheet that ends in Search. Same controls as before; they
+  /// still apply at once when there is a search to redo.
+  void _openFilters() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        useSafeArea: true,
+        // Settings' card color: the boxes (surface-hi) disappear on the default sheet color.
+        backgroundColor: Palette.of(context).surface,
+        builder: (sheet) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.9,
+            maxChildSize: 0.95,
+            builder: (_, controller) => ListenableBuilder(
+              listenable: _changed,
+              builder: (_, _) {
+                final t = Palette.of(context);
+                Widget group(String title, List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 20),
+                        child: Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+                      ),
+                      ...children,
+                    ]);
+                Widget note(String text) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(text, style: TextStyle(fontSize: 13, color: t.muted)));
+                return Column(children: [
+                  Expanded(
+                    child: ListView(
+                      controller: controller,
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                      children: [
+                        Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
+                        group('What to find', [
+                          _label('Fandom'),
+                          _tagBox(_boxes[0]),
+                          _label('Relationship'),
+                          _tagBox(_boxes[1]),
+                          _label('Characters'),
+                          _tagBox(_boxes[2]),
+                          _label('Tags'),
+                          _tagBox(_boxes[3]),
+                        ]),
+                        group('Narrow down', [
+                          _label('Rating'),
+                          _choices(_ratings, _rating, (v) => _rating = v),
+                          _label('Sort by'),
+                          _choices(_sorts, _sort, (v) => _sort = v),
+                          if (_sort != '_score' && _chosen.contains('Wattpad')) note("Wattpad can't sort, so its results are sorted among those loaded."),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Complete only'),
+                            value: _complete,
+                            onChanged: (v) => _set(() => _complete = v),
+                          ),
+                          _label('Language'),
+                          _choices(_languages, _language, (v) => _language = v),
+                          if (_language.isEmpty && _chosen.contains('Wattpad')) note('Wattpad shows English stories unless you pick a language.'),
+                          _label('Length'),
+                          _choices(_lengths, _length, (v) => _length = v),
+                          if (_chosen.contains('Archive of Our Own')) ...[
+                            _label('Crossovers (AO3 only)'),
+                            _choices(_crossovers, _crossover, (v) => _crossover = v),
+                          ],
+                        ]),
+                        group('Hide', [
+                          _label('Leave out these tags'),
+                          _tagBox(_boxes[4]),
+                          _label('Hide authors'),
+                          _field(_hideAuthors, 'e.g. name1, name2'),
+                          _label('Hide stories with these words'),
+                          _field(_hideWords, 'e.g. mpreg, reader'),
+                        ]),
+                      ],
+                    ),
+                  ),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheet);
+                            _find();
+                          },
+                          icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
+                          label: const Text('Search'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]);
+              },
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     final loading = _results.any((r) => r.loading);
-    Widget label(String text) => Padding(
-        padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted)));
-    Widget field(TextEditingController c, String hint, [String? icon, Widget? suffix]) => TextField(
-          controller: c,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _find(),
-          onTapOutside: (_) => FocusScope.of(context).unfocus(),
-          decoration: InputDecoration(
-            hintText: hint,
-            prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: t.muted)),
-            suffixIcon: suffix,
-          ),
-        );
-    // Picked tags as removable chips, the box, and what AO3 suggests for what is typed.
-    Widget tagBox(_TagBox b) {
-      final typed = b.text.text.trim();
-      final status = b.busy
-          ? 'Asking AO3…'
-          : b.failed != null
-              ? '${b.failed} Tap to try again, or press Done to use "$typed" as typed.'
-              : b.suggestions.isEmpty
-                  ? 'AO3 has no tag like that. Try fewer letters or another spelling.'
-                  : null;
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (b.picked.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final name in b.picked) InputChip(label: Text(name), onDeleted: () => _unpick(b, name), deleteButtonTooltipMessage: 'Remove $name'),
-            ]),
-          ),
-        TextField(
-          controller: b.text,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => _ask(b),
-          // Scrolls the box up far enough that the suggestions below it clear the keyboard.
-          scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 320),
-          onSubmitted: (_) {
-            if (b.text.text.trim().isEmpty) return _find();
-            if (_takeTyped(b, first: true) case final msg?) _say(msg);
-          },
-          onTapOutside: (_) => FocusScope.of(context).unfocus(),
-          decoration: InputDecoration(
-            hintText: b.hint,
-            suffixIcon: b.busy ? const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
-          ),
-        ),
-        if (typed.length >= 2)
-          Container(
-            margin: const EdgeInsets.only(top: 6),
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.outline)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final name in b.suggestions.take(8)) ListTile(dense: true, title: Text(name), onTap: () => _pick(b, name)),
-              // AO3's list can leave out a real tag even when typed exactly ("Naruto"), so offer the text itself last.
-              if (!b.busy && !b.suggestions.any((n) => n.toLowerCase() == typed.toLowerCase()))
-                ListTile(dense: true, title: Text('Use "$typed" as typed', style: TextStyle(color: t.muted)), onTap: () => _pick(b, typed)),
-              if (status != null)
-                InkWell(
-                  onTap: b.failed == null ? null : () => _ask(b),
-                  child: Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), child: Text(status, style: TextStyle(fontSize: 13, color: t.muted))),
-                ),
-            ]),
-          ),
-        // Under relationships, characters and tags: what the picked fandoms use most.
-        if (_popular case (final fandoms, final found) when _boxes.indexOf(b) >= 1 && _boxes.indexOf(b) <= 3 && typed.isEmpty) ...[
-          const SizedBox(height: 8),
-          if (found == null)
-            Row(children: [
-              const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 8),
-              Text('Asking AO3 what is popular…', style: TextStyle(fontSize: 13, color: t.muted)),
-            ])
-          else ...[
-            Text('Popular in ${fandoms.split(', ').first.split(' - ').first}', style: TextStyle(fontSize: 13, color: t.muted)),
-            const SizedBox(height: 6),
-            // One row to swipe: long ship names would stack eight lines deep on a phone.
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final (name, n) in [found.relationships, found.characters, found.freeforms][_boxes.indexOf(b) - 1].where((e) => !b.picked.contains(e.$1)).take(8))
-                  Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(label: Text('$name · ${compact(n)}'), onPressed: () => _pick(b, name))),
-              ]),
-            ),
-          ],
-        ],
-      ]);
-    }
-    Widget choices(List<(String, String)> items, String selected, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final (label, value) in items) ChoiceChip(label: Text(label), selected: selected == value, onSelected: (_) => _set(() => pick(value))),
-        ]);
+    final active = _active;
 
     // Tablets: a readable column instead of edge-to-edge cards.
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
-    return ListView(
+    return BackToTop(controller: _scroll, child: ListView(
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(side, 16, side, 32),
       children: [
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
-        Text('Search AO3 and Wattpad at once, or paste a link from AO3, FanFiction.net, Wattpad and more.', style: TextStyle(fontSize: 15, color: t.muted)),
-        const SizedBox(height: 20),
-        field(_words, 'Search, or paste a link', Ic.search,
+        Text('Search AO3 and Wattpad, or paste a link to any story.', style: TextStyle(fontSize: 15, color: t.muted)),
+        const SizedBox(height: 16),
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: const [ButtonSegment(value: false, label: Text('Stories')), ButtonSegment(value: true, label: Text('Lists'))],
+          selected: {_lists},
+          onSelectionChanged: (v) => setState(() => _lists = v.first),
+        ),
+        const SizedBox(height: 12),
+        _field(_words, _lists ? 'Collection name, or paste a list link' : 'Search, or paste a link', Ic.search,
             IconButton(onPressed: _link is LinkLoading ? null : _paste, tooltip: 'Paste', icon: AppIcon(Ic.clipboard, size: 20, color: t.muted))),
-        label('Websites'),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final s in _sites) FilterChip(label: Text(s.name), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
+        if (_lists) ...[
+          const SizedBox(height: 12),
+          // Sort always in view (Most works first puts the big collections on top); the rest in a sheet.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              Padding(padding: const EdgeInsets.only(right: 6), child: _filtersChip(_listFilters, _openListFilters)),
+              for (final (label, value) in _lSorts)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: (_lSort.isEmpty ? 'works_count' : _lSort) == value,
+                    onSelected: (_) {
+                      setState(() => _lSort = value);
+                      if (_searchedLists) _findLists();
+                    },
+                  ),
+                ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              'Finds AO3 collections. For a series, bookmarks or a Wattpad reading list, paste its link.',
+              style: TextStyle(fontSize: 13, color: t.muted),
+            ),
+          ),
+        ],
+        if (!_lists) ...[
+        const SizedBox(height: 12),
+        // Filters first, then the websites, on one line: the whole search at a glance.
+        Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          _filtersChip(active.length, _openFilters),
+          for (final s in _sites) FilterChip(label: Text(shortSite(s.name)), selected: _chosen.contains(s.name), onSelected: (on) => _toggleSite(s, on)),
         ]),
         if (_chosen.contains('Archive of Our Own') && !AppScope.of(context).ao3)
           Row(children: [
             Expanded(child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted))),
             TextButton(
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                showDragHandle: true,
-                // Settings' card color, so the boxes show as they do there.
-                backgroundColor: t.surface,
-                builder: (sheet) => Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.viewInsetsOf(sheet).bottom),
-                  child: Ao3Account(onLoggedIn: () => Navigator.pop(sheet)),
-                ),
-              ),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Ao3AccountPage())),
               child: const Text('Log in'),
             ),
           ]),
-        label('Fandom'),
-        tagBox(_boxes[0]),
-        label('Relationship'),
-        tagBox(_boxes[1]),
-        ExpansionTile(
-          title: const Text('More filters'),
-          subtitle: Text('Characters, tags, rating, order, leave out, language, length, hide', style: TextStyle(fontSize: 13, color: t.muted)),
-          tilePadding: EdgeInsets.zero,
-          shape: const Border(),
-          maintainState: true,
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            label('Characters'),
-            tagBox(_boxes[2]),
-            label('Tags'),
-            tagBox(_boxes[3]),
-            label('Rating'),
-            choices(_ratings, _rating, (v) => _rating = v),
-            label('Sort by'),
-            choices(_sorts, _sort, (v) => _sort = v),
-            if (_sort != '_score' && _chosen.contains('Wattpad'))
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text("Wattpad can't sort, so its results are sorted among those loaded.", style: TextStyle(fontSize: 13, color: t.muted)),
-              ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Complete only'),
-              value: _complete,
-              onChanged: (v) => _set(() => _complete = v),
-            ),
-            label('Leave out'),
-            tagBox(_boxes[4]),
-            label('Language'),
-            choices(_languages, _language, (v) => _language = v),
-            if (_language.isEmpty && _chosen.contains('Wattpad'))
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('Wattpad shows English stories unless you pick a language.', style: TextStyle(fontSize: 13, color: t.muted)),
-              ),
-            label('Length'),
-            choices(_lengths, _length, (v) => _length = v),
-            if (_chosen.contains('Archive of Our Own')) ...[
-              label('Crossovers (AO3 only)'),
-              choices(_crossovers, _crossover, (v) => _crossover = v),
-            ],
-            label('Hide authors'),
-            field(_hideAuthors, 'e.g. name1, name2'),
-            label('Hide stories with these words'),
-            field(_hideWords, 'e.g. mpreg, reader'),
-          ],
-        ),
-        const SizedBox(height: 8),
+        // What is on, each removable without opening the sheet.
+        if (active.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final (text, off) in active)
+                InputChip(
+                  label: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: Text(text, overflow: TextOverflow.ellipsis)),
+                  onDeleted: off,
+                  deleteButtonTooltipMessage: 'Remove $text',
+                ),
+            ]),
+          ),
+        ],
+        const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
           height: 48,
           child: FilledButton.icon(
             onPressed: _find,
-            icon: loading
+            icon: (_lists ? _hitLoading : loading)
                 ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onPrimary))
                 : AppIcon(Ic.search, size: 20, color: t.onPrimary),
-            label: Text(loading ? 'Searching…' : 'Search'),
+            label: Text((_lists ? _hitLoading : loading) ? 'Searching…' : 'Search'),
           ),
         ),
         // One child, so it exists to scroll to as soon as a search starts.
         Column(key: _resultsKey, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // A link's preview takes the results' place until it is added or cleared.
-          if (_link case final link?)
+          if (_lists) ...[
+            for (final h in _hits) Padding(padding: const EdgeInsets.only(top: 12), child: ListHitCard(hit: h)),
+            if (_hitError case final msg?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(msg, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
+              )
+            else if (_hitLoading)
+              const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: CircularProgressIndicator()))
+            else if (_searchedLists && _hits.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text('No AO3 collections with works match. Try fewer or other words.', style: TextStyle(fontSize: 14, color: t.muted)),
+              )
+            else if (_hitNext != null && _searchedLists)
+              Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: () => _findLists(more: true), child: const Text('Load more'))),
+          ] else if (_link case final link?)
             Padding(padding: const EdgeInsets.only(top: 20), child: LinkLookupView(state: link, onClear: _clearLink))
           else ...[
             if (_results.length > 1)
@@ -615,10 +883,10 @@ class FindPageState extends State<FindPage> {
                 for (final r in _results)
                     ChoiceChip(
                       label: Text(r.page > 0
-                          ? '${r.site.name} · ${compact(r.total)}'
+                          ? '${shortSite(r.site.name)} · ${compact(r.total)}'
                           : r.loading
-                              ? '${r.site.name} …'
-                              : r.site.name),
+                              ? '${shortSite(r.site.name)} …'
+                              : shortSite(r.site.name)),
                       selected: _only == r.site.name,
                       onSelected: (_) => setState(() => _only = r.site.name),
                     ),
@@ -628,7 +896,7 @@ class FindPageState extends State<FindPage> {
           ],
         ]),
       ],
-    );
+    ));
   }
 
   /// Sites that failed, then the mixed results.
@@ -664,9 +932,10 @@ class FindPageState extends State<FindPage> {
       for (final (r, i) in shown)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: StoryCard(
-            fic: Fic.preview(r.works[i]),
+          child: ResultCard(
+            result: r.works[i],
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ResultDetailsPage(result: r.works[i]))),
+            onAuthor: hasAuthorPage(r.works[i].site, r.works[i].author) ? () => openAuthor(context, r.works[i].site, r.works[i].author) : null,
             footer: SizedBox(width: double.infinity, child: AddButton(result: r.works[i])),
           ),
         ),

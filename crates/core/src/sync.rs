@@ -47,6 +47,13 @@ pub struct SyncBook {
     /// Unix seconds; 0 = never.
     pub opened: i64,
     pub updated: i64,
+    /// Missing from older versions' lists.
+    #[serde(default)]
+    pub likes: i64,
+    #[serde(default)]
+    pub reads: i64,
+    #[serde(default)]
+    pub cover: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -110,6 +117,9 @@ fn snapshot(lib: &Library) -> Result<(Manifest, HashMap<String, Local>)> {
             status: m.status,
             chapters: m.chapters,
             words: m.words,
+            likes: m.likes,
+            reads: m.reads,
+            cover: m.cover,
             chapter: e.chapter,
             block: e.block,
             progress: e.progress,
@@ -191,6 +201,9 @@ fn receive(lib: &Library, b: &SyncBook, bytes: Vec<u8>) -> Result<()> {
         status: b.status.clone(),
         chapters: b.chapters,
         words: b.words,
+        likes: b.likes,
+        reads: b.reads,
+        cover: b.cover.clone(),
     };
     let id = lib.add(Incoming::from_parts(bytes, &b.ext, b.source_url.clone(), meta))?;
     lib.set_synced(id, Some(b.updated), (b.opened > before).then_some((b.chapter, b.block, b.progress, b.opened)))

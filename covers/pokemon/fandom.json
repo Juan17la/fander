@@ -1,0 +1,9 @@
+{
+  "name": "Pokémon",
+  "match": [
+    "pokemon",
+    "pokémon",
+    "pocket monsters"
+  ],
+  "hue": 4
+}

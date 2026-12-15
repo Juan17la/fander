@@ -1,0 +1,11 @@
+{
+  "name": "Marvel",
+  "match": [
+    "marvel",
+    "avengers",
+    "spider-man",
+    "x-men",
+    "iron man"
+  ],
+  "hue": 200
+}

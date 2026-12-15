@@ -1,7 +1,7 @@
 //! The local library: book files on disk + a SQLite index (progress, metadata, settings).
 
 use crate::{book, paths, source};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
@@ -19,6 +19,11 @@ pub struct Meta {
     pub status: String,
     pub chapters: i64,
     pub words: i64,
+    /// Kudos/votes and hits/reads when it was downloaded (0 if unknown), for covers.
+    pub likes: i64,
+    pub reads: i64,
+    /// Cover image link from the site (Wattpad); empty means a generated cover.
+    pub cover: String,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +46,8 @@ pub struct Incoming {
     ext: String,
     source_url: Option<String>,
     meta: Meta,
+    /// When a download began (unix seconds): a story deleted after that isn't added back.
+    started: Option<i64>,
 }
 
 impl Incoming {
@@ -52,6 +59,7 @@ impl Incoming {
 
     /// Downloads a story previously looked up with `source::fetch_info`.
     pub fn from_info(info: &source::StoryInfo, ao3_cookie: Option<&str>) -> Result<Self> {
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).ok();
         let bytes = source::download(info, ao3_cookie)?;
         let ext = info.format();
         let doc = match ext {
@@ -59,6 +67,7 @@ impl Incoming {
             _ => book::parse_epub(&bytes)?,
         };
         let mut inc = Self::new(bytes, ext, Some(info.url.clone()), &doc);
+        inc.started = started;
         // Site metadata is richer than what ends up inside the EPUB.
         let m = &mut inc.meta;
         let pick = |a: &str, b: &mut String| {
@@ -72,6 +81,9 @@ impl Incoming {
         m.site = info.site.clone();
         m.rating = info.rating.clone();
         m.status = info.status.clone();
+        m.likes = info.likes as i64;
+        m.reads = info.reads as i64;
+        m.cover = info.cover.clone();
         if !info.fandoms.is_empty() {
             m.fandoms = info.fandoms.clone();
         }
@@ -91,7 +103,7 @@ impl Incoming {
 
     /// A book received from another device by sync: its file and the metadata that came with it.
     pub fn from_parts(bytes: Vec<u8>, ext: &str, source_url: Option<String>, meta: Meta) -> Self {
-        Self { bytes, ext: ext.into(), source_url, meta }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None }
     }
 
     fn sync_key(&self) -> String {
@@ -108,8 +120,18 @@ impl Incoming {
             words: doc.word_count() as i64,
             ..Default::default()
         };
-        Self { bytes, ext: ext.into(), source_url, meta }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None }
     }
+}
+
+/// A named set of books: made by the user, or a downloaded list (`source_url` is the list's link).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub id: i64,
+    pub name: String,
+    pub source_url: Option<String>,
+    /// In the order they were added.
+    pub books: Vec<i64>,
 }
 
 pub struct Library {
@@ -150,7 +172,10 @@ impl Library {
                 opened INTEGER);
              CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              -- Deleted books, so sync deletes them on the other device instead of copying them back.
-             CREATE TABLE IF NOT EXISTS removed(key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS removed(key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             -- Groups the user makes or that downloaded lists become; a book can be in several.
+             CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_url TEXT UNIQUE, added INTEGER NOT NULL DEFAULT (unixepoch()));
+             CREATE TABLE IF NOT EXISTS group_books(group_id INTEGER NOT NULL, book_id INTEGER NOT NULL, PRIMARY KEY(group_id, book_id));",
         )?;
         // Columns added after the first release; ALTER fails harmlessly when they exist.
         for col in [
@@ -163,6 +188,9 @@ impl Library {
             "progress REAL NOT NULL DEFAULT 0",
             // When the book file last changed (download/update/sync), for sync to pick the newer copy.
             "updated INTEGER NOT NULL DEFAULT 0",
+            "likes INTEGER NOT NULL DEFAULT 0",
+            "reads INTEGER NOT NULL DEFAULT 0",
+            "cover TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
@@ -176,12 +204,20 @@ impl Library {
     pub fn add(&self, inc: Incoming) -> Result<i64> {
         let existing = match &inc.source_url {
             Some(url) => self.find_by_url(url)?,
+            None => self.find_same_file(&inc)?, // importing a file again keeps the one story
+        };
+        // Deleted while it was downloading (an update in flight): don't bring it back.
+        if existing.is_none()
+            && let Some(started) = inc.started
+            && self.db.query_row("SELECT at FROM removed WHERE key=?1", [inc.sync_key()], |r| r.get::<_, i64>(0)).optional()?.is_some_and(|at| at >= started)
+        {
+            bail!("it was deleted while downloading, so it wasn't added back");
+        }
+        let old: Option<(String, i64, f64)> = match existing {
+            Some(id) => self.db.query_row("SELECT file, chapters, progress FROM books WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?,
             None => None,
         };
-        let old_file: Option<String> = match existing {
-            Some(id) => self.db.query_row("SELECT file FROM books WHERE id=?1", [id], |r| r.get(0)).optional()?,
-            None => None,
-        };
+        let old_file = old.as_ref().map(|o| o.0.clone());
         let file = match &old_file {
             Some(f) if f.ends_with(&format!(".{}", inc.ext)) => f.clone(),
             _ => format!("{}.{}", unique_stem(&inc.meta.title), inc.ext),
@@ -205,15 +241,29 @@ impl Library {
         let m = &inc.meta;
         self.db.execute(
             "UPDATE books SET title=?1, author=?2, file=?3, chapters=?4, words=?5, site=?6, fandoms=?7,
-             tags=?8, summary=?9, rating=?10, status=?11, updated=unixepoch() WHERE id=?12",
+             tags=?8, summary=?9, rating=?10, status=?11, likes=?13, reads=?14, cover=?15, updated=unixepoch() WHERE id=?12",
             params![
                 m.title, m.author, file, m.chapters, m.words, m.site, join(&m.fandoms), join(&m.tags),
-                m.summary, m.rating, m.status, id
+                m.summary, m.rating, m.status, id, m.likes, m.reads, m.cover
             ],
         )?;
+        // New chapters: the part read shrinks, so a finished story shows unread chapters again.
+        if let Some((_, before, progress)) = old
+            && before > 0
+            && m.chapters > before
+        {
+            self.db.execute("UPDATE books SET progress=?1 WHERE id=?2", params![progress * before as f64 / m.chapters as f64, id])?;
+        }
         // Added again after being deleted: sync must not delete it on the other device.
         self.db.execute("DELETE FROM removed WHERE key=?1", [inc.sync_key()])?;
         Ok(id)
+    }
+
+    /// A story imported from a file earlier with the same title and exactly the same bytes.
+    fn find_same_file(&self, inc: &Incoming) -> Result<Option<i64>> {
+        let mut stmt = self.db.prepare("SELECT id, file FROM books WHERE source_url IS NULL AND title=?1")?;
+        let rows: Vec<(i64, String)> = stmt.query_map([&inc.meta.title], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().find(|(_, f)| std::fs::read(self.books_dir.join(f)).is_ok_and(|b| b == inc.bytes)).map(|r| r.0))
     }
 
     pub fn find_by_url(&self, url: &str) -> Result<Option<i64>> {
@@ -224,7 +274,7 @@ impl Library {
     pub fn list(&self) -> Result<Vec<Entry>> {
         let mut stmt = self.db.prepare(
             "SELECT id, title, author, source_url, file, chapters, words, chapter, block,
-                    site, fandoms, tags, summary, rating, status, progress
+                    site, fandoms, tags, summary, rating, status, progress, likes, reads, cover
              FROM books ORDER BY COALESCE(opened, 0) DESC, added DESC, id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -241,6 +291,9 @@ impl Library {
                     summary: r.get(12)?,
                     rating: r.get(13)?,
                     status: r.get(14)?,
+                    likes: r.get(16)?,
+                    reads: r.get(17)?,
+                    cover: r.get(18)?,
                 },
                 source_url: r.get(3)?,
                 path: self.books_dir.join(r.get::<_, String>(4)?),
@@ -270,9 +323,61 @@ impl Library {
             self.db.execute("INSERT OR REPLACE INTO removed(key, at) VALUES (?1, unixepoch())", [key])?;
         }
         self.db.execute("DELETE FROM books WHERE id=?1", [id])?;
+        self.db.execute("DELETE FROM group_books WHERE book_id=?1", [id])?;
         if let Some(f) = file {
             let _ = std::fs::remove_file(self.books_dir.join(f));
         }
+        Ok(())
+    }
+
+    /// Every group, oldest first, with its books.
+    pub fn groups(&self) -> Result<Vec<Group>> {
+        let mut stmt = self.db.prepare("SELECT id, name, source_url FROM groups ORDER BY added, id")?;
+        let mut groups: Vec<Group> = stmt
+            .query_map([], |r| Ok(Group { id: r.get(0)?, name: r.get(1)?, source_url: r.get(2)?, books: vec![] }))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut stmt = self.db.prepare("SELECT book_id FROM group_books WHERE group_id=?1 ORDER BY rowid")?;
+        for g in &mut groups {
+            g.books = stmt.query_map([g.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        }
+        Ok(groups)
+    }
+
+    /// A new group; for a downloaded list (`source_url`), the group it already has, if any.
+    pub fn create_group(&self, name: &str, source_url: Option<&str>) -> Result<i64> {
+        if let Some(url) = source_url
+            && let Some(id) = self.db.query_row("SELECT id FROM groups WHERE source_url=?1", [url], |r| r.get(0)).optional()?
+        {
+            return Ok(id);
+        }
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "Give the group a name.");
+        self.db.execute("INSERT INTO groups(name, source_url) VALUES (?1, ?2)", params![name, source_url])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "Give the group a name.");
+        self.db.execute("UPDATE groups SET name=?1 WHERE id=?2", params![name, id])?;
+        Ok(())
+    }
+
+    /// Deletes the group; its books stay in the library.
+    pub fn delete_group(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM group_books WHERE group_id=?1", [id])?;
+        self.db.execute("DELETE FROM groups WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Puts a book in a group (once, however often it is asked).
+    pub fn add_to_group(&self, group: i64, book: i64) -> Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO group_books(group_id, book_id) VALUES (?1, ?2)", params![group, book])?;
+        Ok(())
+    }
+
+    pub fn remove_from_group(&self, group: i64, book: i64) -> Result<()> {
+        self.db.execute("DELETE FROM group_books WHERE group_id=?1 AND book_id=?2", params![group, book])?;
         Ok(())
     }
 
@@ -350,6 +455,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn updates_keep_new_chapters_unread_and_dont_revive_deleted_stories() {
+        let dir = std::env::temp_dir().join(format!("fander-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("books")).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let url = Some("https://x/s".to_string());
+        let story = |chapters| Meta { title: "S".into(), chapters, ..Default::default() };
+        let id = lib.add(Incoming::from_parts(b"a".to_vec(), "txt", url.clone(), story(10))).unwrap();
+        lib.set_progress(id, 9, 5, 1.0).unwrap();
+        lib.add(Incoming::from_parts(b"ab".to_vec(), "txt", url.clone(), story(20))).unwrap();
+        assert_eq!(lib.list().unwrap()[0].progress, 0.5, "10 new chapters of 20 are unread");
+
+        // An update that lands after the story was deleted is dropped.
+        let mut late = Incoming::from_parts(b"abc".to_vec(), "txt", url.clone(), story(21));
+        late.started = Some(0);
+        lib.remove(id).unwrap();
+        assert!(lib.add(late).is_err());
+        assert!(lib.list().unwrap().is_empty());
+        // Downloading it again on purpose, later, works.
+        let mut again = Incoming::from_parts(b"abc".to_vec(), "txt", url, story(21));
+        again.started = Some(i64::MAX);
+        assert!(lib.add(again).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_the_same_file_twice_keeps_one_story() {
+        let dir = std::env::temp_dir().join(format!("fander-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("books")).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let doc = book::Document { title: "Same".into(), ..Default::default() };
+        let a = lib.add(Incoming::new(b"one".to_vec(), "txt", None, &doc)).unwrap();
+        lib.set_progress(a, 2, 3, 0.4).unwrap();
+        let b = lib.add(Incoming::new(b"one".to_vec(), "txt", None, &doc)).unwrap();
+        let other = lib.add(Incoming::new(b"two".to_vec(), "txt", None, &doc)).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, other, "a different file with the same title is another story");
+        let list = lib.list().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.iter().find(|e| e.id == a).unwrap().chapter, 2, "reading position kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn add_update_progress_remove() {
         let dir = std::env::temp_dir().join(format!("fander-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -373,8 +523,25 @@ mod tests {
         let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
         lib.set_setting("k", "v").unwrap();
         assert_eq!(lib.setting("k").as_deref(), Some("v"));
+        // Groups: a book in two groups, a list's group found again by its link, deleting a book or a group.
+        let mine = lib.create_group(" Favourites ", None).unwrap();
+        let list = lib.create_group("Yuletide", Some("https://archiveofourown.org/collections/yuletide")).unwrap();
+        assert_eq!(lib.create_group("Other name", Some("https://archiveofourown.org/collections/yuletide")).unwrap(), list);
+        assert!(lib.create_group("  ", None).is_err());
+        lib.add_to_group(mine, id).unwrap();
+        lib.add_to_group(mine, id).unwrap();
+        lib.add_to_group(list, id).unwrap();
+        lib.rename_group(mine, "Faves").unwrap();
+        let groups = lib.groups().unwrap();
+        assert_eq!(groups.iter().map(|g| (g.name.as_str(), g.books.clone())).collect::<Vec<_>>(), [("Faves", vec![id]), ("Yuletide", vec![id])]);
+        lib.remove_from_group(list, id).unwrap();
+        lib.delete_group(mine).unwrap();
+        assert_eq!(lib.groups().unwrap().len(), 1);
+        lib.add_to_group(list, id).unwrap();
+
         lib.remove(id).unwrap();
         assert!(lib.list().unwrap().is_empty());
+        assert!(lib.groups().unwrap()[0].books.is_empty(), "deleting a book takes it out of its groups");
         assert!(!all[0].path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
