@@ -472,6 +472,12 @@ class FindPageState extends State<FindPage> {
     setState(() {
       _chosen = names;
       if (!names.contains(_only)) _only = null;
+      // A dropped site's results go at once, also when the search can't be redone yet.
+      bool kept(_SiteResults r) => names.contains(r.site.name);
+      _results.retainWhere(kept);
+      _fixed = _merged.take(_fixed).where((e) => kept(e.$1)).length;
+      _merged.retainWhere((e) => kept(e.$1));
+      _group.removeWhere((g) => !kept(g.$1));
     });
     setSetting(key: _sitesSetting, value: _chosen.join(','));
     if (_query != null && _link == null) _find(show: false);
@@ -588,11 +594,15 @@ class FindPageState extends State<FindPage> {
         controller: c,
         textInputAction: TextInputAction.search,
         onSubmitted: (_) => _find(),
+        // Room for a two-line error under the box above the keyboard.
+        scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
         onTapOutside: (_) => FocusScope.of(context).unfocus(),
         decoration: InputDecoration(
           hintText: hint,
+          hintMaxLines: 2, // the example is the useful part; large text would cut it off
           errorText: error,
           errorMaxLines: 3,
+          errorStyle: TextStyle(color: Palette.of(context).danger), // red on the sheet, as on desktop
           prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: Palette.of(context).muted)),
           suffixIcon: suffix,
         ),
@@ -643,6 +653,7 @@ class FindPageState extends State<FindPage> {
         onTapOutside: (_) => FocusScope.of(context).unfocus(),
         decoration: InputDecoration(
           hintText: b.hint,
+          hintMaxLines: 2,
           suffixIcon: b.busy ? const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
         ),
       ),
@@ -920,7 +931,7 @@ class FindPageState extends State<FindPage> {
                   if (problem != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: Text(problem, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
+                      child: Text(problem, style: TextStyle(fontSize: 14, color: t.danger)),
                     ),
                   SafeArea(
                     top: false,
@@ -936,7 +947,7 @@ class FindPageState extends State<FindPage> {
                                   Navigator.pop(sheet);
                                   _find();
                                 },
-                          icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
+                          icon: AppIcon(Ic.search, size: 20),
                           label: const Text('Search'),
                         ),
                       ),

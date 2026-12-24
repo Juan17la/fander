@@ -44,7 +44,7 @@ class ListHitCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(h.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 17, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                 const SizedBox(height: 2),
-                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty && h.owner != h.name) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
               ]),
             ),
             // Subscriptions come without a count.
@@ -207,7 +207,7 @@ class _ListPageState extends State<ListPage> {
               height: 48,
               child: FilledButton.icon(
                 onPressed: busyElsewhere || (_page == 0 && _loading) || (_page > 0 && _works.isEmpty) ? null : _downloadAll,
-                icon: AppIcon(Ic.download, size: 20, color: t.onPrimary),
+                icon: AppIcon(Ic.download, size: 20),
                 label: Text(group == null ? 'Download all as a group' : 'Download the rest into "${group.name}"', overflow: TextOverflow.ellipsis),
               ),
             ),

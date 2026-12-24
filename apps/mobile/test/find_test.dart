@@ -14,6 +14,7 @@ const ao3 = 'Archive of Our Own';
 class FakeApi implements RustLibApi {
   final settings = <String, String?>{};
   final searched = <(String, SearchQuery)>[];
+  final failing = <String>{};
 
   @override
   dynamic noSuchMethod(Invocation i) => throw UnimplementedError('${i.memberName}');
@@ -120,6 +121,7 @@ class FakeApi implements RustLibApi {
   @override
   Future<SearchResults> crateApiFanderSearchSite({required String site, required SearchQuery query, required int page}) async {
     searched.add((site, query));
+    if (failing.contains(site)) throw '$site is down.';
     return const SearchResults(works: [], total: 0, hasMore: false, hidden: 0);
   }
 }
@@ -131,6 +133,7 @@ void main() {
   setUp(() {
     api.settings.clear();
     api.searched.clear();
+    api.failing.clear();
   });
 
   Future<void> pumpFind(WidgetTester tester, {String? sites, Size size = const Size(800, 3000), double scale = 1}) async {
@@ -314,5 +317,19 @@ void main() {
     await tapInSheet(tester, find.text('Popularity'));
     await tester.scrollUntilVisible(find.text('Hide stories with these words'), 300, scrollable: sheetList());
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('turning a site off takes its results away, even when the search cannot be redone', (tester) async {
+    api.failing.add('Wattpad');
+    await pumpFind(tester, sites: '$ao3,Wattpad');
+    await tester.enterText(find.byType(TextField).first, 'magic');
+    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wattpad: Wattpad is down.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, ''); // nothing left to search again with
+    await tester.tap(find.widgetWithText(FilterChip, 'Wattpad'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wattpad: Wattpad is down.'), findsNothing);
   });
 }

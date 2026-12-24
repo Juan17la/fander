@@ -130,6 +130,14 @@ bool isAo3(String url) => url.startsWith('https://archiveofourown.org/');
 /// page a story came from said.
 final markedLater = <String, bool>{}, subscribedTo = <String, bool>{};
 
+/// Forgets what the last AO3 account did this session, so a new log-in (or none) doesn't show it.
+void forgetAo3Session() {
+  markedLater.clear();
+  subscribedTo.clear();
+  kudosLeft.clear();
+  bookmarked.clear();
+}
+
 /// Mark for later and Subscribe for an AO3 work: a second tap undoes it, busy while AO3 answers.
 class _Ao3Actions extends StatefulWidget {
   const _Ao3Actions({required this.url, this.later, this.subscribed});

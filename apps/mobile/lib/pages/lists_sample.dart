@@ -103,7 +103,7 @@ class SampleListsApi extends ListsApi {
           : 'I write long, slow stories about people finding their way home.\n\nUpdates most weekends. '
               'Comments make my day, and I answer every one of them, even if it takes a while.\n\n'
               'Requests are closed for now. Thank you for reading, and for all the kudos!',
-      subscribed: author == sampleUser ? null : false, // AO3 shows no Subscribe on your own profile
+      subscribed: false,
       worksUrl: 'https://archiveofourown.org/users/$author/works',
       bookmarksUrl: 'https://archiveofourown.org/users/$author/bookmarks',
     );
