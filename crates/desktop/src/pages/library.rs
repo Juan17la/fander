@@ -266,7 +266,7 @@ impl Fander {
                     d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
                 })
                 .child(body),
-        )))
+        )).child(scrollbar(&self.library_scroll, &t)))
     }
 
     fn hero(&self, b: &Entry, cx: &mut Context<Self>) -> Div {

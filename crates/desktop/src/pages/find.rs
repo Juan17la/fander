@@ -666,7 +666,7 @@ impl Fander {
             let author = self.author_links(&w.site, &w.author, 15., "find-info-author", cx);
             let comments = self.comments_section(&w.url, meta_of(&w).chapters, cx);
             let source = Some(div().flex().flex_col().gap_6().child(self.source_link(w.url.clone(), cx)).children(comments).into_any_element());
-            return details_view(&meta_of(&w), None, source, back, actions, author, &t).into_any_element();
+            return details_view(&meta_of(&w), None, source, back, actions, author, &self.scroll("details"), &t).into_any_element();
         }
         if self.find.list.is_some() {
             return self.render_list(cx);
@@ -839,6 +839,7 @@ impl Fander {
         // All the filters, grouped, in a sheet that ends in Search. Same controls as before; they
         // still apply at once when there is a search to redo.
         let sheet = f.more.then(|| {
+            let sheet_scroll = self.scroll("find-sheet");
             let choices = |id: &'static str, items: &[(&'static str, &'static str)], on: &'static str, set: fn(&mut FindState, &'static str)| {
                 div().flex().flex_wrap().gap_2().children(items.iter().enumerate().map(|(i, &(label, value))| {
                     let set = pick(Rc::new(move |f| set(f, value)));
@@ -923,7 +924,7 @@ impl Fander {
                             cx.notify();
                         }))),
                 )
-                .child(div().id("find-sheet-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+                .child(div().id("find-sheet-body").flex_1().min_h_0().overflow_y_scroll().track_scroll(&sheet_scroll).child(body).child(scrollbar(&sheet_scroll, &t)))
                 .child(
                     div().flex_none().p_4().child(
                         filled_button("find-sheet-go", Some(icon::SEARCH), "Search", &t).h(px(48.)).justify_center().on_click(cx.listener(|this, _, _, cx| {
@@ -976,7 +977,8 @@ impl Fander {
                     .overflow_y_scroll()
                     .track_scroll(&f.scroll)
                     .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
-                    .child(page(column().child(head).child(form).children(tabs).child(results))),
+                    .child(page(column().child(head).child(form).children(tabs).child(results)))
+                    .child(scrollbar(&f.scroll, &t)),
             )
             .children(back_to_top("find-top", &f.scroll, &t))
             .children(sheet)
@@ -1525,6 +1527,7 @@ impl Fander {
                         }),
                 ),
             )
+            .child(scrollbar(&self.find.scroll, &t))
             .into_any_element()
     }
 }

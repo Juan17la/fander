@@ -168,7 +168,8 @@ impl Fander {
         } else {
             div().flex().flex_col().gap_4().children(list).when(!rows.is_empty(), |d| d.child(card(&t).p_2().flex().flex_col().children(rows))).into_any_element()
         };
-        div().id("activity").size_full().overflow_y_scroll().child(
+        let scroll = self.scroll("activity");
+        div().id("activity").size_full().overflow_y_scroll().track_scroll(&scroll).child(
             page(
                 div()
                     .flex()
@@ -195,6 +196,7 @@ impl Fander {
                     .child(body),
             ),
         )
+        .child(scrollbar(&scroll, &t))
     }
 }
 

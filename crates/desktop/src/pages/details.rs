@@ -13,7 +13,7 @@ use gpui::*;
 /// The page itself. `reading` is (chapter, progress) for a library story; `back` and `actions`
 /// come from the caller.
 /// `author` replaces the plain "by …" line (search results link it to the author's page).
-pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyElement>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, t: &Theme) -> Stateful<Div> {
+pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyElement>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, scroll: &ScrollHandle, t: &Theme) -> Stateful<Div> {
     let t = *t;
     let stat = |ic: &'static str, text: String| div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text);
     let section = |title: &'static str, body: Div| div().flex().flex_col().gap_3().child(section_heading(title, &t)).child(body);
@@ -60,7 +60,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
     let rels = (!rels.is_empty()).then(|| section("Relationships", chips(rels)));
     let tags = (!tags.is_empty()).then(|| section("Tags", chips(tags)));
 
-    div().id("details").size_full().overflow_y_scroll().child(
+    div().id("details").size_full().overflow_y_scroll().track_scroll(scroll).child(
         page(
             div()
                 .flex()
@@ -76,6 +76,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
                 .children(source),
         ),
     )
+    .child(scrollbar(scroll, &t))
 }
 
 impl Fander {
@@ -133,6 +134,6 @@ impl Fander {
             let comments = self.comments_section(&u, m.chapters, cx);
             div().flex().flex_col().gap_6().child(self.source_link(u, cx)).children(comments).into_any_element()
         });
-        details_view(m, Some((b.chapter, b.progress)), source, back, actions, author, &t).into_any_element()
+        details_view(m, Some((b.chapter, b.progress)), source, back, actions, author, &self.scroll("details"), &t).into_any_element()
     }
 }

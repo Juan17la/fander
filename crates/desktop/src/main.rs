@@ -108,6 +108,8 @@ pub struct Fander {
     pub(crate) comments: Option<pages::comments::Comments>,
     /// The Library page's scroll position (for its back-to-top button).
     pub(crate) library_scroll: ScrollHandle,
+    /// Scroll positions of the other scroll areas, by id, for their scrollbars (see `scroll`).
+    scrolls: std::cell::RefCell<std::collections::HashMap<&'static str, (ScrollHandle, bool)>>,
     /// Wi-Fi sync server while Settings > Sync is on, and how many syncs it has seen.
     pub(crate) sync: Option<(fander_core::sync::Server, u32)>,
     /// Whether the OS is in dark mode (for the System theme).
@@ -183,6 +185,7 @@ impl Fander {
             comments: None,
             bookmarked: Default::default(),
             library_scroll: ScrollHandle::new(),
+            scrolls: Default::default(),
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -774,6 +777,8 @@ impl Render for Fander {
         if std::mem::take(&mut self.refocus) {
             self.focus.focus(window);
         }
+        // Scroll areas not drawn last frame start at the top again, as gpui's own do.
+        self.scrolls.get_mut().retain(|_, (_, drawn)| std::mem::take(drawn));
         let t = self.theme;
         let body = if self.reader.is_some() {
             self.render_reader(window.viewport_size().width >= px(1000.), cx).into_any_element()
@@ -851,6 +856,14 @@ impl Render for Fander {
 }
 
 impl Fander {
+    /// The scroll position of scroll area `id`, kept while it shows, so its scrollbar can read it.
+    pub(crate) fn scroll(&self, id: &'static str) -> ScrollHandle {
+        let mut all = self.scrolls.borrow_mut();
+        let (handle, drawn) = all.entry(id).or_insert_with(|| (ScrollHandle::new(), true));
+        *drawn = true;
+        handle.clone()
+    }
+
     /// Drag area plus minimize / maximize / close, for client-side decorations only.
     fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;

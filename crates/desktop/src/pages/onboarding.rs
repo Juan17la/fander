@@ -57,6 +57,7 @@ impl Fander {
     pub(crate) fn render_onboarding(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let step = self.onboarding.step;
+        let scroll = self.scroll("ob-body");
         let (title, subtitle, content, next_label): (&str, String, AnyElement, &str) = match step {
             0 => (
                 "Your fanfic, read to you",
@@ -128,7 +129,9 @@ impl Fander {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(div().min_h_full().py_6().flex().items_center().justify_center().child(arrive(page, ("ob-step", step), &t))),
+                    .track_scroll(&scroll)
+                    .child(div().min_h_full().py_6().flex().items_center().justify_center().child(arrive(page, ("ob-step", step), &t)))
+                    .child(scrollbar(&scroll, &t)),
             )
             // Back and Continue sit under the step's column, where the eye already is.
             .child(div().flex().justify_center().px_10().pb_8().child(

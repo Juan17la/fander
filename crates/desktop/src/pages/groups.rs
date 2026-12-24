@@ -134,6 +134,7 @@ impl Fander {
         };
         let body = match d {
             GroupDialog::Pick(books) => {
+                let scroll = self.scroll("grp-pick-list");
                 let books = books.clone();
                 let hover = alpha(t.text, 0.06);
                 let rows = self.groups.iter().map(|g| {
@@ -161,7 +162,7 @@ impl Fander {
                     .gap_1()
                     .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).mb_2().child(if books.len() == 1 { "Groups".to_string() } else { format!("Groups for {} stories", books.len()) }))
                     .when(self.groups.is_empty(), |d| d.child(div().text_size(px(14.)).text_color(t.muted).child("No groups yet.")))
-                    .child(div().id("grp-pick-list").max_h(px(360.)).overflow_y_scroll().flex().flex_col().children(rows))
+                    .child(div().id("grp-pick-list").max_h(px(360.)).overflow_y_scroll().track_scroll(&scroll).flex().flex_col().children(rows).child(scrollbar(&scroll, &t)))
                     .child(
                         div()
                             .mt_3()
@@ -173,6 +174,7 @@ impl Fander {
                     .into_any_element()
             }
             GroupDialog::Add(group) => {
+                let scroll = self.scroll("grp-add-list");
                 let group = *group;
                 let Some(g) = self.groups.iter().find(|g| g.id == group) else { return None };
                 let q = self.group_search.read(cx).text().trim().to_lowercase();
@@ -206,7 +208,7 @@ impl Fander {
                     .gap_3()
                     .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(format!("Add stories to {}", g.name)))
                     .child(div().flex().child(div().flex_1().child(self.group_search.clone())))
-                    .child(div().id("grp-add-list").h(px(360.)).overflow_y_scroll().flex().flex_col().children(rows))
+                    .child(div().id("grp-add-list").h(px(360.)).overflow_y_scroll().track_scroll(&scroll).flex().flex_col().children(rows).child(scrollbar(&scroll, &t)))
                     .child(div().flex().justify_end().child(filled_button("grp-add-done", None, "Done", &t).on_click(close())))
                     .into_any_element()
             }
