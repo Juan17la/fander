@@ -1,5 +1,5 @@
 //! Library groups: sets of stories the user makes, or that a downloaded list became. A story can be
-//! in several groups and is only ever stored once. The Library filters by them; the details page
+//! in several groups and is only ever stored once. Lists shows and opens them; the details page
 //! and the selection bar put stories in them through one dialog.
 
 use crate::assets::icon;
@@ -48,12 +48,13 @@ impl Fander {
         };
         match res {
             Ok(new) => {
-                // A group made from the Library's chip row opens right away.
-                if let Some(g) = new.filter(|_| matches!(&self.group_dialog, Some(GroupDialog::New(b)) if b.is_empty())) {
-                    self.group_filter = Some(g);
-                }
+                // A group made on Lists (no stories yet) opens right away, ready for Add stories.
+                let open = new.filter(|_| matches!(&self.group_dialog, Some(GroupDialog::New(b)) if b.is_empty()));
                 self.group_dialog = None;
                 self.refresh();
+                if open.is_some() {
+                    self.open_group(open, cx);
+                }
             }
             Err(e) => self.notify_user(format!("{e:#}"), Tone::Error, cx),
         }
@@ -78,44 +79,12 @@ impl Fander {
             if let Err(e) = res {
                 return this.notify_user(format!("Couldn't delete the group: {e:#}"), Tone::Error, cx);
             }
-            if this.group_filter == Some(id) {
-                this.group_filter = None;
+            if this.lists.group == Some(id) {
+                this.lists.group = None;
             }
             this.refresh();
             cx.notify();
         }, cx);
-    }
-
-    /// The Library's group row: All, each group (count), and New group; the open group's own actions.
-    pub(crate) fn group_chips(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let open = self.group_filter.filter(|id| self.groups.iter().any(|g| g.id == *id));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(toggle_chip("grp-all", "All", open.is_none(), &t).on_click(cx.listener(|this, _, _, cx| {
-                this.group_filter = None;
-                cx.notify();
-            })))
-            .children(self.groups.iter().map(|g| {
-                let id = g.id;
-                toggle_chip(("grp", id as usize), format!("{} · {}", g.name, g.books.len()), open == Some(id), &t).on_click(cx.listener(move |this, _, _, cx| {
-                    this.group_filter = if this.group_filter == Some(id) { None } else { Some(id) };
-                    cx.notify();
-                }))
-            }))
-            .child(
-                text_button("grp-new", Some(icon::PLUS), if self.groups.is_empty() { "New group" } else { "Group" }, &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_group_dialog(GroupDialog::New(vec![]), cx))),
-            )
-            .when_some(open, |d, id| {
-                d.child(div().w(px(1.)).h(px(24.)).mx_1().bg(t.outline))
-                    .child(text_button("grp-add", Some(icon::PLUS), "Add stories", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Add(id), cx))))
-                    .child(text_button("grp-rename", None, "Rename", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Rename(id), cx))))
-                    .child(text_button("grp-delete", Some(icon::TRASH), "Delete group", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_group(id, cx))))
-            })
     }
 
     /// The dialog over everything, styled like Confirm.
