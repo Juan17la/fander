@@ -89,6 +89,7 @@ impl Fander {
             // A pasted session belongs to no name Fander knows.
             let _ = lib.set_setting("ao3_user", "");
         }
+        self.forget_ao3_account();
         self.settings.cookie.update(cx, |i, cx| i.set_text("", cx));
         self.notify_user("AO3 session saved.", Tone::Success, cx);
         self.go(self.settings.ao3_back, cx);
@@ -118,6 +119,7 @@ impl Fander {
                             let _ = lib.set_setting("ao3_cookie", &cookie);
                             let _ = lib.set_setting("ao3_user", &user);
                         }
+                        this.forget_ao3_account();
                         this.settings.ao3_password.update(cx, |i, cx| i.set_text("", cx));
                         this.notify_user(&format!("Logged in to AO3 as {user}."), Tone::Success, cx);
                         this.go(this.settings.ao3_back, cx);
@@ -139,6 +141,7 @@ impl Fander {
             let _ = lib.set_setting("ao3_cookie", "");
             let _ = lib.set_setting("ao3_user", "");
         }
+        self.forget_ao3_account();
         self.notify_user("Logged out of AO3.", Tone::Success, cx);
     }
 

@@ -36,11 +36,13 @@ pub struct ListsState {
     later: HashMap<String, bool>,
     subscribed: HashMap<String, bool>,
     busy: HashSet<(Ao3Act, String)>,
+    /// The last id given to an opened list, author or links page (see `view_id`).
+    last_view: u64,
 }
 
 impl Default for ListsState {
     fn default() -> Self {
-        Self { group: None, subs: false, links: None, parked: Parked::default(), owner: Page::Find, details_from: Page::Library, later: HashMap::new(), subscribed: HashMap::new(), busy: HashSet::new() }
+        Self { group: None, subs: false, links: None, parked: Parked::default(), owner: Page::Find, details_from: Page::Library, later: HashMap::new(), subscribed: HashMap::new(), busy: HashSet::new(), last_view: 0 }
     }
 }
 
@@ -53,6 +55,7 @@ struct Parked {
 }
 
 struct LinksView {
+    id: u64,
     kind: UserLists,
     items: Vec<ListSummary>,
     page: u32,
@@ -112,12 +115,12 @@ pub(crate) const fn sample() -> bool {
 }
 
 // What the pages ask AO3, in one place so sample mode can answer instead.
-pub(crate) fn fetch_list(list: &ListRef, page: u32, cookie: Option<&str>) -> anyhow::Result<ListPage> {
+pub(crate) fn fetch_list(list: &ListRef, page: u32, cookie: Option<&str>, user: Option<&str>) -> anyhow::Result<ListPage> {
     #[cfg(debug_assertions)]
     if sample() {
         return dev::list(list, page);
     }
-    source::list_works(list, page, cookie)
+    source::list_works(list, page, cookie, user)
 }
 pub(crate) fn fetch_author_works(site: SearchSite, name: &str, page: u32, cookie: Option<&str>) -> anyhow::Result<SearchPage> {
     #[cfg(debug_assertions)]
@@ -182,6 +185,49 @@ impl Fander {
         self.lists.owner = page;
     }
 
+    /// A new id for an opened list, author or links page.
+    pub(crate) fn view_id(&mut self) -> u64 {
+        self.lists.last_view += 1;
+        self.lists.last_view
+    }
+
+    /// The list page `id`, on Find or on Lists: the user may have switched page while it loaded.
+    pub(crate) fn list_view(&mut self, id: u64) -> Option<&mut ListView> {
+        [self.find.list.as_mut(), self.lists.parked.list.as_mut()].into_iter().flatten().find(|v| v.id == id)
+    }
+
+    /// The author page `id`, on Find or on Lists.
+    pub(crate) fn author_view(&mut self, id: u64) -> Option<&mut AuthorView> {
+        [self.find.author.as_mut(), self.lists.parked.author.as_mut()].into_iter().flatten().find(|a| a.id == id)
+    }
+
+    /// Forgets what the AO3 account showed (on log-in, log-out and a pasted session): Mark for
+    /// later, Subscribe, kudos and bookmark states, the user's own lists in either stack, the
+    /// Subscriptions and links pages, and the states carried by an open story or author page.
+    pub(crate) fn forget_ao3_account(&mut self) {
+        self.lists.later.clear();
+        self.lists.subscribed.clear();
+        self.kudos_left.clear();
+        self.bookmarked.clear();
+        self.lists.links = None;
+        self.lists.subs = false;
+        let (f, p) = (&mut self.find, &mut self.lists.parked);
+        for list in [&mut f.list, &mut p.list] {
+            // Bookmarks lists too: they mark the account's own as saved.
+            if list.as_ref().is_some_and(|v| matches!(v.list, ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_) | ListRef::Bookmarks(_))) {
+                *list = None;
+            }
+        }
+        for w in [&mut f.open, &mut p.open].into_iter().flatten() {
+            (w.marked_for_later, w.bookmarked, w.subscribed) = (None, None, None);
+        }
+        for a in [&mut f.author, &mut p.author].into_iter().flatten() {
+            if let Some(profile) = a.profile.as_mut() {
+                profile.subscribed = None;
+            }
+        }
+    }
+
     /// Where a list or author opens: here on Lists, else on Find.
     pub(crate) fn stack_page(&self) -> Page {
         if self.page == Page::Lists { Page::Lists } else { Page::Find }
@@ -197,7 +243,8 @@ impl Fander {
 
     fn open_links(&mut self, kind: UserLists, cx: &mut Context<Self>) {
         self.find.list = None;
-        self.lists.links = Some(LinksView { kind, items: vec![], page: 0, has_more: false, loading: false, error: None });
+        let id = self.view_id();
+        self.lists.links = Some(LinksView { id, kind, items: vec![], page: 0, has_more: false, loading: false, error: None });
         self.scroll("links").set_offset(point(px(0.), px(0.)));
         self.load_links(cx);
     }
@@ -208,12 +255,12 @@ impl Fander {
         let Some(v) = self.lists.links.as_mut().filter(|v| !v.loading) else { return };
         v.loading = true;
         v.error = None;
-        let (kind, page, cookie) = (v.kind, v.page + 1, self.ao3_cookie());
+        let (id, kind, page, cookie) = (v.id, v.kind, v.page + 1, self.ao3_cookie());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx.background_executor().spawn(async move { fetch_links(&user, kind, page, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
-                let Some(v) = this.lists.links.as_mut().filter(|v| v.kind == kind) else { return };
+                let Some(v) = this.lists.links.as_mut().filter(|v| v.id == id) else { return };
                 v.loading = false;
                 match res {
                     Ok((items, more)) => {
@@ -588,20 +635,52 @@ impl Fander {
             "lists-author" => self.open_author(SearchSite::Ao3, "quietfern".into(), cx),
             "lists-profile" => self.open_author(SearchSite::Ao3, user, cx),
             // A library story from "AO3": its details with Mark for later and Subscribe.
-            // …-marked: Mark for later and Subscribe pressed (busy, then done).
-            "lists-details" | "lists-details-marked" => {
+            // …-marked: Mark for later and Subscribe pressed (busy, then done); …-forget: then the
+            // account is forgotten (as on log-out), so both read "Mark for later" and "Subscribe" again.
+            "lists-details" | "lists-details-marked" | "lists-details-forget" => {
                 if let Some(b) = self.books.iter().find(|b| b.source_url.is_some()).cloned() {
                     self.go(Page::Library, cx);
                     self.go(Page::Details(b.id), cx);
-                    if page.ends_with("marked") {
+                    if page != "lists-details" {
                         let url = b.source_url.unwrap_or_default();
                         self.ao3_act(Ao3Act::Later, url.clone(), true, cx);
                         self.ao3_act(Ao3Act::Subscribe, url, true, cx);
                     }
+                    if page.ends_with("forget") {
+                        self.dev_after(1500, |this, _| this.forget_ao3_account(), cx);
+                    }
                 }
+            }
+            // Marked for later open on Lists, then the account forgotten: Lists shows its page again.
+            "lists-later-forget" => {
+                self.open_list(ListRef::MarkedForLater(user), String::new(), String::new(), cx);
+                self.dev_after(1500, |this, _| this.forget_ao3_account(), cx);
+            }
+            // Marked for later (or an author) opened on Lists, then Find stories before AO3 answers,
+            // then back to Lists: the answer must have reached the parked page.
+            "lists-switch" | "lists-switch-author" => {
+                if page == "lists-switch" {
+                    self.open_list(ListRef::MarkedForLater(user), String::new(), String::new(), cx);
+                } else {
+                    self.open_author(SearchSite::Ao3, "quietfern".into(), cx);
+                }
+                self.go(Page::Find, cx);
+                self.dev_after(1500, |this, cx| this.go(Page::Lists, cx), cx);
             }
             _ => {}
         }
+    }
+
+    fn dev_after(&mut self, ms: u64, f: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
+            this.update(cx, |this, cx| {
+                f(this, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -690,8 +769,7 @@ pub(crate) mod dev {
             user: name.into(),
             title: String::new(),
             bio: "I write small, warm stories about ordinary people: neighbours, night-shift workers, librarians who know too much.\n\nUpdates are slow but they always come. Comments make my week, and I answer every one of them, even if it takes me a while.\n\nThis profile is invented, for previewing the app.".into(),
-            // AO3 shows no Subscribe on the user's own profile.
-            subscribed: (name != "sample_reader").then_some(false),
+            subscribed: Some(false),
         }
     }
 

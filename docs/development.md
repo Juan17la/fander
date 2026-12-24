@@ -106,7 +106,10 @@ More debug-build hooks, for screens that need AO3 or a log-in. Use a throwaway `
   for the Lists screens. `FANDER_DEV_SAMPLE=expired` makes the personal lists fail as an expired log-in does.
 - `FANDER_DEV_PAGE=lists` (desktop): the Lists page. Also `lists-later`, `lists-history`, `lists-bookmarks`, `lists-subs`,
   `lists-subs-stories`, `lists-subs-authors`, `lists-collections`, `lists-group`, `lists-author`, `lists-profile`,
-  `lists-details` and `lists-details-marked`. The logged-in ones need `FANDER_DEV_SAMPLE`.
+  `lists-details` and `lists-details-marked`. The logged-in ones need `FANDER_DEV_SAMPLE`. Checks that run themselves:
+  `lists-details-forget` and `lists-later-forget` forget the account as log-out does (the buttons and the list must go back
+  to unmarked and the Lists page), and `lists-switch` / `lists-switch-author` go to Find while AO3 answers and come back
+  (the list or author page must not stay a skeleton).
 - `FANDER_DEV_PAGE=find-filters` (desktop): the filter sheet open. `FANDER_DEV_FILTERS` takes a comma-separated list of
   `wattpad` (both sites on), `chips` (several filters set, sheet closed), `error` (a range AO3 can't read), `fake`
   (made-up results) and `live` (a real AO3 search). `FANDER_DEV_SHEET_SCROLL=600` scrolls the sheet down that far.

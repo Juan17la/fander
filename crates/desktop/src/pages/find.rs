@@ -132,6 +132,8 @@ const TYPING_PAUSE: Duration = Duration::from_millis(350);
 
 /// One writer's works on AO3 or Wattpad, newest first.
 pub(crate) struct AuthorView {
+    /// Unique per opened page, so answers find it in either stack and an older one's are dropped.
+    pub(crate) id: u64,
     site: SearchSite,
     name: String,
     works: Vec<StoryInfo>,
@@ -143,7 +145,7 @@ pub(crate) struct AuthorView {
     /// Their series (AO3) or reading lists (Wattpad); None while asked.
     lists: Option<Vec<source::ListSummary>>,
     /// Their AO3 profile; None while asked or if AO3 didn't answer (the works show anyway).
-    profile: Option<source::AuthorProfile>,
+    pub(crate) profile: Option<source::AuthorProfile>,
     bio_open: bool,
 }
 
@@ -1722,17 +1724,18 @@ impl Fander {
         self.go(self.stack_page(), cx);
         self.find.open = None;
         self.find.list = None;
-        self.find.author = Some(AuthorView { site, name: name.clone(), works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, lists: None, profile: None, bio_open: false });
+        let id = self.view_id();
+        self.find.author = Some(AuthorView { id, site, name: name.clone(), works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, lists: None, profile: None, bio_open: false });
         self.find.scroll.set_offset(point(px(0.), px(0.)));
         self.load_author(cx);
         let cookie = self.ao3_cookie();
         // The profile (bio, Subscribe) comes in beside the works and never holds them up.
         if site == SearchSite::Ao3 {
-            let (asked, name, cookie) = (name.clone(), name.clone(), cookie.clone());
+            let (asked, cookie) = (name.clone(), cookie.clone());
             cx.spawn(async move |this, cx| {
                 let res = cx.background_executor().spawn(async move { fetch_profile(&asked, cookie.as_deref()) }).await;
                 this.update(cx, |this, cx| {
-                    if let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) {
+                    if let Some(a) = this.author_view(id) {
                         a.profile = res.ok();
                         cx.notify();
                     }
@@ -1745,7 +1748,7 @@ impl Fander {
             let asked = name.clone();
             let res = cx.background_executor().spawn(async move { fetch_author_lists(site, &asked, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
-                if let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) {
+                if let Some(a) = this.author_view(id) {
                     a.lists = Some(res.unwrap_or_default()); // nothing to show if the site didn't answer; the works still do
                     cx.notify();
                 }
@@ -1763,15 +1766,14 @@ impl Fander {
         }
         a.loading = true;
         a.error = None;
-        let (site, name, page) = (a.site, a.name.clone(), a.page + 1);
+        let (id, site, name, page) = (a.id, a.site, a.name.clone(), a.page + 1);
         let cookie = self.ao3_cookie();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let asked = name.clone();
-            let res = cx.background_executor().spawn(async move { fetch_author_works(site, &asked, page, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { fetch_author_works(site, &name, page, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 // Gone back, or on to another author: drop the answer.
-                let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) else { return };
+                let Some(a) = this.author_view(id) else { return };
                 a.loading = false;
                 match res {
                     Ok(found) => {
@@ -1829,8 +1831,9 @@ impl Fander {
             // Folded: the first paragraph, at most four lines.
             let long = paragraphs.len() > 1 || paragraphs.first().is_some_and(|p| p.len() > BIO_SHORT);
             let bio_open = a.bio_open;
-            // Logged in, AO3 shows no Subscribe on the user's own profile.
-            let subscribe = ((self.ao3_cookie().is_none() && !sample()) || p.subscribed.is_some()).then(|| self.ao3_button(Ao3Act::Subscribe, &source::ListRef::Author(name.clone()).url(), p.subscribed, cx));
+            // AO3 would let users subscribe to themselves; that's no use, so their own page has no Subscribe.
+            let own = self.ao3_user().is_some_and(|u| u == p.user);
+            let subscribe = (!own).then(|| self.ao3_button(Ao3Act::Subscribe, &source::ListRef::Author(name.clone()).url(), p.subscribed, cx));
             div()
                 .flex()
                 .flex_col()

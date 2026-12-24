@@ -669,7 +669,7 @@ impl Ao3Session {
         let page = scraper::Html::parse_document(&resp.body_mut().read_to_string()?);
         let logged_in = page.select(&scraper::Selector::parse("body.logged-in").unwrap()).next().is_some();
         if status != 200 || !logged_in {
-            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that work (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
+            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that page (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
         }
         let token = page.select(&scraper::Selector::parse("meta[name=csrf-token]").unwrap()).next().and_then(|m| m.value().attr("content")).map(String::from);
         Ok((token.ok_or_else(|| anyhow!("AO3's pages have changed; Fander can't post there for now."))?, page))
@@ -1604,8 +1604,10 @@ pub struct ListPage {
 /// One page (1-based, 20 works) of a list, in the list's own order. AO3 shows logged-in users the
 /// works it hides from guests, as in searches. The user's own lists (and bookmarks asked with the
 /// log-in) are never kept, so they are fresh after an action or on asking again; AO3 doesn't count
-/// their works (`total` is 0), and subscribed works have only a title and author.
-pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Result<ListPage> {
+/// their works (`total` is 0), and subscribed works have only a title and author. `ao3_user` is the
+/// logged-in user's name: an expired log-in fails their own lists (Bookmarks too, which would
+/// silently lose the private ones) but not others' bookmarks, which AO3 shows everyone.
+pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>, ao3_user: Option<&str>) -> Result<ListPage> {
     let page_no = page_no.max(1);
     let url = match list {
         ListRef::Collection(_) => format!("{}/works?page={page_no}", list.url()),
@@ -1624,8 +1626,12 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
             format!("{url}{}page={page_no}", if url.contains('?') { '&' } else { '?' })
         }
     };
-    let personal = matches!(list, ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_)) || (ao3_cookie.is_some() && matches!(list, ListRef::Bookmarks(_)));
-    let body = if personal { mine(&url, ao3_cookie)? } else { page(&url, ao3_cookie, "</html>")? };
+    let body = match (own_list(list, ao3_cookie, ao3_user), ao3_cookie) {
+        (true, _) => mine(&url, ao3_cookie)?,
+        // Bookmarks show "Saved" for the user's own: asked fresh, so a new bookmark shows at once.
+        (false, Some(c)) if matches!(list, ListRef::Bookmarks(_)) => String::from_utf8_lossy(&get(&agent(), &url, Some(c))?).into_owned(),
+        _ => page(&url, ao3_cookie, "</html>")?,
+    };
     let doc = scraper::Html::parse_document(&body);
     let sel = |s: &str| scraper::Selector::parse(s).unwrap();
     let clean = |e: scraper::ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1648,6 +1654,15 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
 
 /// One of the logged-in user's own AO3 pages. Never kept: always as it is now, and gone with the
 /// log-in. A page AO3 shows logged out means the log-in has expired.
+/// Lists that only the logged-in user sees in full: an expired log-in must be an error there.
+fn own_list(list: &ListRef, ao3_cookie: Option<&str>, ao3_user: Option<&str>) -> bool {
+    match list {
+        ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_) => true,
+        ListRef::Bookmarks(name) => ao3_cookie.is_some() && ao3_user.is_some_and(|u| !u.is_empty() && u == name),
+        _ => false,
+    }
+}
+
 fn mine(url: &str, ao3_cookie: Option<&str>) -> Result<String> {
     let cookie = ao3_cookie.filter(|c| !c.trim().is_empty()).ok_or_else(|| anyhow!("Log in to AO3 in Settings first."))?;
     let body = String::from_utf8_lossy(&get(&agent(), url, Some(cookie))?).into_owned();
@@ -1760,7 +1775,7 @@ fn parse_profile(page: &str, user: &str) -> AuthorProfile {
     let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     AuthorProfile {
         user: user.to_string(),
-        title: doc.select(&sel("div.profile > h3.heading")).next().map(clean).unwrap_or_default(),
+        title: doc.select(&sel("div.profile > h3.heading:not(.landmark)")).next().map(clean).unwrap_or_default(),
         bio: doc
             .select(&sel("div.bio blockquote.userstuff"))
             .next()
@@ -2380,7 +2395,7 @@ mod tests {
     fn live_lists() {
         for list in [ListRef::Wattpad(1869525651), ListRef::Series(1996009), ListRef::Bookmarks("GingerAnn".into())] {
             let t = Instant::now();
-            let p = list_works(&list, 1, None).unwrap();
+            let p = list_works(&list, 1, None, None).unwrap();
             println!("{list:?}: \"{}\" by {}: {} of {} in {:?}, more: {}", p.name, p.owner, p.page.works.len(), p.page.total, t.elapsed(), p.page.has_more);
             assert!(!p.page.works.is_empty() && !p.name.is_empty());
         }
@@ -2392,7 +2407,7 @@ mod tests {
         let (gifts, _) = search_collections(&q, 1, None).unwrap();
         println!("Naruto gift exchanges: {}, first: {:?}", gifts.len(), gifts.first());
         let first = found.first().unwrap().list.clone();
-        let p = list_works(&first, 1, None).unwrap();
+        let p = list_works(&first, 1, None, None).unwrap();
         println!("{first:?}: \"{}\": {} of {}", p.name, p.page.works.len(), p.page.total);
         println!("series by GingerAnn: {:?}", author_lists(SearchSite::Ao3, "GingerAnn", None).unwrap());
         println!("lists by wattpad: {}", author_lists(SearchSite::Wattpad, "wattpad", None).unwrap().len());
@@ -2828,6 +2843,16 @@ mod tests {
         assert_eq!(fields, [("subscription[subscribable_id]".to_string(), "42".to_string()), ("subscription[subscribable_type]".to_string(), "User".to_string())]);
         let logged_out = parse_profile(r#"<body class="logged-out"><div class="user home profile"><div class="primary header module"><h2 class="heading">h</h2></div></div></body>"#, "h");
         assert_eq!((logged_out.subscribed, logged_out.bio.as_str()), (None, ""));
+        // Your own profile without a title (profile/show): the "Actions" landmark is no title.
+        let own = r#"<body class="logged-in"><div class="user home profile"><div class="primary header module"><h2 class="heading">me</h2></div>
+          <h3 class="landmark heading">Actions</h3><ul class="navigation actions"><li><a href="/users/me/works/show_multiple">Edit My Works</a></li></ul></div></body>"#;
+        assert_eq!(parse_profile(own, "me").title, "");
+
+        // An expired log-in fails the user's own lists, never others' bookmarks.
+        let (c, me) = (Some("cookie"), Some("me"));
+        assert!(own_list(&ListRef::History("me".into()), c, me) && own_list(&ListRef::Bookmarks("me".into()), c, me));
+        assert!(!own_list(&ListRef::Bookmarks("someone".into()), c, me));
+        assert!(!own_list(&ListRef::Bookmarks("me".into()), None, me) && !own_list(&ListRef::Bookmarks("".into()), c, Some("")));
         assert_eq!((user_of("Fishy Pen (Stand_of_Fish)"), user_of(" Ann ")), ("Stand_of_Fish", "Ann"));
 
         // A work page's actions (works/_work_header_navigation).
