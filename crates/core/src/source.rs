@@ -749,7 +749,7 @@ pub struct Search {
     pub exclude: String,
     /// A code of `LANGUAGES`, or of `AO3_LANGUAGES` (AO3 only); empty = any (Wattpad then shows English, its default).
     pub language: String,
-    /// Words: a range of `LENGTHS` or any typed one (see `number_range`); empty = any.
+    /// Words: a range of `LENGTHS`, or any typed one (see `number_range`, AO3 only); empty = any.
     pub length: String,
     /// Hits, kudos, comments and bookmarks as ranges (see `number_range`), AO3 only.
     pub hits: String,
@@ -993,6 +993,10 @@ impl Search {
         }
         if !LANGUAGES.iter().any(|l| l.1 == q.language) {
             q.language.clear();
+        }
+        // A typed length is AO3 only; the `LENGTHS` ranges are shared.
+        if !LENGTHS.iter().any(|l| l.1 == q.length) {
+            q.length.clear();
         }
         q
     }
@@ -2701,10 +2705,10 @@ mod tests {
         let ao3 = q.for_sites(&[SearchSite::Ao3]);
         assert_eq!(format!("{ao3:?}"), format!("{q:?}"), "AO3 alone gets everything");
         let both = q.for_sites(&SearchSite::ALL);
-        let cleared = Search { words: "magic".into(), complete: "T".into(), length: ">1000".into(), exclude: "Angst".into(), hide_words: "mpreg".into(), ..Default::default() };
+        let cleared = Search { words: "magic".into(), complete: "T".into(), exclude: "Angst".into(), hide_words: "mpreg".into(), ..Default::default() };
         assert_eq!(format!("{both:?}"), format!("{cleared:?}"));
         // Shared values stay.
-        let shared = Search { rating: "Teen".into(), sort: "kudos_count".into(), language: "es".into(), ..Default::default() };
+        let shared = Search { rating: "Teen".into(), sort: "kudos_count".into(), language: "es".into(), length: "<10000".into(), ..Default::default() };
         assert_eq!(format!("{:?}", shared.for_sites(&[SearchSite::Wattpad])), format!("{shared:?}"));
         // What can run on its own.
         assert!(Search::default().is_empty());
