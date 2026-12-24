@@ -32,7 +32,7 @@ Everything happens on the user's own machine: downloads use their own connection
 - No backend of any kind. All state is local: SQLite library plus book files in the user data folder.
 - Read-aloud: Kokoro-82M (54 voices, 9 languages) through sherpa-onnx, downloaded once (~130 MB). It must work fully offline after that.
 - Windows, Linux, macOS and Android (8.0+), sharing one Rust core. No iPhone or iPad version.
-- Search inside the app: Archive of Our Own, SquidgeWorld and Wattpad. FanFiction.net blocks apps, so its search opens in the browser.
+- Search inside the app: Archive of Our Own (on by default) and Wattpad (when turned on). FanFiction.net blocks apps, so its search opens in the browser.
 - Library and reading position sync between computer and phone over the user's own Wi-Fi, without an account.
 - The app must stay light: small install, fast startup, very large books open instantly.
 - Undecided: PDF support.

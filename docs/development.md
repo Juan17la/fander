@@ -100,6 +100,19 @@ FANDER_DEV_PAGE=settings cargo run -p fander-desktop  # debug builds only: open 
                                                        # (library, download, find, settings, onboarding, reader, typography, voices, contents, translate, opening, lookup)
 ```
 
+More debug-build hooks, for screens that need AO3 or a log-in. Use a throwaway `FANDER_DATA_DIR` with them.
+
+- `FANDER_DEV_SAMPLE=1` (desktop): invented stories and groups in an empty library, a pretend AO3 log-in, and no requests
+  for the Lists screens. `FANDER_DEV_SAMPLE=expired` makes the personal lists fail as an expired log-in does.
+- `FANDER_DEV_PAGE=lists` (desktop): the Lists page. Also `lists-later`, `lists-history`, `lists-bookmarks`, `lists-subs`,
+  `lists-subs-stories`, `lists-subs-authors`, `lists-collections`, `lists-group`, `lists-author`, `lists-profile`,
+  `lists-details` and `lists-details-marked`. The logged-in ones need `FANDER_DEV_SAMPLE`.
+- `FANDER_DEV_PAGE=find-filters` (desktop): the filter sheet open. `FANDER_DEV_FILTERS` takes a comma-separated list of
+  `wattpad` (both sites on), `chips` (several filters set, sheet closed), `error` (a range AO3 can't read), `fake`
+  (made-up results) and `live` (a real AO3 search). `FANDER_DEV_SHEET_SCROLL=600` scrolls the sheet down that far.
+- `flutter run --dart-define=FANDER_SAMPLE_AO3=true` (Android, debug only): a pretend AO3 log-in with invented lists;
+  links and names without `sample_` in them still ask AO3.
+
 ## Branches
 
 - `main`: released code only. It changes only by merging `develop`.

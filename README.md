@@ -113,7 +113,7 @@ file. Bring your own EPUB, HTML and TXT files too.
 </tr>
 <tr>
 <td align="center"><sub>Read along while the voice highlights each sentence</sub></td>
-<td align="center"><sub>Search several sites at once by fandom, relationship, character or tag</sub></td>
+<td align="center"><sub>Search by fandom, relationship, character or tag</sub></td>
 </tr>
 <tr>
 <td><img src="website/assets/screenshots/d-voices.webp" alt="Choosing a voice" /></td>
