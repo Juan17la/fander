@@ -320,7 +320,7 @@ class FindPageState extends State<FindPage> {
     // A collection, series, bookmarks or reading list link opens the list.
     if (asList(text: _words.text) case final l?) {
       FocusScope.of(context).unfocus();
-      return openList(context, l.url, l.kind, l.site);
+      return l.author == null ? openList(context, l.url, l.kind, l.site) : openAuthor(context, l.site, l.author!);
     }
     if (_lists) {
       _findLists();

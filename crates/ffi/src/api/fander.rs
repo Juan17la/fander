@@ -476,13 +476,23 @@ pub struct ListLink {
     pub url: String,
     pub site: String,
     pub kind: String,
+    /// For kind "Author": the author's name as a work shows it, to open their author page.
+    pub author: Option<String>,
+}
+
+fn link_of(l: &source::ListRef) -> ListLink {
+    let author = match l {
+        source::ListRef::Author(name) => Some(name.clone()),
+        _ => None,
+    };
+    ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into(), author }
 }
 
 /// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
 #[frb(sync)]
 pub fn as_list(text: String) -> Option<ListLink> {
     let l = source::ListRef::parse(&source::as_link(&text)?)?;
-    Some(ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+    Some(link_of(&l))
 }
 
 pub struct ListResults {
@@ -518,7 +528,7 @@ pub fn my_ao3_lists() -> Vec<ListLink> {
     use source::ListRef::*;
     [Bookmarks(user.clone()), MarkedForLater(user.clone()), History(user.clone()), Subscriptions(user)]
         .into_iter()
-        .map(|l| ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+        .map(|l| link_of(&l))
         .collect()
 }
 
