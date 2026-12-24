@@ -147,7 +147,7 @@ class _AuthorPageState extends State<AuthorPage> {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    final loggedIn = AppScope.of(context).ao3User.isNotEmpty;
+    final app = AppScope.of(context);
     final wattpad = widget.site == 'Wattpad';
     final bio = _profile?.bio.trim() ?? '';
     final longBio = bio.length > 280 || '\n'.allMatches(bio).length > 3;
@@ -186,8 +186,8 @@ class _AuthorPageState extends State<AuthorPage> {
                 icon: AppIcon(Ic.bookmark, size: 18, color: t.primary),
                 label: const Text('Bookmarks'),
               ),
-              // Logged in, AO3 shows no Subscribe on the user's own profile.
-              if (!loggedIn || _subscribed != null)
+              // Not on the user's own profile: AO3 offers it, but subscribing to yourself is pointless.
+              if (p.user != app.ao3User && (!app.ao3 || _subscribed != null))
                 FilledButton.tonalIcon(
                   onPressed: _subscribing ? null : _subscribe,
                   icon: _subscribing
@@ -197,7 +197,7 @@ class _AuthorPageState extends State<AuthorPage> {
                 ),
             ]),
           ],
-          if (!wattpad && !AppScope.of(context).ao3)
+          if (!wattpad && !app.ao3)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted)),

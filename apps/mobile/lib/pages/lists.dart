@@ -66,9 +66,9 @@ String emptyListText(String kind, int total) => switch (kind) {
 
 /// Marks a story for later or subscribes (or undoes it) on AO3 and says how it went. Returns the
 /// new state, or null when nothing changed (logged out, or AO3 failed). Logged out, it says so as
-/// kudos does.
+/// kudos does; a session pasted by hand counts as logged in.
 Future<bool?> ao3Toggle(BuildContext context, {required bool on, required Future<bool> Function(bool on) send, required String loggedOut, required String done, required String undone}) async {
-  if (AppScope.of(context).ao3User.isEmpty) {
+  if (!AppScope.of(context).ao3) {
     showTone(context, loggedOut, Tone.warn);
     return null;
   }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:fander/app_state.dart';
 import 'package:fander/main.dart';
 import 'package:fander/pages/ao3_account.dart';
+import 'package:fander/pages/author.dart';
 import 'package:fander/pages/details.dart';
 import 'package:fander/pages/library.dart';
 import 'package:fander/pages/list.dart';
@@ -56,6 +57,16 @@ class FakeApi extends ListsApi {
 
   @override
   Future<bool> markForLater(String url, bool later) => (marking = Completer<bool>()).future;
+
+  @override
+  Future<AuthorProfile> profile(String author) async =>
+      AuthorProfile(user: author, title: '', bio: '', subscribed: false, worksUrl: '$_home/works', bookmarksUrl: '$_home/bookmarks');
+
+  @override
+  Future<SearchResults> authorWorks(String site, String author, int page) async => const SearchResults(works: [], total: 0, hasMore: false, hidden: 0);
+
+  @override
+  Future<List<ListHit>> authorLists(String site, String author) async => const [];
 }
 
 /// Covers ask core for their drawing; everything else here goes through [FakeApi].
@@ -271,5 +282,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(markedLater, isEmpty);
     expect((s.ao3, s.ao3User), (true, ''));
+  });
+
+  testWidgets('a session pasted by hand can mark for later and subscribe', (tester) async {
+    forgetAo3Session();
+    final api = listsApi = FakeApi();
+    final s = state()..setAo3(true); // no user name
+    await pump(tester, s, ResultDetailsPage(result: work(1)));
+    await tester.tap(find.text('Mark for later'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    api.marking!.complete(true);
+    await tester.pump();
+    expect(find.text('Marked for later'), findsOneWidget);
+    markedLater.clear();
+
+    await pump(tester, s, const AuthorPage(site: ao3Site, author: 'someone'));
+    await tester.pumpAndSettle();
+    expect(find.text('Subscribe'), findsOneWidget);
+  });
+
+  testWidgets('no Subscribe on your own profile', (tester) async {
+    listsApi = FakeApi();
+    await pump(tester, state()..setAo3(true, 'tester'), const AuthorPage(site: ao3Site, author: 'tester'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bookmarks'), findsOneWidget);
+    expect(find.text('Subscribe'), findsNothing);
   });
 }
