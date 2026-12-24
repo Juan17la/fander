@@ -197,6 +197,9 @@ impl Library {
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
+        // Books received by sync before 0.7 were placed by when they arrived: use their file time,
+        // as set_synced now does. Only those have a file older than their arrival.
+        db.execute("UPDATE books SET added=updated WHERE updated > 0 AND updated < added", [])?;
         db.execute_batch(crate::stats::SCHEMA)?;
         std::fs::create_dir_all(&books_dir)?;
         Ok(Self { db, books_dir })
@@ -416,10 +419,11 @@ impl Library {
     }
 
     /// Sets what sync copied from the other device, keeping its timestamps so the next sync
-    /// sees both sides as equal (instead of this copy looking newer).
+    /// sees both sides as equal (instead of this copy looking newer). A received file takes its
+    /// place by the other device's file time, or by its reading time, never by when it arrived.
     pub fn set_synced(&self, id: i64, updated: Option<i64>, position: Option<(i64, i64, f64, i64)>) -> Result<()> {
         if let Some(u) = updated {
-            self.db.execute("UPDATE books SET updated=?1 WHERE id=?2", params![u, id])?;
+            self.db.execute("UPDATE books SET updated=?1, added=MIN(added, ?1) WHERE id=?2", params![u, id])?;
         }
         if let Some((chapter, block, progress, opened)) = position {
             self.db.execute(
@@ -542,6 +546,32 @@ mod tests {
         // Received by sync with an older reading position: placed by that, not by its arrival.
         lib.set_synced(b, Some(1), Some((0, 0, 0.5, 10))).unwrap();
         assert_eq!(order(), [a, u, b]);
+        // Received unread: placed by the other device's file time, below what was read here.
+        let p = lib.add(Incoming::from_parts(b"p".to_vec(), "txt", Some("https://x/p".into()), Meta::default())).unwrap();
+        lib.set_synced(p, Some(20), None).unwrap();
+        assert_eq!(order(), [a, u, p, b]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn books_synced_before_take_their_file_time_once() {
+        let dir = std::env::temp_dir().join(format!("fander-repair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let (local, synced) = {
+            let lib = Library::open(&db, dir.join("books")).unwrap();
+            let add = |u: &str| lib.add(Incoming::from_parts(u.as_bytes().to_vec(), "txt", Some(u.into()), Meta::default())).unwrap();
+            let (local, synced) = (add("https://x/l"), add("https://x/s"));
+            lib.db.execute("UPDATE books SET added=1000, updated=1500 WHERE id=?1", [local]).unwrap();
+            lib.db.execute("UPDATE books SET added=5000, updated=200 WHERE id=?1", [synced]).unwrap(); // arrived at 5000, file from 200
+            (local, synced)
+        };
+        for _ in 0..2 {
+            let lib = Library::open(&db, dir.join("books")).unwrap();
+            let added = |id: i64| lib.db.query_row("SELECT added FROM books WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!((added(local), added(synced)), (1000, 200));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
