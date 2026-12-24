@@ -428,6 +428,7 @@ impl Fander {
                         }),
                 ),
             )
+            .child(scrollbar(&self.find.scroll, &t))
             .into_any_element()
     }
 }
