@@ -44,7 +44,7 @@ class ListHitCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(h.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 17, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                 const SizedBox(height: 2),
-                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty && h.owner != h.name) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
               ]),
             ),
             // Subscriptions come without a count.
