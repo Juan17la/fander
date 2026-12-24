@@ -1,5 +1,6 @@
 // About a story, full page: cover, stats, the full summary, relationships and every tag.
-// Library books add read / update / delete; search results add "Add to library".
+// Library books add read / update / delete; search results add "Add to library". AO3 stories also
+// offer Mark for later and Subscribe.
 // Port of crates/desktop/src/pages/details.rs.
 
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import '../widgets.dart';
 import 'author.dart';
 import 'groups.dart';
 import 'library.dart';
+import 'lists.dart';
 import 'reader.dart';
 import 'reader_sheets.dart';
 
@@ -65,6 +67,7 @@ class DetailsPage extends StatelessWidget {
                     },
                   ),
                 ]),
+                if (url != null && isAo3(url)) ...[const SizedBox(height: 8), _Ao3Actions(url: url)],
                 // Which groups it is in.
                 if (app.groups.any((g) => g.books.contains(b.id))) ...[
                   const SizedBox(height: 12),
@@ -92,6 +95,7 @@ class ResultDetailsPage extends StatelessWidget {
         SizedBox(width: double.infinity, height: 48, child: AddButton(result: w)),
         const SizedBox(height: 12),
         Row(children: [_Action(icon: Ic.link, label: 'Open in browser', onTap: () => openInBrowser(w.url))]),
+        if (isAo3(w.url)) ...[const SizedBox(height: 8), _Ao3Actions(url: w.url, later: w.markedForLater, subscribed: w.subscribed)],
       ]),
     );
   }
@@ -118,6 +122,76 @@ class AddButton extends StatelessWidget {
       label: Text(busy ? 'Downloading…' : 'Add to library'),
     );
   }
+}
+
+bool isAo3(String url) => url.startsWith('https://archiveofourown.org/');
+
+/// AO3 works marked for later or subscribed to this session (source link -> on), over what the
+/// page a story came from said.
+final markedLater = <String, bool>{}, subscribedTo = <String, bool>{};
+
+/// Mark for later and Subscribe for an AO3 work: a second tap undoes it, busy while AO3 answers.
+class _Ao3Actions extends StatefulWidget {
+  const _Ao3Actions({required this.url, this.later, this.subscribed});
+  final String url;
+
+  /// From core when the page the story came from showed it.
+  final bool? later, subscribed;
+
+  @override
+  State<_Ao3Actions> createState() => _Ao3ActionsState();
+}
+
+class _Ao3ActionsState extends State<_Ao3Actions> {
+  bool _laterBusy = false, _subBusy = false;
+
+  bool get _later => markedLater[widget.url] ?? widget.later ?? false;
+  bool get _sub => subscribedTo[widget.url] ?? widget.subscribed ?? false;
+
+  Future<void> _markForLater() async {
+    setState(() => _laterBusy = true);
+    final now = await ao3Toggle(
+      context,
+      on: !_later,
+      send: (on) => listsApi.markForLater(widget.url, on),
+      loggedOut: 'Log in to AO3 in Settings to mark stories for later.',
+      done: 'Marked for later on AO3.',
+      undone: 'Taken off Marked for later.',
+    );
+    if (now != null) markedLater[widget.url] = now;
+    if (mounted) setState(() => _laterBusy = false);
+  }
+
+  Future<void> _subscribe() async {
+    setState(() => _subBusy = true);
+    final now = await ao3Toggle(
+      context,
+      on: !_sub,
+      send: (on) => listsApi.subscribe(widget.url, on),
+      loggedOut: 'Log in to AO3 in Settings to subscribe.',
+      done: 'Subscribed. AO3 emails you when this story updates.',
+      undone: 'Unsubscribed from this story.',
+    );
+    if (now != null) subscribedTo[widget.url] = now;
+    if (mounted) setState(() => _subBusy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        _Action(
+          icon: _later ? Ic.clockFill : Ic.clock,
+          label: _later ? 'Marked for later' : 'Mark for later',
+          busy: _laterBusy,
+          onTap: _laterBusy ? null : _markForLater,
+        ),
+        const SizedBox(width: 8),
+        _Action(
+          icon: _sub ? Ic.bellFill : Ic.bell,
+          label: _sub ? 'Subscribed' : 'Subscribe',
+          busy: _subBusy,
+          onTap: _subBusy ? null : _subscribe,
+        ),
+      ]);
 }
 
 /// A secondary action under the main button: icon over a short label, all the same size.
@@ -256,7 +330,8 @@ class _FicDetails extends StatelessWidget {
           Wrap(spacing: 6, runSpacing: 6, children: [for (final tag in tags) TagChip(tag)]),
         ],
         if (f.url case final url?) ...[const SizedBox(height: 24), _SourceLink(url)],
-        if (f.url case final url? when url.startsWith('https://archiveofourown.org/'))
+        // Debug sample works (lists_sample.dart) have no page on AO3 to ask.
+        if (f.url case final url? when isAo3(url) && !url.contains('/works/sample_'))
           _Comments(key: ValueKey(url), url: url, chapters: int.tryParse(f.chapters.split('/').first.trim()) ?? 1),
       ],
     );

@@ -27,6 +27,9 @@ class ListDownload {
   int total, done = 0, failed = 0;
   bool stopping = false, finished = false;
   String? error;
+
+  /// "3 of 40", or "3 so far" when the site doesn't say how many the list has.
+  String get progress => total > 0 ? '$done of $total' : '$done so far';
 }
 
 class AppState extends ChangeNotifier {
@@ -40,7 +43,17 @@ class AppState extends ChangeNotifier {
     final s = AppState(await Prefs.load(), await rust.listBooks(), await rust.listGroups());
     s.ao3 = ((await rust.getSetting(key: 'ao3_cookie')) ?? '').trim().isNotEmpty;
     s.ao3User = (await rust.getSetting(key: 'ao3_user')) ?? '';
+    s.libraryList = await rust.getSetting(key: 'library_view') == 'list';
     return s;
+  }
+
+  /// The Library and its groups as wide rows instead of the cover grid (remembered).
+  bool libraryList = false;
+
+  void setLibraryList(bool list) {
+    libraryList = list;
+    notifyListeners();
+    rust.setSetting(key: 'library_view', value: list ? 'list' : 'gallery');
   }
 
   /// An AO3 session is kept, and whose ('' for a session pasted by hand).
