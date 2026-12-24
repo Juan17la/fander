@@ -19,21 +19,21 @@ pub struct Otw {
     home: &'static str,
     /// Where story files are served from (AO3 redirects there; asking directly saves a request).
     downloads: &'static str,
-    /// Search ids of `RATINGS`.
-    ratings: [&'static str; 4],
+    /// Search ids of `AO3_RATINGS`; empty where the site has none.
+    ratings: [&'static str; 5],
 }
 
 const AO3: Otw = Otw {
     name: "Archive of Our Own",
     home: "https://archiveofourown.org",
     downloads: "https://download.archiveofourown.org",
-    ratings: ["10", "11", "12", "13"],
+    ratings: ["9", "10", "11", "12", "13"],
 };
 const SQUIDGE: Otw = Otw {
     name: "SquidgeWorld",
     home: "https://squidgeworld.org",
     downloads: "https://squidgeworld.org",
-    ratings: ["1063754178", "1063754177", "1063754176", "1063754175"],
+    ratings: ["", "1063754178", "1063754177", "1063754176", "1063754175"],
 };
 
 #[derive(Debug, PartialEq)]
@@ -105,6 +105,20 @@ pub struct StoryInfo {
     pub updated: String,
     /// Cover image link (Wattpad); empty when the site has none.
     pub cover: String,
+    /// AO3's language name, e.g. "English" or "Español" (empty if unknown).
+    pub language: String,
+    /// AO3's archive warnings, e.g. "No Archive Warnings Apply".
+    pub warnings: Vec<String>,
+    /// AO3's categories, e.g. "F/M, M/M" (empty if unknown).
+    pub category: String,
+    /// AO3 comments and public bookmarks; 0 if none or unknown.
+    pub comments: u64,
+    pub bookmarks: u64,
+    /// What the logged-in user has done with this AO3 work, when the page it came from shows it
+    /// (their own lists, others' bookmarks); None when it doesn't say.
+    pub marked_for_later: Option<bool>,
+    pub bookmarked: Option<bool>,
+    pub subscribed: Option<bool>,
     /// FicHub's EPUB. Empty for the other sites: their stories are saved as HTML.
     download_url: String,
 }
@@ -174,7 +188,9 @@ impl StoryInfo {
         out
     }
 
-    /// Where `sort` (one of `SORTS`) puts this work, highest first; None for best match.
+    /// Where `sort` (one of `SORTS`) puts this work among other sites' works, highest first; None for
+    /// best match. Only for mixing sites: a single site's own order is already right (AO3 sorts all
+    /// its results, by columns and in directions a blurb can't reproduce).
     pub fn sort_key(&self, sort: &str) -> Option<u64> {
         match sort {
             "kudos_count" => Some(self.likes),
@@ -189,6 +205,24 @@ impl StoryInfo {
 /// How results can be ordered: label and AO3 sort column. AO3 sorts all its results; Wattpad
 /// only by best match, so the other orders sort what has been loaded.
 pub const SORTS: [(&str, &str); 5] = [("Best match", "_score"), ("Popular", "kudos_count"), ("Most read", "hits"), ("Updated", "revised_at"), ("Longest", "word_count")];
+
+/// Every order AO3 sorts by (label and sort column), for searches of AO3 alone.
+pub const AO3_SORTS: [(&str, &str); 10] = [
+    ("Best match", "_score"),
+    ("Creator", "authors_to_sort_on"),
+    ("Title", "title_to_sort_on"),
+    ("Date posted", "created_at"),
+    ("Date updated", "revised_at"),
+    ("Word count", "word_count"),
+    ("Hits", "hits"),
+    ("Kudos", "kudos_count"),
+    ("Comments", "comments_count"),
+    ("Bookmarks", "bookmarks_count"),
+];
+
+/// AO3's sort directions: label and value. Unset, AO3 picks: A to Z for Creator and Title,
+/// otherwise highest or newest first.
+pub const SORT_DIRECTIONS: [(&str, &str); 2] = [("Descending", "desc"), ("Ascending", "asc")];
 
 /// "12 Dec 2026" (AO3 listings) as "2026-12-12"; anything else stays as it is.
 fn iso_date(date: &str) -> String {
@@ -252,6 +286,9 @@ fn parse_otw_story(page: &str) -> StoryInfo {
         // Labels are singular or plural, depending on the count.
         match clean(dt).trim_end_matches(':').trim_end_matches('s') {
             "Rating" => info.rating = values().join(", "),
+            "Archive Warning" => info.warnings = values(),
+            "Category" | "Categorie" => info.category = values().join(", "),
+            "Language" => info.language = clean(dd),
             "Fandom" => info.fandoms = values(),
             "Relationship" | "Character" | "Additional Tag" => info.tags.extend(values()),
             "Stat" => {
@@ -260,6 +297,8 @@ fn parse_otw_story(page: &str) -> StoryInfo {
                 info.words = after("Words:").replace(',', "").parse().unwrap_or(0);
                 info.likes = after("Kudos:").replace(',', "").parse().unwrap_or(0);
                 info.reads = after("Hits:").replace(',', "").parse().unwrap_or(0);
+                info.comments = after("Comments:").replace(',', "").parse().unwrap_or(0);
+                info.bookmarks = after("Bookmarks:").replace(',', "").parse().unwrap_or(0);
                 info.updated = ["Updated:", "Completed:", "Published:"].iter().map(|l| after(l)).find(|d| !d.is_empty()).unwrap_or_default();
                 info.chapters = after("Chapters:");
                 info.status = status_of(&info.chapters).into();
@@ -307,7 +346,7 @@ fn wattpad_info(s: &serde_json::Value) -> StoryInfo {
         reads: s["readCount"].as_u64().unwrap_or(0),
         updated: text(&s["lastPublishedPart"]["createDate"]).chars().take(10).collect(),
         cover: text(&s["cover"]),
-        download_url: String::new(),
+        ..Default::default()
     }
 }
 
@@ -509,6 +548,70 @@ pub fn ao3_comment(work_url: &str, chapter: usize, ao3_cookie: &str, text: &str)
     s.expect_redirect(s.post(&format!("/chapters/{chapter_id}/comments"), &token, &form)?)
 }
 
+/// Puts an AO3 work on the user's Marked for Later list (`later`) or takes it off.
+/// False: it already was (or wasn't) there, so nothing changed.
+pub fn ao3_mark_for_later(work_url: &str, ao3_cookie: &str, later: bool) -> Result<bool> {
+    let id = ao3_work_id(work_url)?;
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&format!("/works/{id}?view_adult=true"))?;
+    let marked = work_state(&page).0.ok_or_else(|| anyhow!("AO3 can't mark this story for later. It may be your own, or your history may be turned off in your AO3 preferences."))?;
+    if marked == later {
+        return Ok(false);
+    }
+    let action = if later { "mark_for_later" } else { "mark_as_read" };
+    s.expect_redirect(s.post(&format!("/works/{id}/{action}"), &token, &[("_method", "patch")])?)?;
+    forget_logged_in();
+    Ok(true)
+}
+
+/// Subscribes the user to an AO3 work, series or author (`url`: a link to it, e.g. a
+/// `ListRef::Author` link), or unsubscribes. False: it already was so, nothing changed.
+pub fn ao3_subscribe(url: &str, ao3_cookie: &str, subscribe: bool) -> Result<bool> {
+    let path = match (detect(url), ListRef::parse(url)) {
+        (Ok(Site::Otw(site, id)), _) if site == &AO3 => format!("/works/{id}?view_adult=true"),
+        (_, Some(ListRef::Series(id))) => format!("/series/{id}"),
+        (_, Some(ListRef::Author(name))) => format!("/users/{}/profile", encode(user_of(&name))),
+        _ => bail!("Only AO3 stories, series and authors can be subscribed to."),
+    };
+    let s = Ao3Session::new(ao3_cookie)?;
+    let (token, page) = s.form_page(&path)?;
+    let (action, fields, subscribed) = subscription_form(&page).ok_or_else(|| anyhow!("AO3 shows no Subscribe button there."))?;
+    if subscribed == subscribe {
+        return Ok(false);
+    }
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    s.expect_redirect(s.post(&action, &token, &fields)?)?;
+    forget_logged_in();
+    Ok(true)
+}
+
+/// On a logged-in work page: whether it is marked for later, bookmarked and subscribed to (None
+/// where the page has no such button).
+fn work_state(page: &scraper::Html) -> (Option<bool>, Option<bool>, Option<bool>) {
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let marked = page.select(&sel("li.mark form")).find_map(|f| match f.value().attr("action")? {
+        a if a.ends_with("/mark_as_read") => Some(true),
+        a if a.ends_with("/mark_for_later") => Some(false),
+        _ => None,
+    });
+    let bookmarked = page.select(&sel("li.bookmark a")).next().map(|a| a.text().collect::<String>().contains("Edit"));
+    (marked, bookmarked, subscription_form(page).map(|f| f.2))
+}
+
+/// The Subscribe (or Unsubscribe) button of a work, series or user page: where it posts, its
+/// fields, and whether the user already subscribes.
+fn subscription_form(page: &scraper::Html) -> Option<(String, Vec<(String, String)>, bool)> {
+    let sel = |s: &str| scraper::Selector::parse(s).unwrap();
+    let form = page.select(&sel("form[action*='/subscriptions']")).find(|f| f.select(&sel("input[name='subscription[subscribable_type]']")).next().is_some())?;
+    let fields: Vec<(String, String)> = form
+        .select(&sel("input[type=hidden]"))
+        .filter_map(|i| Some((i.value().attr("name")?.to_string(), i.value().attr("value").unwrap_or("").to_string())))
+        .filter(|(name, _)| name != "authenticity_token")
+        .collect();
+    let subscribed = fields.iter().any(|(name, value)| name == "_method" && value == "delete");
+    Some((form.value().attr("action")?.to_string(), fields, subscribed))
+}
+
 fn ao3_work_id(url: &str) -> Result<u64> {
     match detect(url)? {
         Site::Otw(site, id) if site == &AO3 => Ok(id),
@@ -590,14 +693,38 @@ impl Ao3Session {
     }
 }
 
-/// The ratings a search can ask for, mildest first.
+/// The ratings a search can ask for on every site, mildest first.
 pub const RATINGS: [&str; 4] = ["General", "Teen", "Mature", "Explicit"];
 
-/// What to search for. Empty fields are left out.
+/// AO3's ratings, for searches of AO3 alone: "Not Rated" and then `RATINGS`.
+pub const AO3_RATINGS: [&str; 5] = ["Not Rated", "General", "Teen", "Mature", "Explicit"];
+
+/// AO3's archive warnings: label and search id. Several picked find works with all of them.
+pub const WARNINGS: [(&str, &str); 6] = [
+    ("Chose not to warn", "14"),
+    ("No warnings apply", "16"),
+    ("Graphic violence", "17"),
+    ("Major character death", "18"),
+    ("Rape/Non-con", "19"),
+    ("Underage sex", "20"),
+];
+
+/// AO3's categories: label and search id. Several picked find works with all of them.
+pub const CATEGORIES: [(&str, &str); 6] = [("F/F", "116"), ("F/M", "22"), ("Gen", "21"), ("M/M", "23"), ("Multi", "2246"), ("Other", "24")];
+
+/// Finished or not: label and AO3's value.
+pub const COMPLETION: [(&str, &str); 3] = [("Any", ""), ("Complete", "T"), ("In progress", "F")];
+
+/// What to search for. Empty fields are left out. Fields marked "AO3 only" (and the AO3-only
+/// values of shared fields) are cleared by `for_sites` when another site is searched too.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
     /// Free text: titles, summaries, authors, tags.
     pub words: String,
+    /// Words in the title (AO3 only).
+    pub title: String,
+    /// Creator names, comma-separated (AO3 only).
+    pub creators: String,
     pub fandom: String,
     /// Ships, comma-separated, e.g. "Hatake Kakashi/Umino Iruka".
     pub relationship: String,
@@ -605,18 +732,33 @@ pub struct Search {
     pub characters: String,
     /// Comma-separated tags of any kind.
     pub tags: String,
-    /// One of `RATINGS`; empty = any.
+    /// One of `RATINGS`, or "Not Rated" (`AO3_RATINGS`, AO3 only); empty = any.
     pub rating: String,
-    pub complete_only: bool,
-    /// A column of `SORTS`.
+    /// A value of `COMPLETION`: "" any, "T" complete, "F" in progress.
+    pub complete: String,
+    /// One-chapter works only (AO3 only).
+    pub single_chapter: bool,
+    /// Ids of `WARNINGS` and of `CATEGORIES` (AO3 only).
+    pub warnings: Vec<String>,
+    pub categories: Vec<String>,
+    /// A column of `SORTS`, or of `AO3_SORTS` (AO3 only).
     pub sort: String,
+    /// A value of `SORT_DIRECTIONS` (AO3 only); empty lets AO3 pick.
+    pub sort_direction: String,
     /// Tags of any kind to leave out (AO3 names, comma-separated).
     pub exclude: String,
-    /// An AO3 code of `LANGUAGES`; empty = any (Wattpad then shows English, its default).
+    /// A code of `LANGUAGES`, or of `AO3_LANGUAGES` (AO3 only); empty = any (Wattpad then shows English, its default).
     pub language: String,
-    /// A range of `LENGTHS` in AO3's syntax, e.g. "10000-50000"; empty = any.
+    /// Words: a range of `LENGTHS` or any typed one (see `number_range`); empty = any.
     pub length: String,
-    /// AO3 crossovers: "" included, "F" left out, "T" only.
+    /// Hits, kudos, comments and bookmarks as ranges (see `number_range`), AO3 only.
+    pub hits: String,
+    pub kudos: String,
+    pub comments: String,
+    pub bookmarks: String,
+    /// When last updated, e.g. "< 2 weeks" (see `date_range`), AO3 only.
+    pub updated: String,
+    /// AO3 crossovers (AO3 only): "" included, "F" left out, "T" only.
     pub crossover: String,
     /// Authors to hide, and words that hide a work when its title or summary has them (comma-separated).
     pub hide_authors: String,
@@ -642,6 +784,180 @@ pub const LANGUAGES: [(&str, &str, u32); 14] = [
     ("Korean", "ko", 10),
 ];
 
+/// Every language AO3 has, as its search form lists them: label and AO3 code (AO3 only; `LANGUAGES`
+/// are the ones Wattpad has too). Labels are in the language itself; some scripts need fonts a
+/// desktop may lack.
+pub const AO3_LANGUAGES: [(&str, &str); 168] = [
+    ("af Soomaali", "so"),
+    ("Afrikaans", "afr"),
+    ("𒀝𒅗𒁺𒌑", "akk"),
+    ("العربية", "ar"),
+    ("American Sign Language", "ase"),
+    ("𓂋𓏺𓈖 𓆎𓅓𓏏𓊖", "egy"),
+    ("Ἑλληνικὴ φωνή", "grc"),
+    ("Anishinaabemowin", "oji"),
+    ("ܐܪܡܝܐ | ארמיא", "arc"),
+    ("հայերեն", "hy"),
+    ("asturianu", "ast"),
+    ("Aynu itak | アイヌ イタㇰ", "ain"),
+    ("Azərbaycan dili | آذربایجان دیلی", "azj"),
+    ("Bahasa Indonesia", "id"),
+    ("Bahasa Malaysia", "ms"),
+    ("Български", "bg"),
+    ("বাংলা", "bn"),
+    ("Basa Jawa", "jv"),
+    ("ᮘᮞ ᮞᮥᮔ᮪ᮓ | Basa Sunda", "sun"),
+    ("Башҡорт теле", "ba"),
+    ("беларуская", "be"),
+    ("Boarisch", "bar"),
+    ("Bosanski", "bos"),
+    ("Brezhoneg", "br"),
+    ("British Sign Language", "bfi"),
+    ("Буряад хэлэн | ᠪᠤᠷᠢᠶᠠᠳ ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ", "bua"),
+    ("Català", "ca"),
+    ("Cebuano", "ceb"),
+    ("Čeština", "cs"),
+    ("Chinuk Wawa", "chn"),
+    ("Чӑваш чӗлхи", "chv"),
+    ("Creolese", "gyn"),
+    ("Cymraeg", "cy"),
+    ("Dansk", "da"),
+    ("Deutsch", "de"),
+    ("ދިވެހި", "div"),
+    ("eesti keel", "et"),
+    ("Ελληνικά", "el"),
+    ("𒅴𒂠", "sux"),
+    ("Eald Englisċ", "ang"),
+    ("English", "en"),
+    ("Español", "es"),
+    ("Esperanto", "eo"),
+    ("Euskara", "eu"),
+    ("فارسی", "fa"),
+    ("Filipino", "fil"),
+    ("Finuʼ Chamorro", "cha"),
+    ("Vlaams Nederlands", "nld"),
+    ("Français", "fr"),
+    ("Friisk", "frr"),
+    ("Frysk", "fry"),
+    ("Furlan", "fur"),
+    ("Gaeilge", "ga"),
+    ("Gàidhlig", "gd"),
+    ("Galego", "gl"),
+    ("𐌲𐌿𐍄𐌹𐍃𐌺𐌰", "got"),
+    ("Korean", "ko"),
+    ("Hausa | هَرْشَن هَوْسَ", "hau"),
+    ("हिन्दी", "hi"),
+    ("Hmoob dawb", "mww"),
+    ("Hrvatski", "hr"),
+    ("ʻŌlelo Hawaiʻi", "haw"),
+    ("Interlingua", "ia"),
+    ("isiZulu", "zu"),
+    ("Íslenska", "is"),
+    ("Italiano", "it"),
+    ("עברית", "he"),
+    ("Kalaallisut", "kal"),
+    ("Хальмг Өөрдин келн", "xal"),
+    ("Kanienʼkéha", "moh"),
+    ("ಕನ್ನಡ", "kan"),
+    ("ქართული", "kat"),
+    ("Kernewek", "cor"),
+    ("ភាសាខ្មែរ", "khm"),
+    ("Khuzdul", "qkz"),
+    ("Kiswahili", "sw"),
+    ("kreyòl ayisyen", "ht"),
+    ("Kurdî | کوردی", "ku"),
+    ("Кыргызча", "kir"),
+    ("Ladino / לאדינו", "lad"),
+    ("Langue des signes québécoise", "fcs"),
+    ("Latviešu valoda", "lv"),
+    ("Lëtzebuergesch", "lb"),
+    ("Lietuvių kalba", "lt"),
+    ("Lingua latina", "la"),
+    ("Magyar", "hu"),
+    ("македонски", "mk"),
+    ("മലയാളം", "ml"),
+    ("Malti", "mt"),
+    ("ᠮᠠᠨᠵᡠ ᡤᡳᠰᡠᠨ", "mnc"),
+    ("Mando'a", "qmd"),
+    ("मराठी", "mr"),
+    ("Mi'kmaq", "mic"),
+    ("Middel Englisch", "enm"),
+    ("Mikisúkî", "mik"),
+    ("Moob leeg", "hnj"),
+    ("ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ᠌ | Монгол Кирилл үсэг", "mon"),
+    ("မြန်မာဘာသာ", "my"),
+    ("Lìʼfya leNaʼvi", "qnv"),
+    ("Nāhuatl", "nah"),
+    ("Nawat", "ppl"),
+    ("Nederlands", "nl"),
+    ("日本語", "ja"),
+    ("Norsk", "no"),
+    ("Нохчийн мотт", "ce"),
+    ("O’odham Ñiok", "ood"),
+    ("لسان عثمانى", "ota"),
+    ("پښتو", "ps"),
+    ("Pennsilfaanisch Deitsch", "pdc"),
+    ("Plattdüütsch", "nds"),
+    ("Polski", "pl"),
+    ("Português brasileiro", "ptBR"),
+    ("Português europeu", "ptPT"),
+    ("Pulaar", "fuc"),
+    ("ਪੰਜਾਬੀ", "pa"),
+    ("qazaqşa | қазақша", "kaz"),
+    ("Quenya", "qya"),
+    ("Română", "ro"),
+    ("RRomani Ćhib", "rom"),
+    ("Русский", "ru"),
+    ("Sámi", "smi"),
+    ("саха тыла", "sah"),
+    ("Scots", "sco"),
+    ("Shqip", "sq"),
+    ("Sindarin", "sjn"),
+    ("සිංහල", "si"),
+    ("Slovenčina", "sk"),
+    ("Slovenščina", "slv"),
+    ("Slověnьskъ Językъ", "sla"),
+    ("Sprēkō Þiudiskō", "gem"),
+    ("Српски", "sr"),
+    ("suomi", "fi"),
+    ("Svenska", "sv"),
+    ("தமிழ்", "ta"),
+    ("te reo Māori", "mri"),
+    ("తెలుగు", "tel"),
+    ("ትግርኛ", "tir"),
+    ("ไทย", "th"),
+    ("Thermian", "tqx"),
+    ("བོད་སྐད་", "bod"),
+    ("Tiếng Việt", "vi"),
+    ("ϯⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "cop"),
+    ("tlhIngan-Hol", "tlh"),
+    ("Tok Pisin", "tpi"),
+    ("toki pona", "tok"),
+    ("Trinidadian Creole", "trf"),
+    ("τσακώνικα", "tsd"),
+    ("ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ", "chr"),
+    ("Türkçe", "tr"),
+    ("Українська", "uk"),
+    ("Unangam Tunuu", "ale"),
+    ("Uncategorized Constructed Languages", "qlq"),
+    ("اُردُو", "urd"),
+    ("ئۇيغۇر تىلى", "uig"),
+    ("O'zbekcha", "uzb"),
+    ("Volapük", "vol"),
+    ("Walon", "wln"),
+    ("יידיש", "yi"),
+    ("maayaʼ tʼàan", "yua"),
+    ("къырымтатар тили | qırımtatar tili", "crh"),
+    ("татар теле", "tat"),
+    ("Эрзянь кель", "myv"),
+    ("አማርኛ", "amh"),
+    ("中文-吴语", "wuu"),
+    ("中文-客家话", "hak"),
+    ("中文-广东话 粵語", "yue"),
+    ("中文-普通话 國語", "zh"),
+    ("中文-闽南话 臺語", "nan"),
+];
+
 /// Lengths a search can ask for: label and AO3 word-count range.
 pub const LENGTHS: [(&str, &str); 5] = [("Any", ""), ("Under 10k", "<10000"), ("10k–50k", "10000-50000"), ("50k–100k", "50000-100000"), ("Over 100k", ">100000")];
 
@@ -649,12 +965,46 @@ pub const LENGTHS: [(&str, &str); 5] = [("Any", ""), ("Under 10k", "<10000"), ("
 pub const CROSSOVERS: [(&str, &str); 3] = [("Include", ""), ("Leave out", "F"), ("Only", "T")];
 
 impl Search {
+    /// Nothing to search for: no words, title, creators or tags, and no filter (AO3 takes a search
+    /// on filters alone; Wattpad needs words, so it finds nothing then).
     pub fn is_empty(&self) -> bool {
-        [&self.words, &self.fandom, &self.relationship, &self.characters, &self.tags].iter().all(|f| f.trim().is_empty())
+        [&self.words, &self.title, &self.creators, &self.fandom, &self.relationship, &self.characters, &self.tags].iter().all(|f| f.trim().is_empty()) && !self.filtered()
+    }
+
+    /// What is sent when searching `sites` at once: everything for AO3 alone; with another site
+    /// too, only what every site applies. The AO3-only values stay in `self` for when AO3 is
+    /// searched alone again, and the returned search is the one to count active filters on.
+    pub fn for_sites(&self, sites: &[SearchSite]) -> Search {
+        let mut q = self.clone();
+        if sites.iter().all(|s| *s == SearchSite::Ao3) {
+            return q;
+        }
+        for f in [&mut q.title, &mut q.creators, &mut q.sort_direction, &mut q.hits, &mut q.kudos, &mut q.comments, &mut q.bookmarks, &mut q.updated, &mut q.crossover] {
+            f.clear();
+        }
+        q.single_chapter = false;
+        q.warnings.clear();
+        q.categories.clear();
+        if !RATINGS.contains(&q.rating.as_str()) {
+            q.rating.clear();
+        }
+        if !SORTS.iter().any(|s| s.1 == q.sort) {
+            q.sort.clear();
+        }
+        if !LANGUAGES.iter().any(|l| l.1 == q.language) {
+            q.language.clear();
+        }
+        q
+    }
+
+    /// Any filter set that narrows the works found (not words, tags, order or what the user hides).
+    fn filtered(&self) -> bool {
+        let fields = [&self.rating, &self.complete, &self.exclude, &self.language, &self.length, &self.hits, &self.kudos, &self.comments, &self.bookmarks, &self.updated, &self.crossover];
+        fields.iter().any(|f| !f.trim().is_empty()) || self.single_chapter || !self.warnings.is_empty() || !self.categories.is_empty()
     }
 
     /// False for a work the user's own filters hide: hidden authors and words on every site, and on
-    /// Wattpad the filters it can't apply itself (left-out tags, length, rating).
+    /// Wattpad the filters it can't apply itself (left-out tags, length, rating, in progress).
     fn keeps(&self, w: &StoryInfo, wattpad: bool) -> bool {
         let list = |f: &str| f.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
         let authors = w.author.to_lowercase();
@@ -673,18 +1023,82 @@ impl Search {
         if list(&self.exclude).iter().any(|x| tags.contains(&plain_tag(x).replace(' ', ""))) {
             return false;
         }
-        let (min, max) = match self.length.as_str() {
+        let range = number_range(&self.length).unwrap_or_default();
+        let (min, max) = match range.as_str() {
             "" => (0, u64::MAX),
             l if l.starts_with('<') => (0, l[1..].parse().unwrap_or(u64::MAX).saturating_sub(1)),
             l if l.starts_with('>') => (l[1..].parse::<u64>().unwrap_or(0) + 1, u64::MAX),
-            l => l.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((0, u64::MAX)),
+            l => l.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or_else(|| (l.parse().unwrap_or(0), l.parse().unwrap_or(u64::MAX))),
         };
         if !(min..=max).contains(&w.words) {
+            return false;
+        }
+        // Wattpad's own filter only keeps complete stories.
+        if self.complete == "F" && w.status == "Complete" {
             return false;
         }
         // Wattpad only marks stories mature or not.
         RATINGS.iter().position(|r| *r == self.rating).is_none_or(|i| (w.rating == "Mature") == (i >= 2))
     }
+}
+
+/// A number range as people type it, in AO3's syntax: "1,000-5,000" is "1000-5000", "1000+" and
+/// ">= 1000" are ">999", "> 1000" is ">1000", "<2k" is "<2000", "10k" is "10000" (AO3 reads a lone
+/// number as exactly that). Some("") when nothing is typed; None when it isn't a number or range.
+pub fn number_range(text: &str) -> Option<String> {
+    let t: String = text.to_lowercase().replace(['–', '—'], "-").chars().filter(|c| !c.is_whitespace() && *c != ',').collect();
+    let num = |s: &str| -> Option<u64> {
+        let (n, times) = s.strip_suffix('k').map_or((s, 1.0), |n| (n, 1000.0));
+        let v: f64 = n.parse().ok()?;
+        (v.is_finite() && v >= 0.0 && (times > 1.0 || v.fract() == 0.0) && n.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| (v * times).round() as u64)
+    };
+    // AO3 has only strict "<" and ">".
+    let above = |n: u64| n.checked_sub(1).map_or(String::new(), |m| format!(">{m}"));
+    Some(if t.is_empty() {
+        t
+    } else if let Some(n) = t.strip_suffix('+') {
+        above(num(n)?)
+    } else if let Some(n) = t.strip_prefix(">=") {
+        above(num(n)?)
+    } else if let Some(n) = t.strip_prefix("<=") {
+        format!("<{}", num(n)? + 1)
+    } else if let Some(n) = t.strip_prefix('>') {
+        format!(">{}", num(n)?)
+    } else if let Some(n) = t.strip_prefix('<') {
+        format!("<{}", num(n)?)
+    } else if let Some((a, b)) = t.split_once('-') {
+        let (a, b) = (num(a)?, num(b)?);
+        format!("{}-{}", a.min(b), a.max(b))
+    } else {
+        num(&t)?.to_string()
+    })
+}
+
+/// A time range as people type it, in AO3's syntax for "Date updated": "< 2 weeks" (newer than
+/// that), "> 1 year ago" (older), "1-2 years", "3 days" (that day), with hours, days, weeks, months
+/// or years. Tidied ("<2 Weeks ago" is "<2 weeks"). Some("") when nothing is typed; None when AO3
+/// wouldn't understand it.
+pub fn date_range(text: &str) -> Option<String> {
+    let t = text.trim().to_lowercase().replace(['–', '—'], "-");
+    let t = t.strip_suffix("ago").unwrap_or(&t).trim();
+    if t.is_empty() {
+        return Some(String::new());
+    }
+    let (op, rest) = match t.chars().next()? {
+        c @ ('<' | '>') => (c.to_string(), t[1..].trim_start()),
+        _ => (String::new(), t),
+    };
+    let (amount, unit) = rest.split_at(rest.find(|c: char| c.is_ascii_alphabetic())?);
+    let unit = unit.trim();
+    let unit = unit.strip_suffix('s').unwrap_or(unit);
+    let amount: String = amount.chars().filter(|c| !c.is_whitespace()).collect();
+    let digits = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+    let ok = ["hour", "day", "week", "month", "year"].contains(&unit)
+        && match amount.split_once('-') {
+            Some((a, b)) => op.is_empty() && digits(a) && digits(b),
+            None => digits(&amount),
+        };
+    ok.then(|| format!("{op}{amount} {unit}{}", if amount == "1" { "" } else { "s" }))
 }
 
 /// What Wattpad is asked (one box, every word must match): the user's words, the plain names of
@@ -1023,6 +1437,8 @@ pub fn search(site: SearchSite, q: &Search, page_no: u32, ao3_cookie: Option<&st
             Some(url) => page(&url, ao3_cookie, " Works in ")?,
             None => page(&otw_search_url(&AO3, q, page_no), ao3_cookie, "works-search region")?,
         }),
+        // Wattpad needs words: a search on AO3 filters alone finds nothing there.
+        SearchSite::Wattpad if wattpad_words(q, false).is_empty() => SearchPage::default(),
         SearchSite::Wattpad => parse_wattpad_search(&page(&wattpad_search_url(q, page_no), None, "\"stories\"")?)?,
     };
     let before = found.works.len();
@@ -1040,10 +1456,7 @@ fn author_works_url(site: SearchSite, author: &str, page: u32) -> Option<String>
     }
     let page = page.max(1);
     Some(match site {
-        SearchSite::Ao3 => match author.strip_suffix(')').and_then(|a| a.rsplit_once(" (")) {
-            Some((pseud, user)) => format!("{}/users/{}/pseuds/{}/works?page={page}", AO3.home, encode(user), encode(pseud)),
-            None => format!("{}/users/{}/works?page={page}", AO3.home, encode(author)),
-        },
+        SearchSite::Ao3 => format!("{}{}/works?page={page}", AO3.home, ao3_user_path(author)),
         SearchSite::Wattpad => format!(
             "https://www.wattpad.com/api/v3/users/{}/stories?offset={}&limit=20&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
             encode(author),
@@ -1062,13 +1475,55 @@ pub fn author_works(site: SearchSite, author: &str, page_no: u32, ao3_cookie: Op
     }
 }
 
-/// A list of works on a site: an AO3 collection, series or user's bookmarks, or a Wattpad reading list.
+/// An AO3 name as a work shows it, "user" or "Pseud (user)", as its address on AO3:
+/// "/users/user" or "/users/user/pseuds/Pseud".
+fn ao3_user_path(author: &str) -> String {
+    match author.trim().strip_suffix(')').and_then(|a| a.rsplit_once(" (")) {
+        Some((pseud, user)) => format!("/users/{}/pseuds/{}", encode(user), encode(pseud)),
+        None => format!("/users/{}", encode(author)),
+    }
+}
+
+/// The AO3 user a name belongs to: "user" for "Pseud (user)".
+fn user_of(author: &str) -> &str {
+    let author = author.trim();
+    author.strip_suffix(')').and_then(|a| a.rsplit_once(" (")).map_or(author, |(_, user)| user)
+}
+
+/// `%XX` escapes in a link (pseud names) back to text.
+fn decode(v: &str) -> String {
+    let (b, mut out, mut i) = (v.as_bytes(), vec![], 0);
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(x) = v.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(x);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A list of works on a site: an AO3 collection, series, user's bookmarks or author's works, the
+/// logged-in user's own AO3 lists, or a Wattpad reading list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListRef {
     Collection(String),
     Series(u64),
+    /// A user's public bookmarks, or a pseud's ("Pseud (user)"); private ones too for the
+    /// logged-in user's own.
     Bookmarks(String),
     Wattpad(u64),
+    /// An AO3 author's works: a name as a work shows it ("Pseud (user)" for a pseud).
+    Author(String),
+    /// The logged-in user's Marked for Later list, reading history and the works they subscribe
+    /// to, by their user name. These need their AO3 log-in and are always asked fresh.
+    MarkedForLater(String),
+    History(String),
+    Subscriptions(String),
 }
 
 impl ListRef {
@@ -1078,13 +1533,21 @@ impl ListRef {
         let rest = url.split_once("://").map_or(url, |x| x.1);
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
         let host = host.trim_start_matches("www.");
+        let later = path.split_once('?').is_some_and(|(_, q)| q.split(['&', '#']).any(|p| p == "show=to-read"));
         let path = path.split(['?', '#']).next().unwrap_or("");
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
         let digits = |s: &str| s.split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok());
+        let pseud = |user: &str, pseud: &str| format!("{} ({user})", decode(pseud));
         match (host, parts.as_slice()) {
             ("archiveofourown.org", ["collections", name, ..]) => Some(Self::Collection(name.to_string())),
             ("archiveofourown.org", ["series", id, ..]) => digits(id).map(Self::Series),
+            ("archiveofourown.org", ["users", user, "pseuds", p, "bookmarks"]) => Some(Self::Bookmarks(pseud(user, p))),
             ("archiveofourown.org", ["users", user, .., "bookmarks"]) => Some(Self::Bookmarks(user.to_string())),
+            ("archiveofourown.org", ["users", user, "readings"]) if later => Some(Self::MarkedForLater(user.to_string())),
+            ("archiveofourown.org", ["users", user, "readings"]) => Some(Self::History(user.to_string())),
+            ("archiveofourown.org", ["users", user, "subscriptions"]) => Some(Self::Subscriptions(user.to_string())),
+            ("archiveofourown.org", ["users", user, "pseuds", p] | ["users", user, "pseuds", p, "works"]) => Some(Self::Author(pseud(user, p))),
+            ("archiveofourown.org", ["users", user] | ["users", user, "works" | "profile"]) => Some(Self::Author(user.to_string())),
             ("wattpad.com", ["list", id, ..]) => digits(id).map(Self::Wattpad),
             _ => None,
         }
@@ -1095,8 +1558,12 @@ impl ListRef {
         match self {
             Self::Collection(name) => format!("{}/collections/{name}", AO3.home),
             Self::Series(id) => format!("{}/series/{id}", AO3.home),
-            Self::Bookmarks(user) => format!("{}/users/{user}/bookmarks", AO3.home),
+            Self::Bookmarks(name) => format!("{}{}/bookmarks", AO3.home, ao3_user_path(name)),
             Self::Wattpad(id) => format!("https://www.wattpad.com/list/{id}"),
+            Self::Author(name) => format!("{}{}/works", AO3.home, ao3_user_path(name)),
+            Self::MarkedForLater(user) => format!("{}/users/{}/readings?show=to-read", AO3.home, encode(user)),
+            Self::History(user) => format!("{}/users/{}/readings", AO3.home, encode(user)),
+            Self::Subscriptions(user) => format!("{}/users/{}/subscriptions?type=works", AO3.home, encode(user)),
         }
     }
 
@@ -1110,6 +1577,10 @@ impl ListRef {
             Self::Series(_) => "Series",
             Self::Bookmarks(_) => "Bookmarks",
             Self::Wattpad(_) => "Reading list",
+            Self::Author(_) => "Author",
+            Self::MarkedForLater(_) => "Marked for later",
+            Self::History(_) => "History",
+            Self::Subscriptions(_) => "Subscriptions",
         }
     }
 }
@@ -1120,15 +1591,19 @@ pub struct ListPage {
     pub name: String,
     pub owner: String,
     pub page: SearchPage,
+    /// Whether the logged-in user subscribes to this series or author, when the page shows it
+    /// (logged in); None otherwise.
+    pub subscribed: Option<bool>,
 }
 
 /// One page (1-based, 20 works) of a list, in the list's own order. AO3 shows logged-in users the
-/// works it hides from guests, as in searches.
+/// works it hides from guests, as in searches. The user's own lists (and bookmarks asked with the
+/// log-in) are never kept, so they are fresh after an action or on asking again; AO3 doesn't count
+/// their works (`total` is 0), and subscribed works have only a title and author.
 pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Result<ListPage> {
     let page_no = page_no.max(1);
     let url = match list {
-        ListRef::Collection(_) | ListRef::Bookmarks(_) => format!("{}/works?page={page_no}", list.url()).replace("/bookmarks/works?", "/bookmarks?"),
-        ListRef::Series(_) => format!("{}?page={page_no}", list.url()),
+        ListRef::Collection(_) => format!("{}/works?page={page_no}", list.url()),
         ListRef::Wattpad(id) => {
             let stories = page(
                 &format!("https://www.wattpad.com/api/v3/lists/{id}/stories?limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl", (page_no - 1) * 20),
@@ -1137,10 +1612,15 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
             )?;
             let about: serde_json::Value = serde_json::from_str(&page(&format!("https://www.wattpad.com/api/v3/lists/{id}?fields=id,name,user(name)"), None, "\"name\"")?)?;
             let text = |v: &serde_json::Value| v.as_str().unwrap_or("").trim().to_string();
-            return Ok(ListPage { name: text(&about["name"]), owner: text(&about["user"]["name"]), page: parse_wattpad_search(&stories)? });
+            return Ok(ListPage { name: text(&about["name"]), owner: text(&about["user"]["name"]), page: parse_wattpad_search(&stories)?, subscribed: None });
+        }
+        _ => {
+            let url = list.url();
+            format!("{url}{}page={page_no}", if url.contains('?') { '&' } else { '?' })
         }
     };
-    let body = page(&url, ao3_cookie, "</html>")?;
+    let personal = matches!(list, ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_)) || (ao3_cookie.is_some() && matches!(list, ListRef::Bookmarks(_)));
+    let body = if personal { mine(&url, ao3_cookie)? } else { page(&url, ao3_cookie, "</html>")? };
     let doc = scraper::Html::parse_document(&body);
     let sel = |s: &str| scraper::Selector::parse(s).unwrap();
     let clean = |e: scraper::ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1150,9 +1630,139 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
         ListRef::Collection(id) => (heading.split_once(" Works in ").map_or(id.clone(), |x| x.1.to_string()), String::new()),
         ListRef::Series(_) => (heading.clone(), doc.select(&sel("dl.series.meta a[rel=author]")).map(clean).collect::<Vec<_>>().join(", ")),
         ListRef::Bookmarks(user) => (format!("Bookmarks by {user}"), user.clone()),
+        ListRef::Author(name) => (format!("Works by {name}"), name.clone()),
+        ListRef::MarkedForLater(user) => ("Marked for later".into(), user.clone()),
+        ListRef::History(user) => ("History".into(), user.clone()),
+        ListRef::Subscriptions(user) => ("Subscribed works".into(), user.clone()),
         ListRef::Wattpad(_) => unreachable!(),
     };
-    Ok(ListPage { name, owner, page: parse_otw_search(&AO3, &body) })
+    let found = if matches!(list, ListRef::Subscriptions(_)) { subscribed_works(&body) } else { parse_otw_search(&AO3, &body) };
+    let subscribed = if matches!(list, ListRef::Series(_) | ListRef::Author(_)) { subscription_form(&doc).map(|f| f.2) } else { None };
+    Ok(ListPage { name, owner, page: found, subscribed })
+}
+
+/// One of the logged-in user's own AO3 pages. Never kept: always as it is now, and gone with the
+/// log-in. A page AO3 shows logged out means the log-in has expired.
+fn mine(url: &str, ao3_cookie: Option<&str>) -> Result<String> {
+    let cookie = ao3_cookie.filter(|c| !c.trim().is_empty()).ok_or_else(|| anyhow!("Log in to AO3 in Settings first."))?;
+    let body = String::from_utf8_lossy(&get(&agent(), url, Some(cookie))?).into_owned();
+    if !body.contains("class=\"logged-in\"") {
+        bail!("Your AO3 log-in has expired. Log in again in Settings.");
+    }
+    Ok(body)
+}
+
+/// The works on a subscriptions page (`?type=works`): only their link, title and creators.
+fn subscribed_works(body: &str) -> SearchPage {
+    let (items, has_more) = parse_subscriptions(body);
+    let works = items
+        .into_iter()
+        .filter_map(|(link, title, author)| {
+            let Ok(Site::Otw(_, id)) = detect(&format!("{}{link}", AO3.home)) else { return None };
+            Some(StoryInfo { url: format!("{}/works/{id}", AO3.home), site: AO3.name.into(), title, author, subscribed: Some(true), ..Default::default() })
+        })
+        .collect();
+    SearchPage { works, has_more, ..Default::default() }
+}
+
+/// The series and authors on a subscriptions page, as lists.
+fn subscribed_lists(body: &str) -> (Vec<ListSummary>, bool) {
+    let (items, more) = parse_subscriptions(body);
+    let lists = items
+        .into_iter()
+        .filter_map(|(link, name, by)| {
+            let list = ListRef::parse(&format!("{}{link}", AO3.home))?;
+            Some(ListSummary { list, owner: if by.is_empty() { name.clone() } else { by }, name, works: 0 })
+        })
+        .collect();
+    (lists, more)
+}
+
+/// The user's subscriptions page: each one's link, name and creators, and whether more pages follow.
+fn parse_subscriptions(page: &str) -> (Vec<(String, String, String)>, bool) {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let found = doc
+        .select(&sel("dl.subscription dt"))
+        .filter_map(|dt| {
+            // The first link is the work, series or user; deleted and unrevealed ones have none.
+            let link = dt.select(&sel("a")).next()?;
+            let by = dt.select(&sel("a[rel=author]")).map(clean).collect::<Vec<_>>().join(", ");
+            Some((link.value().attr("href")?.to_string(), clean(link), by))
+        })
+        .collect();
+    (found, doc.select(&sel("a[rel=next], li.next a")).next().is_some())
+}
+
+/// An AO3 user's pages that list series, collections or authors, for `user_lists`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserLists {
+    /// Series they made.
+    Series,
+    /// Collections they own or help run.
+    Collections,
+    /// Series and authors the logged-in user subscribes to (their own account only).
+    SubscribedSeries,
+    SubscribedAuthors,
+}
+
+/// One page (1-based, 20 a page) of a user's series or collections, or of the series or authors
+/// the logged-in user subscribes to, and whether more follow. Subscriptions are always asked fresh
+/// and don't count works (`works` is 0); subscribed authors are `ListRef::Author` lists.
+pub fn user_lists(user: &str, kind: UserLists, page_no: u32, ao3_cookie: Option<&str>) -> Result<(Vec<ListSummary>, bool)> {
+    let n = page_no.max(1);
+    let home = format!("{}/users/{}", AO3.home, encode(user_of(user)));
+    let (url, blurb, prefix) = match kind {
+        UserLists::Series => (format!("{}{}/series?page={n}", AO3.home, ao3_user_path(user)), "li.series.blurb", "/series/"),
+        UserLists::Collections => (format!("{home}/collections?page={n}"), "li.collection.blurb", "/collections/"),
+        UserLists::SubscribedSeries | UserLists::SubscribedAuthors => {
+            let what = if kind == UserLists::SubscribedSeries { "series" } else { "users" };
+            return Ok(subscribed_lists(&mine(&format!("{home}/subscriptions?type={what}&page={n}"), ao3_cookie)?));
+        }
+    };
+    Ok(parse_list_blurbs(&page(&url, ao3_cookie, "</html>")?, blurb, prefix))
+}
+
+/// What an AO3 author's profile says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AuthorProfile {
+    /// Their AO3 user name (a pseud, "Pseud (user)", belongs to `user`).
+    pub user: String,
+    /// The profile's own title; empty if none.
+    pub title: String,
+    /// Plain text, paragraphs separated by blank lines; empty if none.
+    pub bio: String,
+    /// Whether the logged-in user subscribes to them; None when logged out.
+    pub subscribed: Option<bool>,
+}
+
+/// An AO3 author's profile (a pseud's is its user's). `author` is a name as a work shows it. Their
+/// works and public bookmarks are the lists `ListRef::Author(author)` and `ListRef::Bookmarks(author)`.
+pub fn author_profile(author: &str, ao3_cookie: Option<&str>) -> Result<AuthorProfile> {
+    let user = user_of(author);
+    if user.is_empty() || user == "Anonymous" {
+        bail!("This work has no author page.");
+    }
+    Ok(parse_profile(&page(&format!("{}/users/{}/profile", AO3.home, encode(user)), ao3_cookie, "profile")?, user))
+}
+
+fn parse_profile(page: &str, user: &str) -> AuthorProfile {
+    use scraper::{ElementRef, Html, Selector};
+    let doc = Html::parse_document(page);
+    let sel = |s: &str| Selector::parse(s).unwrap();
+    let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    AuthorProfile {
+        user: user.to_string(),
+        title: doc.select(&sel("div.profile > h3.heading")).next().map(clean).unwrap_or_default(),
+        bio: doc
+            .select(&sel("div.bio blockquote.userstuff"))
+            .next()
+            .map(|q| crate::book::parse_html(&q.inner_html()).into_iter().map(|b| b.text).collect::<Vec<_>>().join("\n\n"))
+            .unwrap_or_default(),
+        subscribed: subscription_form(&doc).map(|f| f.2),
+    }
 }
 
 /// A list found by a search or on an author page.
@@ -1272,8 +1882,8 @@ fn parse_list_blurbs(page: &str, blurb: &str, prefix: &str) -> (Vec<ListSummary>
 /// (its default order, newest update first, is the same as "Updated").
 fn ao3_tag_page(q: &Search, page: u32) -> Option<String> {
     let tags: Vec<&str> = [ao3_fandoms(q), &q.relationship, &q.characters, &q.tags].into_iter().flat_map(|f| f.split(',')).map(str::trim).filter(|t| !t.is_empty()).collect();
-    let filtered = [&q.words, &q.rating, &q.exclude, &q.language, &q.length, &q.crossover].iter().any(|f| !f.trim().is_empty());
-    let plain = !filtered && !q.complete_only && matches!(q.sort.as_str(), "" | "_score" | "revised_at");
+    let typed = [&q.words, &q.title, &q.creators].iter().any(|f| !f.trim().is_empty());
+    let plain = !typed && !q.filtered() && matches!(q.sort.as_str(), "" | "_score" | "revised_at") && matches!(q.sort_direction.as_str(), "" | "desc");
     let [tag] = tags[..] else { return None };
     // AO3's own escaping of tag names in addresses.
     let name = tag.replace('/', "*s*").replace('&', "*a*").replace('.', "*d*").replace('?', "*q*").replace('#', "*h*");
@@ -1300,24 +1910,41 @@ fn ao3_fandoms(q: &Search) -> &str {
 
 fn otw_search_url(site: &Otw, q: &Search, page: u32) -> String {
     let mut url = format!("{}/works/search?view_adult=true&page={}", site.home, page.max(1));
-    let rating = RATINGS.iter().position(|r| *r == q.rating).map_or("", |i| site.ratings[i]);
+    let rating = AO3_RATINGS.iter().position(|r| *r == q.rating).map_or("", |i| site.ratings[i]);
     let sort = if q.sort.is_empty() { "_score" } else { &q.sort };
+    // Ranges AO3 wouldn't read go as typed: better ignored by AO3 than silently dropped here.
+    let range = |v: &str| number_range(v).unwrap_or_else(|| v.to_string());
     for (key, val) in [
-        ("query", q.words.as_str()),
-        ("fandom_names", ao3_fandoms(q)),
-        ("relationship_names", &q.relationship),
-        ("character_names", &q.characters),
-        ("other_tag_names", &q.tags),
-        ("rating_ids", rating),
-        ("excluded_tag_names", &q.exclude),
-        ("language_id", &q.language),
-        ("word_count", &q.length),
-        ("crossover", &q.crossover),
-        ("complete", if q.complete_only { "T" } else { "" }),
-        ("sort_column", sort),
+        ("query", q.words.clone()),
+        ("title", q.title.clone()),
+        ("creators", q.creators.clone()),
+        ("revised_at", date_range(&q.updated).unwrap_or_else(|| q.updated.clone())),
+        ("fandom_names", ao3_fandoms(q).to_string()),
+        ("relationship_names", q.relationship.clone()),
+        ("character_names", q.characters.clone()),
+        ("other_tag_names", q.tags.clone()),
+        ("rating_ids", rating.to_string()),
+        ("excluded_tag_names", q.exclude.clone()),
+        ("language_id", q.language.clone()),
+        ("word_count", range(&q.length)),
+        ("hits", range(&q.hits)),
+        ("kudos_count", range(&q.kudos)),
+        ("comments_count", range(&q.comments)),
+        ("bookmarks_count", range(&q.bookmarks)),
+        ("crossover", q.crossover.clone()),
+        ("complete", q.complete.clone()),
+        ("single_chapter", if q.single_chapter { "1" } else { "" }.to_string()),
+        ("sort_column", sort.to_string()),
+        ("sort_direction", q.sort_direction.clone()),
     ] {
         if !val.trim().is_empty() {
-            url += &format!("&work_search%5B{key}%5D={}", encode(val));
+            url += &format!("&work_search%5B{key}%5D={}", encode(&val));
+        }
+    }
+    // AO3's ids (the only site searched): SquidgeWorld numbers its tags differently.
+    for (key, ids) in [("archive_warning_ids", &q.warnings), ("category_ids", &q.categories)] {
+        for id in ids.iter().filter(|id| !id.trim().is_empty()) {
+            url += &format!("&work_search%5B{key}%5D%5B%5D={}", encode(id));
         }
     }
     url
@@ -1361,8 +1988,23 @@ fn parse_otw_search(site: &Otw, page: &str) -> SearchPage {
                 updated: iso_date(&one("p.datetime")),
                 status: status_of(&chapters).into(),
                 chapters,
-                cover: String::new(),
-                download_url: String::new(),
+                language: one("dd.language"),
+                warnings: all("li.warnings a.tag"),
+                category: w.select(&sel("span.category")).next().and_then(|e| e.value().attr("title")).filter(|t| !t.starts_with("No ")).unwrap_or("").into(),
+                comments: one("dd.comments").replace(',', "").parse().unwrap_or(0),
+                bookmarks: one("dd.bookmarks").replace(',', "").parse().unwrap_or(0),
+                // History blurbs say "(Marked for Later.)"; bookmark blurbs are the user's own, or offer "Save" or "Saved".
+                marked_for_later: w.select(&sel("h4.viewed")).next().map(|h| clean(h).contains("(Marked for Later.)")),
+                bookmarked: if w.select(&sel("div.own.user.module")).next().is_some() {
+                    Some(true)
+                } else {
+                    w.select(&sel("ul.actions a")).map(clean).find_map(|a| match a.as_str() {
+                        "Saved" => Some(true),
+                        "Save" => Some(false),
+                        _ => None,
+                    })
+                },
+                ..Default::default()
             })
         })
         .collect();
@@ -1387,7 +2029,7 @@ fn wattpad_search_url(q: &Search, page: u32) -> String {
     format!(
         "https://www.wattpad.com/v4/search/stories?query={}&mature=1{}{language}&limit=20&offset={}&fields=stories({WATTPAD_FIELDS}),total,nextUrl",
         encode(&wattpad_words(q, true)),
-        if q.complete_only { "&filter=complete" } else { "" },
+        if q.complete == "T" { "&filter=complete" } else { "" },
         (page.max(1) - 1) * 20
     )
 }
@@ -1442,11 +2084,19 @@ fn parse_fichub(json: &serde_json::Value) -> Result<StoryInfo> {
     })
 }
 
+/// Pages `page` keeps: cookie and address, when, body.
+static RECENT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
+
+/// Drops pages asked with an AO3 log-in (keys without one start with a space), after an action
+/// changed what they show (a Subscribe button).
+fn forget_logged_in() {
+    RECENT.lock().unwrap().retain(|(key, ..)| key.starts_with(' '));
+}
+
 /// GET a page that must contain `marker` (anything else is an error or login page). Pages are
 /// kept for 10 minutes, so repeating a search or saving a story just looked up is instant.
 /// The cookie only ever goes to AO3.
 fn page(url: &str, ao3_cookie: Option<&str>, marker: &str) -> Result<String> {
-    static RECENT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
     let cookie = ao3_cookie.filter(|_| url.starts_with(AO3.home) || url.starts_with(AO3.downloads));
     let key = format!("{} {url}", cookie.unwrap_or(""));
     {
@@ -1600,13 +2250,15 @@ mod tests {
             <p class="message"><b>My Fic</b></p><div class="meta"><dl class="tags">
               <dt>Rating:</dt><dd><a>Teen And Up Audiences</a></dd>
               <dt>Archive Warning:</dt><dd><a>No Archive Warnings Apply</a></dd>
+              <dt>Categories:</dt><dd><a>F/M</a>, <a>M/M</a></dd>
+              <dt>Language:</dt><dd>English</dd>
               <dt>Fandoms:</dt><dd><a>Naruto</a>, <a>Boruto</a></dd>
               <dt>Relationship:</dt><dd><a>Hatake Kakashi/Umino Iruka</a></dd>
               <dt>Characters:</dt><dd><a>Hatake Kakashi</a></dd>
               <dt>Additional Tags:</dt><dd><a>Fluff</a>, <a>Slow Burn</a></dd>
               <dt>Stats:</dt><dd> Published: 2019-03-17
                 Words: 12,345
-                Chapters: 3/? </dd></dl>
+                Chapters: 3/? Comments: 7 </dd></dl>
             <h1>My Fic</h1><div class="byline">by <a rel="author" href="/users/a">Author A</a></div>
             <p>Summary</p><blockquote class="userstuff"><p>First line.</p><p>Second line.</p></blockquote>
             <p>Notes</p><blockquote class="userstuff"><p>Thanks!</p></blockquote></div></div>
@@ -1614,6 +2266,8 @@ mod tests {
         let i = parse_otw_story(page);
         assert_eq!((i.title.as_str(), i.author.as_str()), ("My Fic", "Author A"));
         assert_eq!(i.rating, "Teen And Up Audiences");
+        assert_eq!(i.warnings, ["No Archive Warnings Apply"]);
+        assert_eq!((i.category.as_str(), i.language.as_str(), i.comments), ("F/M, M/M", "English", 7));
         assert_eq!(i.fandoms, ["Naruto", "Boruto"]);
         assert_eq!(i.tags, ["Hatake Kakashi/Umino Iruka", "Hatake Kakashi", "Fluff", "Slow Burn"]);
         assert_eq!((i.words, i.chapters.as_str(), i.status.as_str()), (12345, "3/?", "In progress"));
@@ -1689,7 +2343,8 @@ mod tests {
     fn list_links() {
         assert_eq!(ListRef::parse("https://archiveofourown.org/collections/yuletide/works?page=2"), Some(ListRef::Collection("yuletide".into())));
         assert_eq!(ListRef::parse("archiveofourown.org/series/1996009"), Some(ListRef::Series(1996009)));
-        assert_eq!(ListRef::parse("https://archiveofourown.org/users/GingerAnn/pseuds/Ginger/bookmarks"), Some(ListRef::Bookmarks("GingerAnn".into())));
+        assert_eq!(ListRef::parse("https://archiveofourown.org/users/GingerAnn/pseuds/Ginger/bookmarks"), Some(ListRef::Bookmarks("Ginger (GingerAnn)".into())));
+        assert_eq!(ListRef::parse("https://archiveofourown.org/users/GingerAnn/bookmarks?page=3"), Some(ListRef::Bookmarks("GingerAnn".into())));
         assert_eq!(ListRef::parse("https://www.wattpad.com/list/1869525651-beyond-the-ordinary"), Some(ListRef::Wattpad(1869525651)));
         assert_eq!(ListRef::parse("https://archiveofourown.org/works/16549325"), None);
         assert_eq!(ListRef::parse("https://www.wattpad.com/story/81573543-text-me"), None);
@@ -1911,6 +2566,326 @@ mod tests {
     }
 
     #[test]
+    fn every_ao3_filter_in_the_url() {
+        let q = Search {
+            title: "Red Thread".into(),
+            creators: "Ann, Bo".into(),
+            updated: "<2 Weeks ago".into(),
+            rating: "Not Rated".into(),
+            complete: "F".into(),
+            single_chapter: true,
+            warnings: vec!["16".into(), "18".into()],
+            categories: vec!["23".into()],
+            length: "1,000 - 5,000".into(),
+            hits: "1000+".into(),
+            kudos: "> 100".into(),
+            comments: "<5".into(),
+            bookmarks: "10k".into(),
+            language: "fi".into(),
+            sort: "comments_count".into(),
+            sort_direction: "asc".into(),
+            ..Default::default()
+        };
+        let url = otw_search_url(&AO3, &q, 1);
+        for part in [
+            "work_search%5Btitle%5D=Red%20Thread",
+            "work_search%5Bcreators%5D=Ann%2C%20Bo",
+            "work_search%5Brevised_at%5D=%3C2%20weeks",
+            "work_search%5Brating_ids%5D=9",
+            "work_search%5Bcomplete%5D=F",
+            "work_search%5Bsingle_chapter%5D=1",
+            "work_search%5Barchive_warning_ids%5D%5B%5D=16&work_search%5Barchive_warning_ids%5D%5B%5D=18",
+            "work_search%5Bcategory_ids%5D%5B%5D=23",
+            "work_search%5Bword_count%5D=1000-5000",
+            "work_search%5Bhits%5D=%3E999",
+            "work_search%5Bkudos_count%5D=%3E100",
+            "work_search%5Bcomments_count%5D=%3C5",
+            "work_search%5Bbookmarks_count%5D=10000",
+            "work_search%5Blanguage_id%5D=fi",
+            "work_search%5Bsort_column%5D=comments_count",
+            "work_search%5Bsort_direction%5D=asc",
+        ] {
+            assert!(url.contains(part), "{part} in {url}");
+        }
+        // SquidgeWorld has no "Not Rated" id: no rating sent.
+        assert!(!otw_search_url(&SQUIDGE, &q, 1).contains("rating_ids"));
+        assert!(!otw_search_url(&AO3, &Search { words: "x".into(), ..Default::default() }, 1).contains("single_chapter"));
+        assert_eq!(AO3_LANGUAGES.len(), 168);
+        assert!(LANGUAGES.iter().all(|l| AO3_LANGUAGES.iter().any(|a| a.1 == l.1)), "Wattpad's languages are AO3 codes");
+        assert!(SORTS.iter().all(|s| AO3_SORTS.contains(s) || AO3_SORTS.iter().any(|a| a.1 == s.1)));
+    }
+
+    #[test]
+    fn tag_page_only_without_filters() {
+        let one = Search { fandom: "Naruto".into(), ..Default::default() };
+        assert!(ao3_tag_page(&one, 1).is_some());
+        assert!(ao3_tag_page(&Search { sort_direction: "desc".into(), ..one.clone() }, 1).is_some(), "desc is the tag page's own order");
+        let filtered: [fn(&mut Search); 14] = [
+            |q| q.title = "x".into(),
+            |q| q.creators = "x".into(),
+            |q| q.updated = "<1 week".into(),
+            |q| q.complete = "F".into(),
+            |q| q.single_chapter = true,
+            |q| q.warnings = vec!["16".into()],
+            |q| q.categories = vec!["21".into()],
+            |q| q.hits = ">10".into(),
+            |q| q.kudos = ">10".into(),
+            |q| q.comments = ">10".into(),
+            |q| q.bookmarks = ">10".into(),
+            |q| q.sort_direction = "asc".into(),
+            |q| q.sort = "title_to_sort_on".into(),
+            |q| q.rating = "Not Rated".into(),
+        ];
+        for (i, f) in filtered.iter().enumerate() {
+            let mut q = one.clone();
+            f(&mut q);
+            assert!(ao3_tag_page(&q, 1).is_none(), "filter {i}");
+        }
+    }
+
+    #[test]
+    fn ranges_as_people_type_them() {
+        for (typed, ao3) in [
+            ("", ""),
+            ("  ", ""),
+            ("1,000-5,000", "1000-5000"),
+            ("1000 - 5000", "1000-5000"),
+            ("5000-1000", "1000-5000"),
+            ("10k–50k", "10000-50000"),
+            ("1000+", ">999"),
+            (">= 1000", ">999"),
+            ("<= 10", "<11"),
+            ("> 1000", ">1000"),
+            ("<2.5k", "<2500"),
+            ("42", "42"),
+            ("0+", ""),
+        ] {
+            assert_eq!(number_range(typed).as_deref(), Some(ao3), "{typed}");
+        }
+        for typed in ["lots", "1.5", "1e3", "-5", "1000-", ">", "1-2-3", "inf"] {
+            assert_eq!(number_range(typed), None, "{typed}");
+        }
+        for (typed, ao3) in [("", ""), ("< 2 weeks", "<2 weeks"), ("<2 Weeks ago", "<2 weeks"), ("> 1 year ago", ">1 year"), ("1 - 2 years", "1-2 years"), ("3 day", "3 days"), ("ago", "")] {
+            assert_eq!(date_range(typed).as_deref(), Some(ao3), "{typed}");
+        }
+        for typed in ["yesterday", "2 fortnights", "<1-2 years", "weeks", "< x weeks"] {
+            assert_eq!(date_range(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn ao3_only_filters_kept_but_not_sent() {
+        let q = Search {
+            words: "magic".into(),
+            title: "x".into(),
+            creators: "y".into(),
+            rating: "Not Rated".into(),
+            complete: "T".into(),
+            single_chapter: true,
+            warnings: vec!["16".into()],
+            categories: vec!["23".into()],
+            sort: "comments_count".into(),
+            sort_direction: "asc".into(),
+            language: "fi".into(),
+            length: ">1000".into(),
+            hits: ">1".into(),
+            kudos: ">1".into(),
+            comments: ">1".into(),
+            bookmarks: ">1".into(),
+            updated: "<1 week".into(),
+            crossover: "F".into(),
+            exclude: "Angst".into(),
+            hide_words: "mpreg".into(),
+            ..Default::default()
+        };
+        let ao3 = q.for_sites(&[SearchSite::Ao3]);
+        assert_eq!(format!("{ao3:?}"), format!("{q:?}"), "AO3 alone gets everything");
+        let both = q.for_sites(&SearchSite::ALL);
+        let cleared = Search { words: "magic".into(), complete: "T".into(), length: ">1000".into(), exclude: "Angst".into(), hide_words: "mpreg".into(), ..Default::default() };
+        assert_eq!(format!("{both:?}"), format!("{cleared:?}"));
+        // Shared values stay.
+        let shared = Search { rating: "Teen".into(), sort: "kudos_count".into(), language: "es".into(), ..Default::default() };
+        assert_eq!(format!("{:?}", shared.for_sites(&[SearchSite::Wattpad])), format!("{shared:?}"));
+        // What can run on its own.
+        assert!(Search::default().is_empty());
+        assert!(Search { hide_words: "x".into(), sort: "hits".into(), ..Default::default() }.is_empty(), "hiding and order alone aren't a search");
+        assert!(!Search { title: "Red".into(), ..Default::default() }.is_empty());
+        assert!(!Search { creators: "Ann".into(), ..Default::default() }.is_empty());
+        assert!(!Search { kudos: ">50000".into(), ..Default::default() }.is_empty(), "AO3 searches on filters alone");
+        assert!(!Search { single_chapter: true, ..Default::default() }.is_empty());
+        assert_eq!(wattpad_words(&Search { kudos: ">1".into(), ..Default::default() }, false), "", "Wattpad then has nothing to ask");
+    }
+
+    #[test]
+    fn wattpad_keeps_in_progress_and_typed_lengths() {
+        let w = StoryInfo { status: "Complete".into(), words: 3_000, ..Default::default() };
+        let q = |complete: &str, length: &str| Search { complete: complete.into(), length: length.into(), ..Default::default() };
+        assert!(!q("F", "").keeps(&w, true));
+        assert!(q("T", "").keeps(&w, true));
+        assert!(q("F", "").keeps(&w, false), "AO3 filters itself");
+        assert!(q("", "1,000-5,000").keeps(&w, true));
+        assert!(!q("", "5k+").keeps(&w, true));
+        assert!(wattpad_search_url(&q("T", ""), 1).contains("&filter=complete"));
+        assert!(!wattpad_search_url(&q("F", ""), 1).contains("filter="));
+    }
+
+    #[test]
+    fn blurbs_with_warnings_language_and_counts() {
+        let page = r#"<ol class="work index group"><li id="work_1" class="work blurb group work-1" role="article">
+          <div class="header module"><h4 class="heading"><a href="/works/1">Fic</a> by <a rel="author" href="/users/a/pseuds/a">a</a></h4>
+            <h5 class="fandoms heading"><span class="landmark">Fandoms:</span> <a class="tag" href="/tags/Naruto/works">Naruto</a> &nbsp;</h5>
+            <ul class="required-tags">
+              <li><a class="help symbol question modal" title="Symbols key" href="/help/symbols-key.html"><span class="rating-teen rating" title="Teen And Up Audiences"><span class="text">Teen And Up Audiences</span></span></a></li>
+              <li><a class="help symbol question modal" href="/help/symbols-key.html"><span class="warning-yes warnings" title="Graphic Depictions Of Violence, Major Character Death"><span class="text">x</span></span></a></li>
+              <li><a class="help symbol question modal" href="/help/symbols-key.html"><span class="category-multi category" title="F/M, M/M"><span class="text">F/M, M/M</span></span></a></li>
+              <li><a class="help symbol question modal" href="/help/symbols-key.html"><span class="complete-yes iswip" title="Complete Work"><span class="text">Complete Work</span></span></a></li>
+            </ul><p class="datetime">03 Feb 2024</p></div>
+          <h6 class="landmark heading">Tags</h6><ul class="tags commas">
+            <li class='warnings'><strong><a class="tag" href="/tags/a/works">Graphic Depictions Of Violence</a></strong></li> <li class='warnings'><strong><a class="tag" href="/tags/b/works">Major Character Death</a></strong></li>
+            <li class='relationships'><a class="tag" href="/tags/c/works">A/B</a></li></ul>
+          <dl class="stats"><dt class="language">Language:</dt><dd class="language" lang="es">Español</dd>
+            <dt class="words">Words:</dt><dd class="words">1,200</dd><dt class="chapters">Chapters:</dt><dd class="chapters">1/1</dd>
+            <dt class="comments">Comments:</dt><dd class="comments"><a href="/works/1?show_comments=true#comments">1,024</a></dd>
+            <dt class="kudos">Kudos:</dt><dd class="kudos"><a href="/works/1#kudos">3,456</a></dd>
+            <dt class="bookmarks">Bookmarks:</dt><dd class="bookmarks"><a href="/works/1/bookmarks">88</a></dd>
+            <dt class="hits">Hits:</dt><dd class="hits">78,901</dd></dl></li>
+          <li id="work_2" class="work blurb group" role="article"><div class="header module"><h4 class="heading"><a href="/works/2">Gen fic</a></h4>
+            <ul class="required-tags"><li><a><span class="category-none category" title="No category"><span class="text">No category</span></span></a></li></ul></div></li></ol>"#;
+        let r = parse_otw_search(&AO3, page);
+        let w = &r.works[0];
+        assert_eq!((w.language.as_str(), w.category.as_str(), w.comments, w.bookmarks, w.likes), ("Español", "F/M, M/M", 1024, 88, 3456));
+        assert_eq!(w.warnings, ["Graphic Depictions Of Violence", "Major Character Death"]);
+        assert_eq!(w.tags, ["A/B"], "warnings aren't tags");
+        assert_eq!((w.marked_for_later, w.bookmarked, w.subscribed), (None, None, None), "a search says nothing about the user");
+        assert_eq!(r.works[1].category, "");
+    }
+
+    #[test]
+    fn the_users_own_pages() {
+        // History (/users/me/readings): one marked for later, one not, one deleted.
+        let history = r#"<body class="logged-in"><h2 class="heading">History</h2><ol class="reading work index group">
+          <li id="work_5" class="reading work blurb group work-5" role="article"><div class="header module"><h4 class="heading"><a href="/works/5">Later</a> by <a rel="author" href="/users/b/pseuds/b">b</a></h4><p class="datetime">01 Jan 2025</p></div>
+            <div class="user module group"><h4 class="viewed heading"><span>Last visited:</span> 20 Dec 2026 (Update available.) Visited 3 times (Marked for Later.)</h4>
+            <ul class="actions"><li><form class="ajax-remove" action="/users/me/readings/9?page=1" method="post"><input type="hidden" name="_method" value="delete"><input type="submit" value="Delete from History"></form></li></ul></div></li>
+          <li id="work_6" class="reading work blurb group work-6" role="article"><div class="header module"><h4 class="heading"><a href="/works/6">Read</a> by <a rel="author" href="/users/c/pseuds/c">c</a></h4></div>
+            <div class="user module group"><h4 class="viewed heading"><span>Last visited:</span> 19 Dec 2026 (Latest version.) Visited once</h4></div></li>
+          <li class="deleted reading work blurb group" role="article"><div class="user module group"><h4 class="viewed heading">(Deleted work, last visited 01 Jan 2020)</h4></div></li></ol>
+          <nav class="pagy nav"><a href="/users/me/readings?page=2" rel="next">Next</a></nav></body>"#;
+        let r = parse_otw_search(&AO3, history);
+        assert_eq!(r.works.iter().map(|w| (w.title.as_str(), w.marked_for_later)).collect::<Vec<_>>(), [("Later", Some(true)), ("Read", Some(false))]);
+        assert!(r.has_more);
+        assert_eq!(r.works[0].updated, "2025-01-01", "the work's date, not the visit's");
+
+        // Bookmarks: the user's own, then others' that they saved or not.
+        let marks = r#"<ol class="bookmark index group"><li id="bookmark_7" class="bookmark blurb group" role="article">
+            <div class="header module"><h4 class="heading"><a href="/works/7">Mine</a> by <a rel="author" href="/users/d/pseuds/d">d</a></h4></div>
+            <div class="own user module group"><h5 class="byline heading">Bookmarked by <a href="/users/me/pseuds/me/bookmarks">me</a></h5>
+            <ul class="actions"><li><a href="/bookmarks/7/edit">Edit</a></li><li><a href="/bookmarks/7/confirm_delete">Delete</a></li></ul></div></li>
+          <li id="bookmark_8" class="bookmark blurb group" role="article"><div class="header module"><h4 class="heading"><a href="/works/8">Saved one</a></h4></div>
+            <ul class="actions" role="navigation"><li><a class="bookmark_form_trigger_for_8" href="/bookmarks/3/edit">Saved</a></li></ul><div class="user module group"></div></li>
+          <li id="bookmark_9" class="bookmark blurb group" role="article"><div class="header module"><h4 class="heading"><a href="/works/9">Other</a></h4></div>
+            <ul class="actions" role="navigation"><li><a class="bookmark_form_trigger_for_9" href="/works/9/bookmarks/new">Save</a></li></ul><div class="user module group"></div></li></ol>"#;
+        let r = parse_otw_search(&AO3, marks);
+        assert_eq!(r.works.iter().map(|w| w.bookmarked).collect::<Vec<_>>(), [Some(true), Some(true), Some(false)]);
+
+        // Subscriptions (/users/me/subscriptions): a work, a series, an author, a deleted one.
+        let subs = r#"<body class="logged-in"><h2 class="heading">My Subscriptions</h2><dl class="subscription index group">
+          <dt><a href="/works/11">Sub Work</a> (Work) by <a rel="author" href="/users/e/pseuds/e">e</a></dt>
+          <dd><form class="edit_subscription" action="/users/me/subscriptions/1" method="post"><input type="hidden" name="_method" value="delete"><input type="submit" value="Unsubscribe from Sub Work"></form></dd>
+          <dt><a href="/series/12">Sub Series</a> (Series) by <a rel="author" href="/users/f/pseuds/f">f</a>, <a rel="author" href="/users/g/pseuds/G">G (g)</a></dt><dd></dd>
+          <dt><a href="/users/h">h</a></dt><dd></dd>
+          <dt>Gone</dt><dd></dd></dl>
+          <div class="pagination"><a class="next_page" rel="next" href="/users/me/subscriptions?page=2">Next →</a></div></body>"#;
+        let works = subscribed_works(subs);
+        assert_eq!((works.works.len(), works.has_more), (1, true), "only works");
+        let w = &works.works[0];
+        assert_eq!((w.url.as_str(), w.title.as_str(), w.author.as_str(), w.subscribed), ("https://archiveofourown.org/works/11", "Sub Work", "e", Some(true)));
+        let (lists, more) = subscribed_lists(subs);
+        assert!(more);
+        assert_eq!(lists.iter().map(|l| (&l.list, l.name.as_str(), l.owner.as_str())).collect::<Vec<_>>(), [
+            (&ListRef::Series(12), "Sub Series", "f, G (g)"),
+            (&ListRef::Author("h".into()), "h", "h"),
+        ]);
+    }
+
+    #[test]
+    fn profiles_and_buttons() {
+        let profile = r#"<body class="logged-in"><div class="user home profile"><div class="primary header module"><h2 class="heading">h</h2>
+          <ul class="navigation actions" role="navigation"><li><form class="ajax-create-destroy" id="new_subscription" action="/users/me/subscriptions" accept-charset="UTF-8" method="post">
+            <input type="hidden" name="authenticity_token" value="tok" autocomplete="off" /><input autocomplete="off" type="hidden" value="42" name="subscription[subscribable_id]" id="subscription_subscribable_id" />
+            <input autocomplete="off" type="hidden" value="User" name="subscription[subscribable_type]" id="subscription_subscribable_type" /><input type="submit" name="commit" value="Subscribe" /></form></li></ul></div>
+          <h3 class="heading">Hello there</h3><div class="wrapper"><dl class="meta"><dt class="pseuds">My pseuds:</dt><dd class="pseuds"><a href="/users/h/pseuds/h">h</a></dd></dl></div>
+          <div class="bio module"><h3 class="heading">Bio</h3><blockquote class="userstuff"><p>I write.</p><p>Mostly Naruto.</p></blockquote></div></div></body>"#;
+        assert_eq!(parse_profile(profile, "h"), AuthorProfile { user: "h".into(), title: "Hello there".into(), bio: "I write.\n\nMostly Naruto.".into(), subscribed: Some(false) });
+        let doc = scraper::Html::parse_document(profile);
+        let (action, fields, subscribed) = subscription_form(&doc).unwrap();
+        assert_eq!((action.as_str(), subscribed), ("/users/me/subscriptions", false));
+        assert_eq!(fields, [("subscription[subscribable_id]".to_string(), "42".to_string()), ("subscription[subscribable_type]".to_string(), "User".to_string())]);
+        let logged_out = parse_profile(r#"<body class="logged-out"><div class="user home profile"><div class="primary header module"><h2 class="heading">h</h2></div></div></body>"#, "h");
+        assert_eq!((logged_out.subscribed, logged_out.bio.as_str()), (None, ""));
+        assert_eq!((user_of("Fishy Pen (Stand_of_Fish)"), user_of(" Ann ")), ("Stand_of_Fish", "Ann"));
+
+        // A work page's actions (works/_work_header_navigation).
+        let work = r##"<ul class="work navigation actions">
+          <li class="bookmark"><a class="bookmark_form_placement_open" href="#bookmark-form">Edit Bookmark</a><a class="hidden bookmark_form_placement_close" href="#">Cancel Bookmark</a></li>
+          <li class="mark"><form class="button_to" method="post" action="/works/3/mark_as_read"><input type="hidden" name="_method" value="patch" autocomplete="off" /><button type="submit">Mark as Read</button><input type="hidden" name="authenticity_token" value="x" autocomplete="off" /></form></li>
+          <li class="subscribe"><form class="ajax-create-destroy" id="edit_subscription_77" action="/users/me/subscriptions/77" method="post"><input type="hidden" name="_method" value="delete" autocomplete="off" /><input type="hidden" name="authenticity_token" value="x" />
+            <input type="hidden" value="3" name="subscription[subscribable_id]" /><input type="hidden" value="Work" name="subscription[subscribable_type]" /><input type="submit" name="commit" value="Unsubscribe" /></form></li></ul>"##;
+        assert_eq!(work_state(&scraper::Html::parse_document(work)), (Some(true), Some(true), Some(true)));
+        let fresh = work.replace("mark_as_read", "mark_for_later").replace("Edit Bookmark", "Bookmark").replace(r#"<input type="hidden" name="_method" value="delete" autocomplete="off" />"#, "");
+        assert_eq!(work_state(&scraper::Html::parse_document(&fresh)), (Some(false), Some(false), Some(false)));
+        assert_eq!(work_state(&scraper::Html::parse_document("<ul></ul>")), (None, None, None), "logged out, or the user's own work");
+    }
+
+    #[test]
+    fn links_to_the_users_pages() {
+        let ao3 = "https://archiveofourown.org";
+        for (link, list) in [
+            ("/users/me/readings?show=to-read", ListRef::MarkedForLater("me".into())),
+            ("/users/me/readings?page=2&show=to-read", ListRef::MarkedForLater("me".into())),
+            ("/users/me/readings", ListRef::History("me".into())),
+            ("/users/me/subscriptions?type=works", ListRef::Subscriptions("me".into())),
+            ("/users/h", ListRef::Author("h".into())),
+            ("/users/h/works?page=2", ListRef::Author("h".into())),
+            ("/users/h/profile", ListRef::Author("h".into())),
+            ("/users/Stand_of_Fish/pseuds/Fishy%20Pen/works", ListRef::Author("Fishy Pen (Stand_of_Fish)".into())),
+        ] {
+            assert_eq!(ListRef::parse(&format!("{ao3}{link}")), Some(list.clone()), "{link}");
+            // A list's own link reads back as the same list.
+            assert_eq!(ListRef::parse(&list.url()), Some(list), "{link}");
+        }
+        assert_eq!(ListRef::parse(&format!("{ao3}/users/h/series")), None, "a list of lists");
+        let pseud = ListRef::Bookmarks("Fishy Pen (Stand_of_Fish)".into());
+        assert_eq!(pseud.url(), format!("{ao3}/users/Stand_of_Fish/pseuds/Fishy%20Pen/bookmarks"));
+        assert_eq!(ListRef::parse(&pseud.url()), Some(pseud));
+        assert_eq!(ListRef::Bookmarks("GingerAnn".into()).url(), format!("{ao3}/users/GingerAnn/bookmarks"), "groups keep their links");
+        assert_eq!(decode("Caf%C3%A9%20x%zz"), "Café x%zz");
+    }
+
+    /// The new filters change AO3's count, and AO3 searches on filters alone, live:
+    /// `FANDER_DATA_DIR=$(mktemp -d) cargo test -p fander-core live_filters -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_filters() {
+        let base = Search { fandom: "Naruto".into(), rating: "Teen".into(), ..Default::default() };
+        let searches = [
+            ("Naruto, Teen", base.clone()),
+            ("+ M/M, No warnings apply", Search { categories: vec!["23".into()], warnings: vec!["16".into()], ..base.clone() }),
+            ("+ kudos 1000+, comments >100, in progress", Search { kudos: "1000+".into(), comments: ">100".into(), complete: "F".into(), ..base.clone() }),
+            ("filters alone: Not Rated, one chapter, 50k+ kudos", Search { rating: "Not Rated".into(), single_chapter: true, kudos: "50k+".into(), ..Default::default() }),
+        ];
+        for (i, (label, q)) in searches.iter().enumerate() {
+            if i > 0 {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            let t = Instant::now();
+            let r = search(SearchSite::Ao3, q, 1, None).unwrap();
+            println!("{label}: {} works in {:?}", r.total, t.elapsed());
+            assert!(r.total > 0, "{label}");
+        }
+    }
+
+    #[test]
     fn popular_tags_of_a_fandom() {
         let page = r#"<form><dl>
           <dd id="include_relationship_tags" class="expandable relationship tags"><ul>
@@ -1963,7 +2938,7 @@ mod tests {
         assert!(otw_search_url(&AO3, &Search { fandom: "Naruto".into(), tags: "Fluff".into(), ..Default::default() }, 1).contains("fandom_names%5D=Naruto"));
         // Anything more than one tag goes through search.
         assert!(ao3_tag_page(&Search { tags: "Fluff".into(), ..one.clone() }, 1).is_none());
-        assert!(ao3_tag_page(&Search { complete_only: true, ..one.clone() }, 1).is_none());
+        assert!(ao3_tag_page(&Search { complete: "T".into(), ..one.clone() }, 1).is_none());
         assert!(ao3_tag_page(&Search { sort: "kudos_count".into(), ..one.clone() }, 1).is_none());
         assert!(ao3_tag_page(&Search { words: "magic".into(), ..one }, 1).is_none());
     }
@@ -1975,7 +2950,7 @@ mod tests {
             relationship: "Hatake Kakashi/Umino Iruka".into(),
             tags: "Fluff, Slow Burn".into(),
             rating: "Teen".into(),
-            complete_only: true,
+            complete: "T".into(),
             ..Default::default()
         };
         let url = otw_search_url(&AO3, &q, 2);

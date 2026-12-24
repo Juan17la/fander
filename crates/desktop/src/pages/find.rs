@@ -233,8 +233,9 @@ impl FindState {
             self.fixed = self.merged.len();
             start
         };
-        // Sorted by a number: the new answers among themselves (only AO3 sorts on its side).
-        let Some(sort) = self.query.as_ref().map(|q| q.sort.clone()) else { return };
+        // Sorted by a number: the new answers among themselves (only AO3 sorts on its side, in
+        // orders a blurb can't redo, so AO3 alone keeps its own).
+        let Some(sort) = self.query.as_ref().map(|q| q.sort.clone()).filter(|_| self.results.len() > 1) else { return };
         let key = |(s, i): &(SearchSite, usize)| self.results.iter().find(|r| r.site == *s).and_then(|r| r.works.get(*i)?.sort_key(&sort));
         let mut tail: Vec<_> = self.merged[start..].iter().map(|e| (key(e), *e)).collect();
         if tail.iter().any(|(k, _)| k.is_some()) {
@@ -494,7 +495,7 @@ impl Fander {
             characters: picked(2),
             tags: picked(3),
             rating: f.rating.into(),
-            complete_only: f.complete,
+            complete: if f.complete { "T" } else { "" }.into(),
             sort: f.sort.into(),
             exclude: picked(4),
             language: f.language.into(),
@@ -502,6 +503,7 @@ impl Fander {
             crossover: f.crossover.into(),
             hide_authors: f.hide_authors.read(cx).text(),
             hide_words: f.hide_words.read(cx).text(),
+            ..Default::default()
         };
         {
             let lib = self.lib.lock().unwrap();

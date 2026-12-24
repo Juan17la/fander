@@ -144,6 +144,18 @@ pub fn ao3_bookmark(url: String, notes: String, private: bool) -> Result<()> {
     source::ao3_bookmark(&url, &ao3_cookie().unwrap_or_default(), &notes, private)
 }
 
+/// Puts an AO3 work on the user's Marked for Later list (`later`) or takes it off. False: it
+/// already was (or wasn't) there.
+pub fn ao3_mark_for_later(url: String, later: bool) -> Result<bool> {
+    source::ao3_mark_for_later(&url, &ao3_cookie().unwrap_or_default(), later)
+}
+
+/// Subscribes to (or unsubscribes from) an AO3 work, series or author; `url` is the work's link,
+/// a series `ListHit`/`ListLink` url, or an `AuthorProfile`'s `works_url`. False: already so.
+pub fn ao3_subscribe(url: String, subscribe: bool) -> Result<bool> {
+    source::ao3_subscribe(&url, &ao3_cookie().unwrap_or_default(), subscribe)
+}
+
 /// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
 pub fn ao3_comment(url: String, chapter: u32, text: String) -> Result<()> {
     source::ao3_comment(&url, chapter as usize, &ao3_cookie().unwrap_or_default(), &text)
@@ -209,6 +221,18 @@ pub struct StoryPreview {
     pub facts: Vec<String>,
     /// Cover image link (Wattpad); empty means a generated cover.
     pub cover: String,
+    /// AO3 only, empty or 0 when unknown: language name, archive warnings, categories ("F/M, M/M"),
+    /// comments and public bookmarks.
+    pub language: String,
+    pub warnings: Vec<String>,
+    pub category: String,
+    pub comments: i64,
+    pub bookmarks: i64,
+    /// Whether the logged-in user has this AO3 work marked for later, bookmarked or subscribed,
+    /// when the page it came from shows it (their own lists, others' bookmarks); null when not.
+    pub marked_for_later: Option<bool>,
+    pub bookmarked: Option<bool>,
+    pub subscribed: Option<bool>,
     /// Id of the copy already in the library, if any (downloading updates it).
     pub existing_id: Option<i64>,
 }
@@ -242,6 +266,14 @@ fn preview_of(i: &source::StoryInfo) -> StoryPreview {
         updated: i.updated.clone(),
         facts: i.facts(),
         cover: i.cover.clone(),
+        language: i.language.clone(),
+        warnings: i.warnings.clone(),
+        category: i.category.clone(),
+        comments: i.comments as i64,
+        bookmarks: i.bookmarks as i64,
+        marked_for_later: i.marked_for_later,
+        bookmarked: i.bookmarked,
+        subscribed: i.subscribed,
         existing_id: with_lib(|lib| lib.find_by_url(&i.url)).ok().flatten(),
     }
 }
@@ -253,25 +285,46 @@ pub struct SiteInfo {
     pub name: String,
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
-/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
+/// `rating`: "", "General", "Teen", "Mature", "Explicit" or (AO3 alone) "Not Rated". `sort`: a column
+/// of `search_sorts` (or `search_ao3_sorts` for AO3 alone). Fandoms, relationships, characters and
+/// tags are comma-separated AO3 tag names. Fields marked "AO3 only" are cleared by
+/// `search_for_sites` when Wattpad is searched too.
 pub struct SearchQuery {
     pub words: String,
+    /// Words in the title; creator names, comma-separated (both AO3 only).
+    pub title: String,
+    pub creators: String,
     pub fandom: String,
     pub relationship: String,
     pub characters: String,
     pub tags: String,
     pub rating: String,
-    pub complete_only: bool,
+    /// A value of `search_completion`: "" any, "T" complete, "F" in progress.
+    pub complete: String,
+    /// One-chapter works only (AO3 only).
+    pub single_chapter: bool,
+    /// Values of `search_warnings` and of `search_categories` (AO3 only).
+    pub warnings: Vec<String>,
+    pub categories: Vec<String>,
     pub sort: String,
-    /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
-    /// `search_crossovers`; authors and summary words to hide (comma-separated).
+    /// A value of `search_sort_directions` (AO3 only); empty lets AO3 pick.
+    pub sort_direction: String,
+    /// Tags to leave out; a code of `search_languages` (or `search_ao3_languages`, AO3 only); a range
+    /// of `search_lengths` or typed (see `number_range`); a value of `search_crossovers` (AO3 only);
+    /// authors and summary words to hide (comma-separated).
     pub exclude: String,
     pub language: String,
     pub length: String,
     pub crossover: String,
     pub hide_authors: String,
     pub hide_words: String,
+    /// Typed ranges (see `number_range`) of hits, kudos, comments and bookmarks, and when last
+    /// updated (see `date_range`), all AO3 only.
+    pub hits: String,
+    pub kudos: String,
+    pub comments: String,
+    pub bookmarks: String,
+    pub updated: String,
 }
 
 pub struct SearchResults {
@@ -312,13 +365,94 @@ pub fn search_sorts() -> Vec<(String, String)> {
     source::SORTS.iter().map(|(l, c)| (l.to_string(), c.to_string())).collect()
 }
 
+fn pairs(table: &[(&str, &str)]) -> Vec<(String, String)> {
+    table.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect()
+}
+
+/// Every order AO3 sorts by, for AO3 alone: (label, sort column).
+#[frb(sync)]
+pub fn search_ao3_sorts() -> Vec<(String, String)> {
+    pairs(&source::AO3_SORTS)
+}
+
+/// AO3's sort directions: (label, value). Unset, AO3 picks (A to Z for Creator and Title, otherwise highest or newest first).
+#[frb(sync)]
+pub fn search_sort_directions() -> Vec<(String, String)> {
+    pairs(&source::SORT_DIRECTIONS)
+}
+
+/// AO3's ratings, for AO3 alone: "Not Rated" and the four every site has.
+#[frb(sync)]
+pub fn search_ao3_ratings() -> Vec<String> {
+    source::AO3_RATINGS.iter().map(|r| r.to_string()).collect()
+}
+
+/// AO3's archive warnings: (label, id). Several picked find works with all of them.
+#[frb(sync)]
+pub fn search_warnings() -> Vec<(String, String)> {
+    pairs(&source::WARNINGS)
+}
+
+/// AO3's categories: (label, id). Several picked find works with all of them.
+#[frb(sync)]
+pub fn search_categories() -> Vec<(String, String)> {
+    pairs(&source::CATEGORIES)
+}
+
+/// Finished or not: (label, value).
+#[frb(sync)]
+pub fn search_completion() -> Vec<(String, String)> {
+    pairs(&source::COMPLETION)
+}
+
+/// Every language AO3 has: (label, code). `search_languages` are the ones Wattpad has too.
+#[frb(sync)]
+pub fn search_ao3_languages() -> Vec<(String, String)> {
+    pairs(&source::AO3_LANGUAGES)
+}
+
+/// A typed number range in AO3's syntax ("1,000-5,000" is "1000-5000", "1000+" is ">999"); "" for
+/// nothing typed; null when it isn't a number or range.
+#[frb(sync)]
+pub fn number_range(text: String) -> Option<String> {
+    source::number_range(&text)
+}
+
+/// A typed time range for "Date updated" in AO3's syntax ("< 2 weeks" newer, "> 1 year ago" older,
+/// "1-2 years"); "" for nothing typed; null when AO3 wouldn't understand it.
+#[frb(sync)]
+pub fn date_range(text: String) -> Option<String> {
+    source::date_range(&text)
+}
+
+/// What is sent when searching the sites with these names at once: everything for AO3 alone,
+/// only the filters every site applies otherwise. Keep the full query for later; count active
+/// filters on this one.
+#[frb(sync)]
+pub fn search_for_sites(query: SearchQuery, sites: Vec<String>) -> Result<SearchQuery> {
+    let sites = sites.iter().map(|s| site_named(s)).collect::<Result<Vec<_>>>()?;
+    Ok(from_search(to_search(query).for_sites(&sites)))
+}
+
+/// Nothing to search for: no words, title, creators or tags, and no filter (AO3 searches on
+/// filters alone; Wattpad finds nothing without words).
+#[frb(sync)]
+pub fn search_is_empty(query: SearchQuery) -> bool {
+    to_search(query).is_empty()
+}
+
 fn site_named(name: &str) -> Result<source::SearchSite> {
     source::SearchSite::ALL.into_iter().find(|s| s.name() == name).with_context(|| format!("unknown site {name}"))
 }
 
 fn to_search(q: SearchQuery) -> source::Search {
-    let SearchQuery { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words } = q;
-    source::Search { words, fandom, relationship, characters, tags, rating, complete_only, sort, exclude, language, length, crossover, hide_authors, hide_words }
+    let SearchQuery { words, title, creators, fandom, relationship, characters, tags, rating, complete, single_chapter, warnings, categories, sort, sort_direction, exclude, language, length, crossover, hide_authors, hide_words, hits, kudos, comments, bookmarks, updated } = q;
+    source::Search { words, title, creators, fandom, relationship, characters, tags, rating, complete, single_chapter, warnings, categories, sort, sort_direction, exclude, language, length, crossover, hide_authors, hide_words, hits, kudos, comments, bookmarks, updated }
+}
+
+fn from_search(q: source::Search) -> SearchQuery {
+    let source::Search { words, title, creators, fandom, relationship, characters, tags, rating, complete, single_chapter, warnings, categories, sort, sort_direction, exclude, language, length, crossover, hide_authors, hide_words, hits, kudos, comments, bookmarks, updated } = q;
+    SearchQuery { words, title, creators, fandom, relationship, characters, tags, rating, complete, single_chapter, warnings, categories, sort, sort_direction, exclude, language, length, crossover, hide_authors, hide_words, hits, kudos, comments, bookmarks, updated }
 }
 
 /// One page (1-based) of results from the site with this name.
@@ -337,7 +471,7 @@ pub fn author_works(site: String, author: String, page: u32) -> Result<SearchRes
 // ---------- lists (AO3 collections, series, bookmarks; Wattpad reading lists) ----------
 
 /// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
-/// "Bookmarks", "Reading list").
+/// "Bookmarks", "Reading list", "Author", "Marked for later", "History", "Subscriptions").
 pub struct ListLink {
     pub url: String,
     pub site: String,
@@ -355,15 +489,89 @@ pub struct ListResults {
     pub name: String,
     pub owner: String,
     pub works: Vec<StoryPreview>,
+    /// 0 for the user's own lists (AO3 doesn't count them).
     pub total: i64,
     pub has_more: bool,
+    /// Whether the logged-in user subscribes to this series or author; null when not shown.
+    pub subscribed: Option<bool>,
 }
 
-/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own
+/// order. The user's own lists (and bookmarks while logged in) are always asked fresh, so asking
+/// again refreshes them; an expired log-in is an error saying to log in again.
 pub fn list_works(url: String, page: u32) -> Result<ListResults> {
     let list = source::ListRef::parse(&url).context("not a list link")?;
     let p = source::list_works(&list, page, ao3_cookie().as_deref())?;
-    Ok(ListResults { name: p.name, owner: p.owner, works: p.page.works.iter().map(preview_of).collect(), total: p.page.total as i64, has_more: p.page.has_more })
+    Ok(ListResults { name: p.name, owner: p.owner, works: p.page.works.iter().map(preview_of).collect(), total: p.page.total as i64, has_more: p.page.has_more, subscribed: p.subscribed })
+}
+
+/// The logged-in user's AO3 lists of works, in this order: Bookmarks (private ones too), Marked for
+/// later, History, Subscriptions (works). Empty when logged out. Open one with `list_works`.
+#[frb(sync)]
+pub fn my_ao3_lists() -> Vec<ListLink> {
+    let user = with_lib(|lib| Ok(lib.setting("ao3_user"))).ok().flatten().unwrap_or_default();
+    if user.trim().is_empty() || ao3_cookie().is_none() {
+        return vec![];
+    }
+    use source::ListRef::*;
+    [Bookmarks(user.clone()), MarkedForLater(user.clone()), History(user.clone()), Subscriptions(user)]
+        .into_iter()
+        .map(|l| ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+        .collect()
+}
+
+/// Which of an AO3 user's pages of lists `user_lists` reads.
+pub enum UserListKind {
+    /// Series they made.
+    Series,
+    /// Collections they own or help run.
+    Collections,
+    /// Series and authors the logged-in user subscribes to (their own account only).
+    SubscribedSeries,
+    SubscribedAuthors,
+}
+
+/// One page (1-based) of a user's series or collections, or of the series or authors the logged-in
+/// user subscribes to. Subscriptions are always asked fresh and have no work counts (`works` is 0);
+/// a subscribed author's `ListHit` has kind "Author" and opens with `author_profile(name)` /
+/// `author_works`, or as a list with `list_works(url)`.
+pub fn user_lists(user: String, kind: UserListKind, page: u32) -> Result<ListHits> {
+    let kind = match kind {
+        UserListKind::Series => source::UserLists::Series,
+        UserListKind::Collections => source::UserLists::Collections,
+        UserListKind::SubscribedSeries => source::UserLists::SubscribedSeries,
+        UserListKind::SubscribedAuthors => source::UserLists::SubscribedAuthors,
+    };
+    let page = page.max(1);
+    let (lists, more) = source::user_lists(&user, kind, page, ao3_cookie().as_deref())?;
+    Ok(ListHits { lists: lists.into_iter().map(hit_of).collect(), next_page: more.then_some(page + 1) })
+}
+
+/// An AO3 author's profile (a pseud's is its user's).
+pub struct AuthorProfile {
+    /// Their AO3 user name.
+    pub user: String,
+    /// The profile's own title and bio (plain text, paragraphs separated by blank lines); empty if none.
+    pub title: String,
+    pub bio: String,
+    /// Whether the logged-in user subscribes to them; null when logged out.
+    pub subscribed: Option<bool>,
+    /// Their works and their public bookmarks, for `list_works`; `works_url` is also what `ao3_subscribe` takes.
+    pub works_url: String,
+    pub bookmarks_url: String,
+}
+
+/// An AO3 author's profile; `author` is one name as a result shows it ("Pseud (user)" for a pseud).
+pub fn author_profile(author: String) -> Result<AuthorProfile> {
+    let p = source::author_profile(&author, ao3_cookie().as_deref())?;
+    Ok(AuthorProfile {
+        user: p.user,
+        title: p.title,
+        bio: p.bio,
+        subscribed: p.subscribed,
+        works_url: source::ListRef::Author(author.clone()).url(),
+        bookmarks_url: source::ListRef::Bookmarks(author).url(),
+    })
 }
 
 /// A list found by a search or on an author page.
