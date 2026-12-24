@@ -9,7 +9,10 @@ use crate::pages::details::details_view;
 use crate::pages::library::{badges, day_label, short_site, split_tags};
 use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
-use fander_core::source::{self, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
+use fander_core::source::{
+    self, AO3_LANGUAGES, AO3_RATINGS, AO3_SORTS, CATEGORIES, COMPLETION, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORT_DIRECTIONS, SORTS, Search, SearchSite, StoryInfo, TagKind,
+    WARNINGS, date_range, number_range,
+};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
@@ -21,13 +24,32 @@ pub struct FindState {
     tags: Vec<TagField>,
     /// The picked fandoms (as searched) and their most-used tags; None inside while AO3 is asked.
     popular: Option<(String, Option<source::PopularTags>)>,
+    /// A value of `AO3_RATINGS` ("" any) and of `COMPLETION`; one-chapter works only.
     rating: &'static str,
-    complete: bool,
+    complete: &'static str,
+    single_chapter: bool,
+    /// Picked ids of `WARNINGS` and `CATEGORIES`.
+    warnings: Vec<&'static str>,
+    categories: Vec<&'static str>,
+    /// A column of `AO3_SORTS` and a value of `SORT_DIRECTIONS` ("" lets AO3 pick).
     sort: &'static str,
-    /// Phase-5 filters: an AO3 code of `LANGUAGES`, a range of `LENGTHS`, a value of `CROSSOVERS`.
+    direction: &'static str,
+    /// A code of `AO3_LANGUAGES`, a range of `LENGTHS`, a value of `CROSSOVERS`, a range of `UPDATED`.
     language: &'static str,
     length: &'static str,
     crossover: &'static str,
+    updated: &'static str,
+    /// Typed boxes (AO3 alone): title words and authors; ranges that stand in for the chosen length
+    /// and updated; kudos, hits, comments and bookmarks (`POPULARITY` order).
+    title: Entity<TextInput>,
+    creators: Entity<TextInput>,
+    length_typed: Entity<TextInput>,
+    updated_typed: Entity<TextInput>,
+    popularity: [Entity<TextInput>; 4],
+    /// Narrows AO3's list of languages.
+    lang_find: Entity<TextInput>,
+    /// The Popularity section is unfolded (it also opens by itself when one of its boxes is set).
+    popularity_open: bool,
     /// Authors and summary words to hide, comma-separated (remembered between runs).
     hide_authors: Entity<TextInput>,
     hide_words: Entity<TextInput>,
@@ -95,6 +117,11 @@ const TAG_FIELDS: [(TagKind, &str, &str); 5] = [
 ];
 /// Lists mode's fandom picker: one more tag box after `TAG_FIELDS`, kept out of story searches.
 const LIST_FANDOM: usize = TAG_FIELDS.len();
+/// AO3's "Date updated" choices: label and range (see `date_range`).
+const UPDATED: [(&str, &str); 4] = [("Any time", ""), ("Last week", "< 1 week"), ("Last month", "< 1 month"), ("Last year", "< 1 year")];
+const POPULARITY: [&str; 4] = ["Kudos", "Hits", "Comments", "Bookmarks"];
+const NUMBER_HINT: &str = "Use a number or a range, like 1000-5000, >1000 or 1000+.";
+const DATE_HINT: &str = "Use a time, like 2 weeks, < 1 month or > 1 year ago.";
 const HIDE_AUTHORS_SETTING: &str = "search_hide_authors";
 const HIDE_WORDS_SETTING: &str = "search_hide_words";
 /// Pause in typing before asking AO3.
@@ -161,18 +188,20 @@ impl FindState {
                 TagField { kind, label, input, picked: vec![], suggestions: vec![], busy: false, failed: None }
             })
             .collect();
-        let remembered = |hint: &str, key: &str, cx: &mut Context<Fander>| {
-            let saved = lib.setting(key).unwrap_or_default();
-            let input = cx.new(|cx| {
-                let mut i = TextInput::new(hint, cx);
-                i.set_text(saved, cx);
-                i
-            });
+        let boxed = |hint: &str, cx: &mut Context<Fander>| {
+            let input = cx.new(|cx| TextInput::new(hint, cx));
             cx.subscribe(&input, |this, _, _: &Submit, cx| this.submit_find(cx)).detach();
-            // The Filters count and chips follow what is typed.
+            // The Filters count, chips and range errors follow what is typed.
             cx.subscribe(&input, |_, _, _: &Changed, cx| cx.notify()).detach();
             input
         };
+        let remembered = |hint: &str, key: &str, cx: &mut Context<Fander>| {
+            let input = boxed(hint, cx);
+            input.update(cx, |i, cx| i.set_text(lib.setting(key).unwrap_or_default(), cx));
+            input
+        };
+        let lang_find = cx.new(|cx| TextInput::new("Find a language", cx));
+        cx.subscribe(&lang_find, |_, _, _: &Changed, cx| cx.notify()).detach();
         let hide_authors = remembered("Authors to hide, e.g. name1, name2", HIDE_AUTHORS_SETTING, cx);
         let hide_words = remembered("Words that hide a story, e.g. mpreg, reader", HIDE_WORDS_SETTING, cx);
         let saved = lib.setting(SITES_SETTING).unwrap_or_default();
@@ -182,15 +211,28 @@ impl FindState {
             tags,
             popular: None,
             rating: "",
-            complete: false,
+            complete: "",
+            single_chapter: false,
+            warnings: vec![],
+            categories: vec![],
             sort: "_score",
+            direction: "",
             language: "",
             length: "",
             crossover: "",
+            updated: "",
+            title: boxed("Words in the title", cx),
+            creators: boxed("e.g. name1, name2", cx),
+            length_typed: boxed("Or type a word count, e.g. 1000-5000", cx),
+            updated_typed: boxed("Or type a time, e.g. < 2 weeks", cx),
+            popularity: POPULARITY.map(|_| boxed("e.g. 1000+ or 100-500", cx)),
+            lang_find,
+            popularity_open: false,
             hide_authors,
             hide_words,
             more: false,
-            sites: if sites.is_empty() { SearchSite::ALL.to_vec() } else { sites },
+            // AO3 alone until the user picks otherwise.
+            sites: if sites.is_empty() { vec![SearchSite::Ao3] } else { sites },
             query: None,
             round: 0,
             started: Instant::now(),
@@ -249,6 +291,42 @@ impl FindState {
         self.fixed = self.merged.len();
         self.group.clear();
         self.started = Instant::now();
+    }
+}
+
+/// The first range in `q` AO3 couldn't read, as a message naming its box; None when all are fine.
+fn bad_range(q: &Search) -> Option<String> {
+    let numbers = [("Length", &q.length), ("Kudos", &q.kudos), ("Hits", &q.hits), ("Comments", &q.comments), ("Bookmarks", &q.bookmarks)];
+    if let Some((label, _)) = numbers.iter().find(|(_, v)| number_range(v).is_none()) {
+        return Some(format!("{label}: {NUMBER_HINT}"));
+    }
+    date_range(&q.updated).is_none().then(|| format!("Updated: {DATE_HINT}"))
+}
+
+/// A language's name: Wattpad's shorter one for the common languages, else AO3's.
+fn language_name(code: &str) -> &str {
+    let common = LANGUAGES.iter().find(|l| l.1 == code).map(|l| l.0);
+    common.or_else(|| AO3_LANGUAGES.iter().find(|l| l.1 == code).map(|l| l.0)).unwrap_or(code)
+}
+
+/// AO3 languages, other than the common ones shown anyway, whose name has `typed` in it or whose
+/// code is `typed`. shortcut: names are in the language itself, so "Dutch" finds nothing; add
+/// English names to AO3_LANGUAGES if readers ask.
+fn languages_like(typed: &str) -> Vec<(&'static str, &'static str)> {
+    let t = typed.trim().to_lowercase();
+    if t.is_empty() {
+        return vec![];
+    }
+    let found = AO3_LANGUAGES.iter().filter(|(l, c)| !LANGUAGES.iter().any(|x| x.1 == *c) && (l.to_lowercase().contains(&t) || c.to_lowercase() == t));
+    found.take(12).copied().collect()
+}
+
+/// Turns `v` on or off in a list of picked ids.
+fn flip(list: &mut Vec<&'static str>, v: &'static str) {
+    if let Some(i) = list.iter().position(|x| *x == v) {
+        list.remove(i);
+    } else {
+        list.push(v);
     }
 }
 
@@ -457,15 +535,124 @@ impl Fander {
         self.ask_tags(1, cx);
     }
 
-    /// Dev-only (FANDER_DEV_PAGE=find-filters): More filters open and scrolled into view.
+    /// Dev-only (FANDER_DEV_PAGE=find-filters): the filters sheet open. FANDER_DEV_FILTERS, comma-
+    /// separated: "wattpad" (both sites on), "chips" (several filters set, sheet closed), "error" (a
+    /// kudos range AO3 can't read), "fake" (three made-up results), "live" (a live search: kudos 1000+, no warnings, M/M, complete,
+    /// fewest kudos first); FANDER_DEV_SHEET_SCROLL=600 scrolls the sheet down that far.
     #[cfg(debug_assertions)]
     pub(crate) fn dev_filters(&mut self, cx: &mut Context<Self>) {
         self.page = crate::Page::Find;
-        self.find.more = true;
-        self.find.tags[0].picked = vec!["Naruto".into()];
-        self.find.language = "es";
-        self.find.scroll.set_offset(point(px(0.), px(-560.)));
+        let opts = std::env::var("FANDER_DEV_FILTERS").unwrap_or_default();
+        let on = |o: &str| opts.split(',').any(|x| x == o);
+        let f = &mut self.find;
+        f.more = true;
+        f.tags[0].picked = vec!["Naruto".into()];
+        f.language = "es";
+        if on("wattpad") {
+            f.sites = SearchSite::ALL.to_vec();
+        }
+        if on("chips") {
+            f.more = false;
+            (f.rating, f.complete, f.sort, f.direction, f.updated) = ("Teen", "T", "kudos_count", "asc", "< 1 month");
+            (f.warnings, f.categories, f.single_chapter) = (vec!["16"], vec!["23", "22"], true);
+            let kudos = f.popularity[0].clone();
+            kudos.update(cx, |i, cx| i.set_text("1000+", cx));
+            self.find.title.clone().update(cx, |i, cx| i.set_text("Red string", cx));
+        }
+        if on("error") {
+            let kudos = self.find.popularity[0].clone();
+            kudos.update(cx, |i, cx| i.set_text("lots", cx));
+        }
+        if on("fake") {
+            // Three made-up results, to see the page with cards without asking AO3.
+            let f = &mut self.find;
+            let work = |i: usize| {
+                let mut w = StoryInfo::default();
+                (w.title, w.url, w.author, w.site) = (format!("Made-up story {i}"), format!("https://example.org/{i}"), "someone".into(), "Archive of Our Own".into());
+                (w.tags, w.summary, w.words, w.chapters, w.category) = (vec!["Hatake Kakashi/Umino Iruka".into(), "Angst".into(), "Fluff".into()], "A summary that goes on for a while. ".repeat(12), 1000, "1".into(), "M/M".into());
+                (w.fandoms, w.rating, w.status, w.likes, w.reads, w.updated, w.warnings) = (vec!["Naruto".into()], "Teen And Up Audiences".into(), "Complete".into(), 1200, 30000, "2024-02-03".into(), vec!["No Archive Warnings Apply".into()]);
+                w
+            };
+            f.query = Some(Search::default());
+            f.results = vec![SiteResults { site: SearchSite::Ao3, works: (0..3).map(work).collect(), total: 3, page: 1, has_more: false, loading: false, error: None, hidden: 0 }];
+            f.merged = (0..3).map(|i| (SearchSite::Ao3, i)).collect();
+        }
+        if on("live") {
+            let f = &mut self.find;
+            (f.more, f.language, f.complete, f.warnings, f.categories, f.sort, f.direction) = (false, "", "T", vec!["16"], vec!["23"], "kudos_count", "asc");
+            let kudos = f.popularity[0].clone();
+            kudos.update(cx, |i, cx| i.set_text("1000+", cx));
+            self.submit_find(cx);
+        }
+        if let Some(y) = std::env::var("FANDER_DEV_SHEET_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+            self.scroll("find-sheet").set_offset(point(px(0.), px(-y)));
+        }
         cx.notify();
+    }
+
+    /// Everything set on the form and in the filters, AO3-only values included.
+    fn full_query(&self, cx: &App) -> Search {
+        let f = &self.find;
+        let picked = |k: usize| f.tags[k].picked.join(", ");
+        let text = |i: &Entity<TextInput>| i.read(cx).text().trim().to_string();
+        // A typed range stands in for the chosen one.
+        let or = |typed: String, chosen: &str| if typed.is_empty() { chosen.to_string() } else { typed };
+        let [kudos, hits, comments, bookmarks] = f.popularity.each_ref().map(text);
+        Search {
+            words: f.words.read(cx).text(),
+            title: text(&f.title),
+            creators: text(&f.creators),
+            fandom: picked(0),
+            relationship: picked(1),
+            characters: picked(2),
+            tags: picked(3),
+            rating: f.rating.into(),
+            complete: f.complete.into(),
+            single_chapter: f.single_chapter,
+            warnings: f.warnings.iter().map(|s| s.to_string()).collect(),
+            categories: f.categories.iter().map(|s| s.to_string()).collect(),
+            sort: f.sort.into(),
+            sort_direction: f.direction.into(),
+            exclude: picked(4),
+            language: f.language.into(),
+            length: or(text(&f.length_typed), f.length),
+            hits,
+            kudos,
+            comments,
+            bookmarks,
+            updated: or(text(&f.updated_typed), f.updated),
+            crossover: f.crossover.into(),
+            hide_authors: f.hide_authors.read(cx).text(),
+            hide_words: f.hide_words.read(cx).text(),
+        }
+    }
+
+    /// What is sent to the chosen sites (and what the chips and the Filters count show).
+    fn sent_query(&self, cx: &App) -> Search {
+        self.full_query(cx).for_sites(&self.find.sites)
+    }
+
+    /// Clear all: every filter off and every filter box emptied; the search words stay.
+    fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        let f = &mut self.find;
+        for field in f.tags.iter_mut().take(TAG_FIELDS.len()) {
+            field.picked.clear();
+        }
+        (f.rating, f.complete, f.sort, f.direction, f.language, f.length, f.crossover, f.updated) = ("", "", "_score", "", "", "", "", "");
+        f.single_chapter = false;
+        f.warnings.clear();
+        f.categories.clear();
+        let boxes: Vec<_> = [&f.title, &f.creators, &f.length_typed, &f.updated_typed, &f.hide_authors, &f.hide_words].into_iter().chain(&f.popularity).cloned().collect();
+        for input in boxes {
+            input.update(cx, |i, cx| i.set_text("", cx));
+        }
+        {
+            let lib = self.lib.lock().unwrap();
+            let _ = lib.set_setting(HIDE_AUTHORS_SETTING, "");
+            let _ = lib.set_setting(HIDE_WORDS_SETTING, "");
+        }
+        self.load_popular(cx);
+        self.redo_find(cx);
     }
 
     /// Starts a new search on every chosen site at once, or looks up a pasted link.
@@ -486,34 +673,20 @@ impl Fander {
                 return self.notify_user(&msg, Tone::Warn, cx);
             }
         }
-        let f = &mut self.find;
-        let picked = |k: usize| f.tags[k].picked.join(", ");
-        let q = Search {
-            words: f.words.read(cx).text(),
-            fandom: picked(0),
-            relationship: picked(1),
-            characters: picked(2),
-            tags: picked(3),
-            rating: f.rating.into(),
-            complete: if f.complete { "T" } else { "" }.into(),
-            sort: f.sort.into(),
-            exclude: picked(4),
-            language: f.language.into(),
-            length: f.length.into(),
-            crossover: f.crossover.into(),
-            hide_authors: f.hide_authors.read(cx).text(),
-            hide_words: f.hide_words.read(cx).text(),
-            ..Default::default()
-        };
+        let q = self.sent_query(cx);
         {
             let lib = self.lib.lock().unwrap();
             let _ = lib.set_setting(HIDE_AUTHORS_SETTING, &q.hide_authors);
             let _ = lib.set_setting(HIDE_WORDS_SETTING, &q.hide_words);
         }
-        let f = &mut self.find;
-        if q.is_empty() {
-            return self.notify_user("Type some words or paste a link, or pick a fandom, a relationship or a tag.", Tone::Warn, cx);
+        if let Some(msg) = bad_range(&q) {
+            self.find.more = true;
+            return self.notify_user(&msg, Tone::Warn, cx);
         }
+        if q.is_empty() {
+            return self.notify_user("Type some words, or pick a fandom, a tag or another filter first.", Tone::Warn, cx);
+        }
+        let f = &mut self.find;
         f.query = Some(q);
         f.round += 1;
         f.results.clear();
@@ -650,10 +823,8 @@ impl Fander {
             f.group.retain(|(s, _)| *s != site);
         }
         let _ = self.lib.lock().unwrap().set_setting(SITES_SETTING, &names);
-        if on {
-            self.find_on(site, cx);
-        }
-        cx.notify();
+        // What AO3 is sent changes with the sites (AO3-only filters), so every site asks again.
+        self.redo_find(cx);
     }
 
     pub(crate) fn render_find(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -689,13 +860,11 @@ impl Fander {
         };
         let f = &self.find;
         let loading = f.results.iter().any(|r| r.loading);
-        let ratings = std::iter::once(("Any", ""))
-            .chain(RATINGS.map(|r| (r, r)))
-            .map(|(label, id)| (label.into(), f.rating == id, pick(Rc::new(move |f| f.rating = id))))
-            .collect();
         let labeled = |label: &'static str, control: AnyElement| div().flex().flex_col().gap_2().child(group_label(label, &t)).child(control);
         let field = |k: usize, cx: &mut Context<Self>| labeled(TAG_FIELDS[k].1, self.tag_field(k, cx).into_any_element()).flex_1().min_w_0();
 
+        let sent = self.sent_query(cx);
+        let alone = f.sites == [SearchSite::Ao3];
         let active = self.active_filters(cx);
         let count = active.len();
         let filters_chip = div()
@@ -823,7 +992,11 @@ impl Fander {
                             toggle_chip(("find-site", i), short_site(site.name()), f.sites.contains(&site), &t).on_click(cx.listener(move |this, _, _, cx| this.toggle_site(site, cx)))
                         })),
                 )
-                .when(count > 0, |d| d.child(div().flex().flex_wrap().gap_2().children(chips)))
+                .when(count > 0, |d| {
+                    d.child(div().w_full().flex().flex_wrap().items_center().gap_2().children(chips).child(
+                        text_button("find-clear", None, "Clear all", &t).h(px(32.)).on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))),
+                    ))
+                })
             })
             .when(f.sites.contains(&SearchSite::Ao3) && self.ao3_cookie().is_none(), |d| {
                 d.child(
@@ -842,56 +1015,142 @@ impl Fander {
         // still apply at once when there is a search to redo.
         let sheet = f.more.then(|| {
             let sheet_scroll = self.scroll("find-sheet");
-            let choices = |id: &'static str, items: &[(&'static str, &'static str)], on: &'static str, set: fn(&mut FindState, &'static str)| {
+            // One choice of several; `clears` is a typed box the choice replaces.
+            let choices = |id: &'static str, items: &[(&'static str, &'static str)], on: &str, clears: Option<&Entity<TextInput>>, set: fn(&mut FindState, &'static str)| {
                 div().flex().flex_wrap().gap_2().children(items.iter().enumerate().map(|(i, &(label, value))| {
                     let set = pick(Rc::new(move |f| set(f, value)));
-                    toggle_chip((id, i), label, on == value, &t).on_click(move |_, w, cx| set(w, cx))
+                    let clears = clears.cloned();
+                    toggle_chip((id, i), label, on == value, &t).on_click(move |_, w, cx| {
+                        if let Some(input) = &clears {
+                            input.update(cx, |i, cx| i.set_text("", cx));
+                        }
+                        set(w, cx)
+                    })
                 }))
             };
-            let languages: Vec<(&'static str, &'static str)> = std::iter::once(("Any", "")).chain(LANGUAGES.iter().map(|&(l, c, _)| (l, c))).collect();
+            // Any number of ids picked.
+            let several = |id: &'static str, items: &[(&'static str, &'static str)], on: &[String], list: fn(&mut FindState) -> &mut Vec<&'static str>| {
+                div().flex().flex_wrap().gap_2().children(items.iter().enumerate().map(|(i, &(label, value))| {
+                    let set = pick(Rc::new(move |f| flip(list(f), value)));
+                    toggle_chip((id, i), label, on.iter().any(|v| v == value), &t).on_click(move |_, w, cx| set(w, cx))
+                }))
+            };
+            let segments = |id: &'static str, items: &[(&'static str, &'static str)], on: &str, set: fn(&mut FindState, &'static str)| {
+                segmented(id, items.iter().map(|&(label, value)| (label.into(), on == value, pick(Rc::new(move |f| set(f, value))))).collect(), &t)
+            };
+            // A typed range, with what to type instead under it when AO3 couldn't read it.
+            let range_box = |input: &Entity<TextInput>, date: bool| {
+                let text = input.read(cx).text();
+                let bad = if date { date_range(&text).is_none() } else { number_range(&text).is_none() };
+                div().flex().flex_col().gap_1().child(input.clone()).when(bad, |d| d.child(div().text_size(px(13.)).text_color(t.danger).child(if date { DATE_HINT } else { NUMBER_HINT })))
+            };
             let wattpad = f.sites.contains(&SearchSite::Wattpad);
             let note = |text: &'static str| div().text_size(px(13.)).text_color(t.muted).child(text);
             let group = |title: &'static str| div().pt_2().text_size(px(18.)).font_weight(FontWeight::BOLD).child(title);
+
+            let ratings: Vec<(&'static str, &'static str)> = std::iter::once("Any").chain(RATINGS).chain(alone.then_some(AO3_RATINGS[0])).map(|r| (r, if r == "Any" { "" } else { r })).collect();
+            // The common languages first; AO3 alone, the one picked from its full list and a box to find more.
+            let mut languages: Vec<(&'static str, &'static str)> = std::iter::once(("Any", "")).chain(LANGUAGES.iter().map(|&(l, c, _)| (l, c))).collect();
+            if !languages.iter().any(|l| l.1 == sent.language) {
+                languages.extend(AO3_LANGUAGES.iter().copied().filter(|l| l.1 == sent.language));
+            }
+            let lang_typed = f.lang_find.read(cx).text();
+            let lang_found = languages_like(&lang_typed);
+            let language = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(choices("find-lang", &languages, &sent.language, None, |f, v| f.language = v))
+                .when(alone, |d| {
+                    d.child(f.lang_find.clone())
+                        .when(!lang_found.is_empty(), |d| d.child(choices("find-lang-more", &lang_found, &sent.language, None, |f, v| f.language = v)))
+                        .when(lang_found.is_empty() && !lang_typed.trim().is_empty(), |d| d.child(note("AO3 has no language like that.")))
+                })
+                .when(wattpad && sent.language.is_empty(), |d| d.child(note("Wattpad shows English stories unless you pick a language.")));
+            let length = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(choices("find-len", &LENGTHS, &sent.length, Some(&f.length_typed), |f, v| f.length = v))
+                .when(alone, |d| d.child(range_box(&f.length_typed, false)));
+            let updated = div().flex().flex_col().gap_2().child(choices("find-upd", &UPDATED, &sent.updated, Some(&f.updated_typed), |f, v| f.updated = v)).child(range_box(&f.updated_typed, true));
+            // Popularity is rarely used: folded until opened or one of its boxes is set.
+            let pop_set = f.popularity.iter().any(|i| !i.read(cx).text().trim().is_empty());
+            let pop_open = f.popularity_open || pop_set;
+            let pop_head = div()
+                .id("find-pop-fold")
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(group("Popularity").pt_0())
+                .when(!pop_set, |d| {
+                    d.cursor_pointer().child(icon(if pop_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 18., t.muted)).on_click(cx.listener(|this, _, _, cx| {
+                        this.find.popularity_open = !this.find.popularity_open;
+                        cx.notify();
+                    }))
+                });
+            let pop_box = |i: usize| labeled(POPULARITY[i], range_box(&f.popularity[i], false).into_any_element()).flex_1().min_w_0();
+            let popularity = div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .pt_2()
+                .child(pop_head)
+                .when(!pop_open, |d| d.child(note("Kudos, hits, comments and bookmarks.")))
+                .when(pop_open, |d| d.child(div().flex().gap_4().child(pop_box(0)).child(pop_box(1))).child(div().flex().gap_4().child(pop_box(2)).child(pop_box(3))));
+            let sort_on = if sent.sort.is_empty() { "_score" } else { sent.sort.as_str() };
+            let directions: Vec<(&'static str, &'static str)> = std::iter::once(("Default", "")).chain(SORT_DIRECTIONS).collect();
+            let only_ao3 = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .p_4()
+                .rounded(px(16.))
+                .bg(t.surface)
+                .child(div().flex_1().text_size(px(14.)).child("Search only AO3 to use all of its filters."))
+                .child(tonal_button("find-only-ao3", None, "Only AO3", &t).on_click(cx.listener(|this, _, _, cx| this.toggle_site(SearchSite::Wattpad, cx))));
             let body = div()
                 .flex()
                 .flex_col()
                 .gap_5()
                 .px_6()
                 .pb_6()
+                .when(!alone, |d| d.child(only_ao3))
                 .child(group("What to find"))
                 .child(field(0, cx))
                 .child(field(1, cx))
                 .child(field(2, cx))
                 .child(field(3, cx))
+                .when(alone, |d| d.child(labeled("Title", f.title.clone().into_any_element())).child(labeled("Author", f.creators.clone().into_any_element())))
                 .child(group("Narrow down"))
-                .child(labeled("Rating", segmented("find-rating", ratings, &t).into_any_element()))
-                .child(labeled("Sort by", choices("find-sort", &SORTS, f.sort, |f, v| f.sort = v).into_any_element()).when(f.sort != "_score" && wattpad, |d| {
+                .child(labeled("Rating", choices("find-rating", &ratings, &sent.rating, None, |f, v| f.rating = v).into_any_element()))
+                .when(alone, |d| {
+                    d.child(labeled("Warnings", several("find-warn", &WARNINGS, &sent.warnings, |f| &mut f.warnings).into_any_element()))
+                        .child(labeled("Category", several("find-cat", &CATEGORIES, &sent.categories, |f| &mut f.categories).into_any_element()))
+                })
+                .child(labeled("Status", div().flex().child(segments("find-status", &COMPLETION, &sent.complete, |f, v| f.complete = v)).into_any_element()))
+                .when(alone, |d| {
+                    d.child(labeled("Crossovers", choices("find-cross", &CROSSOVERS, &sent.crossover, None, |f, v| f.crossover = v).into_any_element())).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(14.))
+                            .child(switch("find-one-chapter", sent.single_chapter, &t).on_click(cx.listener(|this, _, _, cx| {
+                                this.find.single_chapter = !this.find.single_chapter;
+                                this.redo_find(cx);
+                            })))
+                            .child("One chapter only"),
+                    )
+                })
+                .child(labeled("Length", length.into_any_element()))
+                .child(labeled("Language", language.into_any_element()))
+                .when(alone, |d| d.child(labeled("Updated", updated.into_any_element())).child(popularity))
+                .child(group("Sort by"))
+                .child(div().flex().flex_col().gap_2().child(choices("find-sort", if alone { &AO3_SORTS } else { &SORTS }, sort_on, None, |f, v| f.sort = v)).when(sort_on != "_score" && wattpad, |d| {
                     d.child(note("Wattpad can't sort, so its results are sorted among those loaded."))
                 }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(px(14.))
-                        .child(switch("find-complete", f.complete, &t).on_click(cx.listener(|this, _, _, cx| {
-                            this.find.complete = !this.find.complete;
-                            this.redo_find(cx);
-                        })))
-                        .child("Complete only"),
-                )
-                .child(labeled(
-                    "Language",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(choices("find-lang", &languages, f.language, |f, v| f.language = v))
-                        .when(wattpad && f.language.is_empty(), |d| d.child(note("Wattpad shows English stories unless you pick a language.")))
-                        .into_any_element(),
-                ))
-                .child(labeled("Length", choices("find-len", &LENGTHS, f.length, |f, v| f.length = v).into_any_element()))
-                .when(f.sites.contains(&SearchSite::Ao3), |d| d.child(labeled("Crossovers (AO3 only)", choices("find-cross", &CROSSOVERS, f.crossover, |f, v| f.crossover = v).into_any_element())))
+                .when(alone, |d| d.child(labeled("Direction", div().flex().child(segments("find-dir", &directions, &sent.sort_direction, |f, v| f.direction = v)).into_any_element())))
                 .child(group("Hide"))
                 .child(labeled("Leave out these tags", self.tag_field(4, cx).into_any_element()))
                 .child(labeled("Hide authors", f.hide_authors.clone().into_any_element()))
@@ -920,7 +1179,8 @@ impl Fander {
                         .h(px(64.))
                         .pl_6()
                         .pr_3()
-                        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Filters"))
+                        .child(div().flex_1().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Filters"))
+                        .when(count > 0, |d| d.child(text_button("find-sheet-clear", None, "Clear all", &t).on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx)))))
                         .child(icon_button("find-sheet-x", icon::CLOSE, &t).on_click(cx.listener(|this, _, _, cx| {
                             this.find.more = false;
                             cx.notify();
@@ -965,9 +1225,11 @@ impl Fander {
         };
 
         // Two children, so a search can scroll to the second.
-        let column = || div().flex().flex_col().gap_6().w_full().max_w(px(840.));
+        // A width in pixels (capped by the page): with `w_full`, a long summary below left the form's
+        // width unresolved while it was measured, so its rows of chips counted one chip per line.
+        let column = || div().flex().flex_col().gap_6().w(px(840.)).max_w_full();
         let head = div().child(large_title("Find stories", &t)).child(
-            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search AO3 and Wattpad, or paste a link to any story."),
+            div().mt_1().text_size(px(15.)).text_color(t.muted).child("Search AO3, add Wattpad if you like, or paste a link to any story."),
         );
         div()
             .relative()
@@ -1198,9 +1460,10 @@ impl Fander {
         )
     }
 
-    /// Every filter that is on, as (chip text, how to turn it off): shown under the Filters chip.
+    /// Every filter sent, as (chip text, how to turn it off): shown under the Filters chip.
     fn active_filters(&self, cx: &App) -> Vec<(String, Off)> {
         let f = &self.find;
+        let q = self.sent_query(cx);
         let named = |items: &[(&'static str, &'static str)], v: &str| items.iter().find(|i| i.1 == v).map_or(v.to_string(), |i| i.0.to_string());
         let set = |change: fn(&mut FindState)| -> Off {
             Rc::new(move |this: &mut Fander, cx: &mut Context<Fander>| {
@@ -1208,6 +1471,16 @@ impl Fander {
                 this.redo_find(cx);
             })
         };
+        // Empties a box (and with `also`, the choice it stands in for).
+        let clear = |input: &Entity<TextInput>, also: fn(&mut FindState)| -> Off {
+            let input = input.clone();
+            Rc::new(move |this: &mut Fander, cx: &mut Context<Fander>| {
+                input.update(cx, |i, cx| i.set_text("", cx));
+                also(&mut this.find);
+                this.redo_find(cx);
+            })
+        };
+        let typed = |input: &Entity<TextInput>| !input.read(cx).text().trim().is_empty();
         let mut out: Vec<(String, Off)> = vec![];
         for (k, field) in f.tags.iter().enumerate().take(TAG_FIELDS.len()) {
             for name in &field.picked {
@@ -1215,24 +1488,58 @@ impl Fander {
                 out.push((if k == 4 { format!("Without {name}") } else { name.clone() }, Rc::new(move |this, cx| this.unpick_tag(k, &n, cx))));
             }
         }
-        if !f.rating.is_empty() {
-            out.push((f.rating.to_string(), set(|f| f.rating = "")));
+        if !q.title.is_empty() {
+            out.push((format!("Title: {}", q.title), clear(&f.title, |_| ())));
         }
-        if f.sort != "_score" {
-            out.push((format!("Sort: {}", named(&SORTS, f.sort)), set(|f| f.sort = "_score")));
+        if !q.creators.is_empty() {
+            out.push((format!("Author: {}", q.creators), clear(&f.creators, |_| ())));
         }
-        if f.complete {
-            out.push(("Complete only".into(), set(|f| f.complete = false)));
+        if !q.rating.is_empty() {
+            out.push((q.rating.clone(), set(|f| f.rating = "")));
         }
-        if !f.language.is_empty() {
-            let languages: Vec<(&'static str, &'static str)> = LANGUAGES.iter().map(|&(l, c, _)| (l, c)).collect();
-            out.push((named(&languages, f.language), set(|f| f.language = "")));
+        for (label, id) in WARNINGS.into_iter().filter(|w| q.warnings.iter().any(|x| x == w.1)) {
+            out.push((label.into(), Rc::new(move |this, cx| {
+                this.find.warnings.retain(|w| *w != id);
+                this.redo_find(cx);
+            })));
         }
-        if !f.length.is_empty() {
-            out.push((named(&LENGTHS, f.length), set(|f| f.length = "")));
+        for (label, id) in CATEGORIES.into_iter().filter(|c| q.categories.iter().any(|x| x == c.1)) {
+            out.push((label.into(), Rc::new(move |this, cx| {
+                this.find.categories.retain(|c| *c != id);
+                this.redo_find(cx);
+            })));
         }
-        if !f.crossover.is_empty() {
-            out.push((format!("Crossovers: {}", named(&CROSSOVERS, f.crossover).to_lowercase()), set(|f| f.crossover = "")));
+        if !q.complete.is_empty() {
+            out.push((named(&COMPLETION, &q.complete), set(|f| f.complete = "")));
+        }
+        if !q.crossover.is_empty() {
+            out.push((format!("Crossovers: {}", named(&CROSSOVERS, &q.crossover).to_lowercase()), set(|f| f.crossover = "")));
+        }
+        if q.single_chapter {
+            out.push(("One chapter only".into(), set(|f| f.single_chapter = false)));
+        }
+        if !q.length.is_empty() {
+            let label = if typed(&f.length_typed) { format!("{} words", q.length) } else { named(&LENGTHS, &q.length) };
+            out.push((label, clear(&f.length_typed, |f| f.length = "")));
+        }
+        if !q.language.is_empty() {
+            out.push((language_name(&q.language).to_string(), set(|f| f.language = "")));
+        }
+        if !q.updated.is_empty() {
+            let label = if typed(&f.updated_typed) { format!("Updated {}", q.updated) } else { format!("Updated {}", named(&UPDATED, &q.updated).to_lowercase()) };
+            out.push((label, clear(&f.updated_typed, |f| f.updated = "")));
+        }
+        for (i, value) in [&q.kudos, &q.hits, &q.comments, &q.bookmarks].into_iter().enumerate() {
+            if !value.is_empty() {
+                out.push((format!("{} {value}", POPULARITY[i]), clear(&f.popularity[i], |_| ())));
+            }
+        }
+        if !q.sort.is_empty() && q.sort != "_score" {
+            let sorts: &[(&str, &str)] = if f.sites == [SearchSite::Ao3] { &AO3_SORTS } else { &SORTS };
+            out.push((format!("Sort: {}", named(sorts, &q.sort)), set(|f| f.sort = "_score")));
+        }
+        if !q.sort_direction.is_empty() {
+            out.push((named(&SORT_DIRECTIONS, &q.sort_direction), set(|f| f.direction = "")));
         }
         for (label, input, key) in [("Hiding authors", &f.hide_authors, HIDE_AUTHORS_SETTING), ("Hiding words", &f.hide_words, HIDE_WORDS_SETTING)] {
             let text = input.read(cx).text();
@@ -1298,6 +1605,11 @@ impl Fander {
                         )
                         .child(author)
                         .when(!w.fandoms.is_empty(), |d| d.child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(w.fandoms.join(", "))))
+                        // AO3's category and warnings, one quiet line.
+                        .when(!w.category.is_empty() || !w.warnings.is_empty(), |d| {
+                            let parts: Vec<&str> = std::iter::once(w.category.as_str()).chain(w.warnings.iter().map(String::as_str)).filter(|p| !p.is_empty()).collect();
+                            d.child(div().text_size(px(13.)).text_color(t.muted).truncate().child(parts.join(" · ")))
+                        })
                         .child(div().flex().flex_wrap().gap_2().mt_2().children(badges(&m, &t))),
                 ),
             )
@@ -1555,6 +1867,31 @@ mod tests {
         assert_eq!(author_site("Archive of Our Own", "Stand_of_Fish"), Some(SearchSite::Ao3));
         assert_eq!(author_site("Archive of Our Own", "Anonymous"), None);
         assert_eq!(author_site("fanfiction.net", "someone"), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn filter_helpers() {
+        // A range AO3 couldn't read blocks the search, naming its box; ranges and times it reads don't.
+        let ok = Search { kudos: "1000+".into(), length: "5k-20k".into(), updated: "< 2 weeks".into(), ..Default::default() };
+        assert_eq!(bad_range(&ok), None);
+        assert_eq!(bad_range(&Search { hits: "lots".into(), ..Default::default() }), Some(format!("Hits: {NUMBER_HINT}")));
+        assert_eq!(bad_range(&Search { updated: "recently".into(), ..Default::default() }), Some(format!("Updated: {DATE_HINT}")));
+        assert!(UPDATED.iter().all(|u| date_range(u.1).is_some()), "AO3 reads the presets");
+        // Typed lengths aren't sent with Wattpad on; presets are.
+        let typed = Search { length: "5000-20000".into(), ..Default::default() };
+        assert_eq!(typed.for_sites(&SearchSite::ALL).length, "");
+        assert_eq!(Search { length: "<10000".into(), ..Default::default() }.for_sites(&SearchSite::ALL).length, "<10000");
+        // Languages: the common names first, AO3's list searched by name or code.
+        assert!(LANGUAGES.iter().all(|l| AO3_LANGUAGES.iter().any(|a| a.1 == l.1)), "every common language is one of AO3's");
+        assert_eq!((language_name("es"), language_name("afr"), language_name("??")), ("Español", "Afrikaans", "??"));
+        assert_eq!(languages_like("afri"), vec![("Afrikaans", "afr")]);
+        assert_eq!(languages_like("AFR"), vec![("Afrikaans", "afr")]);
+        assert!(languages_like("Español").is_empty(), "common ones are shown anyway");
+        assert!(languages_like(" ").is_empty());
+        let mut picked = vec!["16"];
+        flip(&mut picked, "14");
+        flip(&mut picked, "16");
+        assert_eq!(picked, ["14"]);
     }
 
     #[::core::prelude::v1::test]
