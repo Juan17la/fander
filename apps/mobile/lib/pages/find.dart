@@ -132,8 +132,9 @@ class FindPageState extends State<FindPage> {
       _fixed = _merged.length;
       start = from;
     }
-    // Sorted by a number: the new answers among themselves (only AO3 sorts on its side).
-    if (_query?.sort case final sort? when _sortKey(r.works[0], sort) != null) {
+    // Sorted by a number: the new answers among themselves (only AO3 sorts on its side, in
+    // orders a blurb can't redo, so AO3 alone keeps its own).
+    if (_query?.sort case final sort? when _results.length > 1 && _sortKey(r.works[0], sort) != null) {
       final tail = _merged.sublist(start)..sort((a, b) => _sortKey(b.$1.works[b.$2], sort)!.compareTo(_sortKey(a.$1.works[a.$2], sort)!));
       _merged.replaceRange(start, _merged.length, tail);
     }
@@ -304,8 +305,10 @@ class FindPageState extends State<FindPage> {
       _link = null;
       _query = SearchQuery(
           words: _words.text, fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
-          rating: _rating, completeOnly: _complete, sort: _sort,
-          exclude: picked(4), language: _language, length: _length, crossover: _crossover, hideAuthors: _hideAuthors.text, hideWords: _hideWords.text);
+          rating: _rating, complete: _complete ? 'T' : '', sort: _sort,
+          exclude: picked(4), language: _language, length: _length, crossover: _crossover, hideAuthors: _hideAuthors.text, hideWords: _hideWords.text,
+          title: '', creators: '', singleChapter: false, warnings: const [], categories: const [], sortDirection: '',
+          hits: '', kudos: '', comments: '', bookmarks: '', updated: '');
       setSetting(key: _hideAuthorsSetting, value: _hideAuthors.text);
       setSetting(key: _hideWordsSetting, value: _hideWords.text);
       _results = [for (final s in _sites) if (_chosen.contains(s.name)) _SiteResults(s)];
