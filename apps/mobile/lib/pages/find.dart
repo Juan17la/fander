@@ -602,6 +602,7 @@ class FindPageState extends State<FindPage> {
           hintMaxLines: 2, // the example is the useful part; large text would cut it off
           errorText: error,
           errorMaxLines: 3,
+          errorStyle: TextStyle(color: Palette.of(context).danger), // red on the sheet, as on desktop
           prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: Palette.of(context).muted)),
           suffixIcon: suffix,
         ),
@@ -930,7 +931,7 @@ class FindPageState extends State<FindPage> {
                   if (problem != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: Text(problem, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
+                      child: Text(problem, style: TextStyle(fontSize: 14, color: t.danger)),
                     ),
                   SafeArea(
                     top: false,
