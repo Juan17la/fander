@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'details.dart';
 
 class Ao3AccountPage extends StatefulWidget {
   const Ao3AccountPage({super.key});
@@ -50,6 +51,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
     try {
       final user = await logInAo3(login: login, password: password);
       _password.clear();
+      forgetAo3Session();
       if (!mounted) return;
       AppScope.of(context).setAo3(true, user);
       _done('Logged in to AO3 as $user.');
@@ -62,6 +64,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
 
   Future<void> _logOut() async {
     await logOutAo3();
+    forgetAo3Session();
     if (!mounted) return;
     AppScope.of(context).setAo3(false);
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Logged out of AO3.')));
@@ -75,6 +78,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
     await setSetting(key: 'ao3_cookie', value: cookie);
     // A pasted session belongs to no name Fander knows.
     await setSetting(key: 'ao3_user', value: '');
+    forgetAo3Session();
     if (!mounted) return;
     AppScope.of(context).setAo3(true);
     _cookie.clear();

@@ -5,10 +5,12 @@ import 'dart:typed_data';
 
 import 'package:fander/app_state.dart';
 import 'package:fander/main.dart';
+import 'package:fander/pages/ao3_account.dart';
 import 'package:fander/pages/details.dart';
 import 'package:fander/pages/library.dart';
 import 'package:fander/pages/list.dart';
 import 'package:fander/pages/lists.dart';
+import 'package:fander/pages/reader_sheets.dart';
 import 'package:fander/src/rust/api/fander.dart';
 import 'package:fander/src/rust/frb_generated.dart';
 import 'package:fander/theme.dart';
@@ -60,6 +62,12 @@ class FakeApi extends ListsApi {
 class _Bridge implements RustLibApi {
   @override
   CoverArtView crateApiFanderCoverArt({required String fandom, required String title}) => const CoverArtView(svg: '', hue: 200, shade: 0);
+
+  @override
+  Future<void> crateApiFanderLogOutAo3() async {}
+
+  @override
+  Future<void> crateApiFanderSetSetting({required String key, required String value}) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -235,5 +243,33 @@ void main() {
     await tester.pump();
     expect(find.text('Mark for later'), findsOneWidget);
     markedLater.clear();
+  });
+
+  testWidgets('logging out, or pasting a session, forgets what the last account did', (tester) async {
+    listsApi = FakeApi();
+    final s = state()..setAo3(true, 'tester');
+    final url = work(1).url;
+    markedLater[url] = true;
+    subscribedTo[url] = true;
+    kudosLeft.add(url);
+    bookmarked.add(url);
+    await pump(tester, s, const Ao3AccountPage());
+    await tester.tap(find.text('Log out'));
+    await tester.pumpAndSettle();
+    expect([markedLater, subscribedTo, kudosLeft, bookmarked].every((m) => (m as dynamic).isEmpty), isTrue);
+    await pump(tester, s, ResultDetailsPage(result: work(1)));
+    expect(find.text('Mark for later'), findsOneWidget);
+
+    markedLater[url] = true;
+    tester.view.physicalSize = const Size(1080, 4800); // the whole log-in page, pasted session included
+    addTearDown(tester.view.reset);
+    await pump(tester, s, const Ao3AccountPage(key: ValueKey('again')));
+    await tester.tap(find.text('Trouble logging in?'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'abc');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(markedLater, isEmpty);
+    expect((s.ao3, s.ao3User), (true, ''));
   });
 }
