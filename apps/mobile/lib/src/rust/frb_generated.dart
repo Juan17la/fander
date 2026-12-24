@@ -3627,12 +3627,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ListLink dco_decode_list_link(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ListLink(
       url: dco_decode_String(arr[0]),
       site: dco_decode_String(arr[1]),
       kind: dco_decode_String(arr[2]),
+      author: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -4517,7 +4518,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_url = sse_decode_String(deserializer);
     var var_site = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
-    return ListLink(url: var_url, site: var_site, kind: var_kind);
+    var var_author = sse_decode_opt_String(deserializer);
+    return ListLink(
+      url: var_url,
+      site: var_site,
+      kind: var_kind,
+      author: var_author,
+    );
   }
 
   @protected
@@ -5501,6 +5508,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.url, serializer);
     sse_encode_String(self.site, serializer);
     sse_encode_String(self.kind, serializer);
+    sse_encode_opt_String(self.author, serializer);
   }
 
   @protected

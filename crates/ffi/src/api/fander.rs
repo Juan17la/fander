@@ -476,13 +476,23 @@ pub struct ListLink {
     pub url: String,
     pub site: String,
     pub kind: String,
+    /// For kind "Author": the author's name as a work shows it, to open their author page.
+    pub author: Option<String>,
+}
+
+fn link_of(l: &source::ListRef) -> ListLink {
+    let author = match l {
+        source::ListRef::Author(name) => Some(name.clone()),
+        _ => None,
+    };
+    ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into(), author }
 }
 
 /// The list in what was typed or pasted, if it is a list link (else None: a story link or a search).
 #[frb(sync)]
 pub fn as_list(text: String) -> Option<ListLink> {
     let l = source::ListRef::parse(&source::as_link(&text)?)?;
-    Some(ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+    Some(link_of(&l))
 }
 
 pub struct ListResults {
@@ -498,10 +508,12 @@ pub struct ListResults {
 
 /// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own
 /// order. The user's own lists (and bookmarks while logged in) are always asked fresh, so asking
-/// again refreshes them; an expired log-in is an error saying to log in again.
+/// again refreshes them; an expired log-in is an error saying to log in again on the user's own
+/// lists (their Bookmarks too), while others' bookmarks show what AO3 shows everyone.
 pub fn list_works(url: String, page: u32) -> Result<ListResults> {
     let list = source::ListRef::parse(&url).context("not a list link")?;
-    let p = source::list_works(&list, page, ao3_cookie().as_deref())?;
+    let user = with_lib(|lib| Ok(lib.setting("ao3_user"))).ok().flatten();
+    let p = source::list_works(&list, page, ao3_cookie().as_deref(), user.as_deref())?;
     Ok(ListResults { name: p.name, owner: p.owner, works: p.page.works.iter().map(preview_of).collect(), total: p.page.total as i64, has_more: p.page.has_more, subscribed: p.subscribed })
 }
 
@@ -516,7 +528,7 @@ pub fn my_ao3_lists() -> Vec<ListLink> {
     use source::ListRef::*;
     [Bookmarks(user.clone()), MarkedForLater(user.clone()), History(user.clone()), Subscriptions(user)]
         .into_iter()
-        .map(|l| ListLink { url: l.url(), site: l.site().name().into(), kind: l.kind().into() })
+        .map(|l| link_of(&l))
         .collect()
 }
 

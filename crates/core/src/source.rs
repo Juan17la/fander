@@ -669,7 +669,7 @@ impl Ao3Session {
         let page = scraper::Html::parse_document(&resp.body_mut().read_to_string()?);
         let logged_in = page.select(&scraper::Selector::parse("body.logged-in").unwrap()).next().is_some();
         if status != 200 || !logged_in {
-            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that work (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
+            bail!("{}", if logged_in || status == 404 { format!("AO3 couldn't open that page (HTTP {status}).") } else { "Your AO3 log-in has expired. Log in again in Settings.".into() });
         }
         let token = page.select(&scraper::Selector::parse("meta[name=csrf-token]").unwrap()).next().and_then(|m| m.value().attr("content")).map(String::from);
         Ok((token.ok_or_else(|| anyhow!("AO3's pages have changed; Fander can't post there for now."))?, page))
@@ -784,178 +784,179 @@ pub const LANGUAGES: [(&str, &str, u32); 14] = [
     ("Korean", "ko", 10),
 ];
 
-/// Every language AO3 has, as its search form lists them: label and AO3 code (AO3 only; `LANGUAGES`
-/// are the ones Wattpad has too). Labels are in the language itself; some scripts need fonts a
+/// Every language AO3 has, in its search form's order: label and AO3 code (AO3 only; `LANGUAGES`
+/// are the ones Wattpad has too). Labels are AO3's, in the language itself, followed by the English
+/// name when that differs, so a search for "Dutch" finds "Nederlands"; some scripts need fonts a
 /// desktop may lack.
 pub const AO3_LANGUAGES: [(&str, &str); 168] = [
-    ("af Soomaali", "so"),
+    ("af Soomaali (Somali)", "so"),
     ("Afrikaans", "afr"),
-    ("𒀝𒅗𒁺𒌑", "akk"),
-    ("العربية", "ar"),
+    ("𒀝𒅗𒁺𒌑 (Akkadian)", "akk"),
+    ("العربية (Arabic)", "ar"),
     ("American Sign Language", "ase"),
-    ("𓂋𓏺𓈖 𓆎𓅓𓏏𓊖", "egy"),
-    ("Ἑλληνικὴ φωνή", "grc"),
-    ("Anishinaabemowin", "oji"),
-    ("ܐܪܡܝܐ | ארמיא", "arc"),
-    ("հայերեն", "hy"),
+    ("𓂋𓏺𓈖 𓆎𓅓𓏏𓊖 (Ancient Egyptian)", "egy"),
+    ("Ἑλληνικὴ φωνή (Ancient Greek)", "grc"),
+    ("Anishinaabemowin (Ojibwe)", "oji"),
+    ("ܐܪܡܝܐ | ארמיא (Aramaic)", "arc"),
+    ("հայերեն (Armenian)", "hy"),
     ("asturianu", "ast"),
-    ("Aynu itak | アイヌ イタㇰ", "ain"),
-    ("Azərbaycan dili | آذربایجان دیلی", "azj"),
-    ("Bahasa Indonesia", "id"),
+    ("Aynu itak | アイヌ イタㇰ (Ainu)", "ain"),
+    ("Azərbaycan dili | آذربایجان دیلی (Azerbaijani)", "azj"),
+    ("Bahasa Indonesia (Indonesian)", "id"),
     ("Bahasa Malaysia", "ms"),
-    ("Български", "bg"),
-    ("বাংলা", "bn"),
-    ("Basa Jawa", "jv"),
-    ("ᮘᮞ ᮞᮥᮔ᮪ᮓ | Basa Sunda", "sun"),
-    ("Башҡорт теле", "ba"),
-    ("беларуская", "be"),
-    ("Boarisch", "bar"),
-    ("Bosanski", "bos"),
-    ("Brezhoneg", "br"),
+    ("Български (Bulgarian)", "bg"),
+    ("বাংলা (Bengali)", "bn"),
+    ("Basa Jawa (Javanese)", "jv"),
+    ("ᮘᮞ ᮞᮥᮔ᮪ᮓ | Basa Sunda (Sundanese)", "sun"),
+    ("Башҡорт теле (Bashkir)", "ba"),
+    ("беларуская (Belarusian)", "be"),
+    ("Boarisch (Bavarian)", "bar"),
+    ("Bosanski (Bosnian)", "bos"),
+    ("Brezhoneg (Breton)", "br"),
     ("British Sign Language", "bfi"),
-    ("Буряад хэлэн | ᠪᠤᠷᠢᠶᠠᠳ ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ", "bua"),
-    ("Català", "ca"),
+    ("Буряад хэлэн | ᠪᠤᠷᠢᠶᠠᠳ ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ (Buryat)", "bua"),
+    ("Català (Catalan)", "ca"),
     ("Cebuano", "ceb"),
-    ("Čeština", "cs"),
+    ("Čeština (Czech)", "cs"),
     ("Chinuk Wawa", "chn"),
-    ("Чӑваш чӗлхи", "chv"),
-    ("Creolese", "gyn"),
-    ("Cymraeg", "cy"),
-    ("Dansk", "da"),
-    ("Deutsch", "de"),
-    ("ދިވެހި", "div"),
-    ("eesti keel", "et"),
-    ("Ελληνικά", "el"),
-    ("𒅴𒂠", "sux"),
-    ("Eald Englisċ", "ang"),
+    ("Чӑваш чӗлхи (Chuvash)", "chv"),
+    ("Creolese (Guyanese Creole)", "gyn"),
+    ("Cymraeg (Welsh)", "cy"),
+    ("Dansk (Danish)", "da"),
+    ("Deutsch (German)", "de"),
+    ("ދިވެހި (Dhivehi)", "div"),
+    ("eesti keel (Estonian)", "et"),
+    ("Ελληνικά (Greek)", "el"),
+    ("𒅴𒂠 (Sumerian)", "sux"),
+    ("Eald Englisċ (Old English)", "ang"),
     ("English", "en"),
-    ("Español", "es"),
+    ("Español (Spanish)", "es"),
     ("Esperanto", "eo"),
-    ("Euskara", "eu"),
-    ("فارسی", "fa"),
+    ("Euskara (Basque)", "eu"),
+    ("فارسی (Persian)", "fa"),
     ("Filipino", "fil"),
     ("Finuʼ Chamorro", "cha"),
-    ("Vlaams Nederlands", "nld"),
-    ("Français", "fr"),
-    ("Friisk", "frr"),
-    ("Frysk", "fry"),
-    ("Furlan", "fur"),
-    ("Gaeilge", "ga"),
-    ("Gàidhlig", "gd"),
-    ("Galego", "gl"),
-    ("𐌲𐌿𐍄𐌹𐍃𐌺𐌰", "got"),
+    ("Vlaams Nederlands (Flemish)", "nld"),
+    ("Français (French)", "fr"),
+    ("Friisk (North Frisian)", "frr"),
+    ("Frysk (West Frisian)", "fry"),
+    ("Furlan (Friulian)", "fur"),
+    ("Gaeilge (Irish)", "ga"),
+    ("Gàidhlig (Scottish Gaelic)", "gd"),
+    ("Galego (Galician)", "gl"),
+    ("𐌲𐌿𐍄𐌹𐍃𐌺𐌰 (Gothic)", "got"),
     ("Korean", "ko"),
     ("Hausa | هَرْشَن هَوْسَ", "hau"),
-    ("हिन्दी", "hi"),
-    ("Hmoob dawb", "mww"),
-    ("Hrvatski", "hr"),
-    ("ʻŌlelo Hawaiʻi", "haw"),
+    ("हिन्दी (Hindi)", "hi"),
+    ("Hmoob dawb (White Hmong)", "mww"),
+    ("Hrvatski (Croatian)", "hr"),
+    ("ʻŌlelo Hawaiʻi (Hawaiian)", "haw"),
     ("Interlingua", "ia"),
     ("isiZulu", "zu"),
-    ("Íslenska", "is"),
+    ("Íslenska (Icelandic)", "is"),
     ("Italiano", "it"),
-    ("עברית", "he"),
-    ("Kalaallisut", "kal"),
-    ("Хальмг Өөрдин келн", "xal"),
-    ("Kanienʼkéha", "moh"),
-    ("ಕನ್ನಡ", "kan"),
-    ("ქართული", "kat"),
-    ("Kernewek", "cor"),
-    ("ភាសាខ្មែរ", "khm"),
+    ("עברית (Hebrew)", "he"),
+    ("Kalaallisut (Greenlandic)", "kal"),
+    ("Хальмг Өөрдин келн (Kalmyk)", "xal"),
+    ("Kanienʼkéha (Mohawk)", "moh"),
+    ("ಕನ್ನಡ (Kannada)", "kan"),
+    ("ქართული (Georgian)", "kat"),
+    ("Kernewek (Cornish)", "cor"),
+    ("ភាសាខ្មែរ (Khmer)", "khm"),
     ("Khuzdul", "qkz"),
     ("Kiswahili", "sw"),
-    ("kreyòl ayisyen", "ht"),
-    ("Kurdî | کوردی", "ku"),
-    ("Кыргызча", "kir"),
+    ("kreyòl ayisyen (Haitian Creole)", "ht"),
+    ("Kurdî | کوردی (Kurdish)", "ku"),
+    ("Кыргызча (Kyrgyz)", "kir"),
     ("Ladino / לאדינו", "lad"),
-    ("Langue des signes québécoise", "fcs"),
-    ("Latviešu valoda", "lv"),
-    ("Lëtzebuergesch", "lb"),
-    ("Lietuvių kalba", "lt"),
+    ("Langue des signes québécoise (Quebec Sign Language)", "fcs"),
+    ("Latviešu valoda (Latvian)", "lv"),
+    ("Lëtzebuergesch (Luxembourgish)", "lb"),
+    ("Lietuvių kalba (Lithuanian)", "lt"),
     ("Lingua latina", "la"),
-    ("Magyar", "hu"),
-    ("македонски", "mk"),
-    ("മലയാളം", "ml"),
-    ("Malti", "mt"),
-    ("ᠮᠠᠨᠵᡠ ᡤᡳᠰᡠᠨ", "mnc"),
+    ("Magyar (Hungarian)", "hu"),
+    ("македонски (Macedonian)", "mk"),
+    ("മലയാളം (Malayalam)", "ml"),
+    ("Malti (Maltese)", "mt"),
+    ("ᠮᠠᠨᠵᡠ ᡤᡳᠰᡠᠨ (Manchu)", "mnc"),
     ("Mando'a", "qmd"),
-    ("मराठी", "mr"),
+    ("मराठी (Marathi)", "mr"),
     ("Mi'kmaq", "mic"),
-    ("Middel Englisch", "enm"),
-    ("Mikisúkî", "mik"),
-    ("Moob leeg", "hnj"),
-    ("ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ᠌ | Монгол Кирилл үсэг", "mon"),
-    ("မြန်မာဘာသာ", "my"),
-    ("Lìʼfya leNaʼvi", "qnv"),
-    ("Nāhuatl", "nah"),
-    ("Nawat", "ppl"),
-    ("Nederlands", "nl"),
-    ("日本語", "ja"),
-    ("Norsk", "no"),
-    ("Нохчийн мотт", "ce"),
-    ("O’odham Ñiok", "ood"),
-    ("لسان عثمانى", "ota"),
-    ("پښتو", "ps"),
-    ("Pennsilfaanisch Deitsch", "pdc"),
-    ("Plattdüütsch", "nds"),
-    ("Polski", "pl"),
-    ("Português brasileiro", "ptBR"),
-    ("Português europeu", "ptPT"),
-    ("Pulaar", "fuc"),
-    ("ਪੰਜਾਬੀ", "pa"),
-    ("qazaqşa | қазақша", "kaz"),
+    ("Middel Englisch (Middle English)", "enm"),
+    ("Mikisúkî (Mikasuki)", "mik"),
+    ("Moob leeg (Green Hmong)", "hnj"),
+    ("ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ᠌ | Монгол Кирилл үсэг (Mongolian)", "mon"),
+    ("မြန်မာဘာသာ (Burmese)", "my"),
+    ("Lìʼfya leNaʼvi (Na'vi)", "qnv"),
+    ("Nāhuatl (Nahuatl)", "nah"),
+    ("Nawat (Pipil)", "ppl"),
+    ("Nederlands (Dutch)", "nl"),
+    ("日本語 (Japanese)", "ja"),
+    ("Norsk (Norwegian)", "no"),
+    ("Нохчийн мотт (Chechen)", "ce"),
+    ("O’odham Ñiok (O'odham)", "ood"),
+    ("لسان عثمانى (Ottoman Turkish)", "ota"),
+    ("پښتو (Pashto)", "ps"),
+    ("Pennsilfaanisch Deitsch (Pennsylvania Dutch)", "pdc"),
+    ("Plattdüütsch (Low German)", "nds"),
+    ("Polski (Polish)", "pl"),
+    ("Português brasileiro (Brazilian Portuguese)", "ptBR"),
+    ("Português europeu (European Portuguese)", "ptPT"),
+    ("Pulaar (Fula)", "fuc"),
+    ("ਪੰਜਾਬੀ (Punjabi)", "pa"),
+    ("qazaqşa | қазақша (Kazakh)", "kaz"),
     ("Quenya", "qya"),
-    ("Română", "ro"),
+    ("Română (Romanian)", "ro"),
     ("RRomani Ćhib", "rom"),
-    ("Русский", "ru"),
+    ("Русский (Russian)", "ru"),
     ("Sámi", "smi"),
-    ("саха тыла", "sah"),
+    ("саха тыла (Yakut)", "sah"),
     ("Scots", "sco"),
-    ("Shqip", "sq"),
+    ("Shqip (Albanian)", "sq"),
     ("Sindarin", "sjn"),
-    ("සිංහල", "si"),
-    ("Slovenčina", "sk"),
-    ("Slovenščina", "slv"),
-    ("Slověnьskъ Językъ", "sla"),
-    ("Sprēkō Þiudiskō", "gem"),
-    ("Српски", "sr"),
-    ("suomi", "fi"),
-    ("Svenska", "sv"),
-    ("தமிழ்", "ta"),
-    ("te reo Māori", "mri"),
-    ("తెలుగు", "tel"),
-    ("ትግርኛ", "tir"),
-    ("ไทย", "th"),
+    ("සිංහල (Sinhala)", "si"),
+    ("Slovenčina (Slovak)", "sk"),
+    ("Slovenščina (Slovenian)", "slv"),
+    ("Slověnьskъ Językъ (Old Church Slavonic)", "sla"),
+    ("Sprēkō Þiudiskō (Proto-Germanic)", "gem"),
+    ("Српски (Serbian)", "sr"),
+    ("suomi (Finnish)", "fi"),
+    ("Svenska (Swedish)", "sv"),
+    ("தமிழ் (Tamil)", "ta"),
+    ("te reo Māori (Maori)", "mri"),
+    ("తెలుగు (Telugu)", "tel"),
+    ("ትግርኛ (Tigrinya)", "tir"),
+    ("ไทย (Thai)", "th"),
     ("Thermian", "tqx"),
-    ("བོད་སྐད་", "bod"),
-    ("Tiếng Việt", "vi"),
-    ("ϯⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "cop"),
-    ("tlhIngan-Hol", "tlh"),
+    ("བོད་སྐད་ (Tibetan)", "bod"),
+    ("Tiếng Việt (Vietnamese)", "vi"),
+    ("ϯⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ (Coptic)", "cop"),
+    ("tlhIngan-Hol (Klingon)", "tlh"),
     ("Tok Pisin", "tpi"),
     ("toki pona", "tok"),
     ("Trinidadian Creole", "trf"),
-    ("τσακώνικα", "tsd"),
-    ("ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ", "chr"),
-    ("Türkçe", "tr"),
-    ("Українська", "uk"),
-    ("Unangam Tunuu", "ale"),
+    ("τσακώνικα (Tsakonian)", "tsd"),
+    ("ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ (Cherokee)", "chr"),
+    ("Türkçe (Turkish)", "tr"),
+    ("Українська (Ukrainian)", "uk"),
+    ("Unangam Tunuu (Aleut)", "ale"),
     ("Uncategorized Constructed Languages", "qlq"),
-    ("اُردُو", "urd"),
-    ("ئۇيغۇر تىلى", "uig"),
-    ("O'zbekcha", "uzb"),
+    ("اُردُو (Urdu)", "urd"),
+    ("ئۇيغۇر تىلى (Uyghur)", "uig"),
+    ("O'zbekcha (Uzbek)", "uzb"),
     ("Volapük", "vol"),
-    ("Walon", "wln"),
-    ("יידיש", "yi"),
-    ("maayaʼ tʼàan", "yua"),
-    ("къырымтатар тили | qırımtatar tili", "crh"),
-    ("татар теле", "tat"),
-    ("Эрзянь кель", "myv"),
-    ("አማርኛ", "amh"),
-    ("中文-吴语", "wuu"),
-    ("中文-客家话", "hak"),
-    ("中文-广东话 粵語", "yue"),
-    ("中文-普通话 國語", "zh"),
-    ("中文-闽南话 臺語", "nan"),
+    ("Walon (Walloon)", "wln"),
+    ("יידיש (Yiddish)", "yi"),
+    ("maayaʼ tʼàan (Yucatec Maya)", "yua"),
+    ("къырымтатар тили | qırımtatar tili (Crimean Tatar)", "crh"),
+    ("татар теле (Tatar)", "tat"),
+    ("Эрзянь кель (Erzya)", "myv"),
+    ("አማርኛ (Amharic)", "amh"),
+    ("中文-吴语 (Wu Chinese)", "wuu"),
+    ("中文-客家话 (Hakka Chinese)", "hak"),
+    ("中文-广东话 粵語 (Cantonese)", "yue"),
+    ("中文-普通话 國語 (Mandarin Chinese)", "zh"),
+    ("中文-闽南话 臺語 (Hokkien)", "nan"),
 ];
 
 /// Lengths a search can ask for: label and AO3 word-count range.
@@ -1603,8 +1604,10 @@ pub struct ListPage {
 /// One page (1-based, 20 works) of a list, in the list's own order. AO3 shows logged-in users the
 /// works it hides from guests, as in searches. The user's own lists (and bookmarks asked with the
 /// log-in) are never kept, so they are fresh after an action or on asking again; AO3 doesn't count
-/// their works (`total` is 0), and subscribed works have only a title and author.
-pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Result<ListPage> {
+/// their works (`total` is 0), and subscribed works have only a title and author. `ao3_user` is the
+/// logged-in user's name: an expired log-in fails their own lists (Bookmarks too, which would
+/// silently lose the private ones) but not others' bookmarks, which AO3 shows everyone.
+pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>, ao3_user: Option<&str>) -> Result<ListPage> {
     let page_no = page_no.max(1);
     let url = match list {
         ListRef::Collection(_) => format!("{}/works?page={page_no}", list.url()),
@@ -1623,8 +1626,12 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
             format!("{url}{}page={page_no}", if url.contains('?') { '&' } else { '?' })
         }
     };
-    let personal = matches!(list, ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_)) || (ao3_cookie.is_some() && matches!(list, ListRef::Bookmarks(_)));
-    let body = if personal { mine(&url, ao3_cookie)? } else { page(&url, ao3_cookie, "</html>")? };
+    let body = match (own_list(list, ao3_cookie, ao3_user), ao3_cookie) {
+        (true, _) => mine(&url, ao3_cookie)?,
+        // Bookmarks show "Saved" for the user's own: asked fresh, so a new bookmark shows at once.
+        (false, Some(c)) if matches!(list, ListRef::Bookmarks(_)) => String::from_utf8_lossy(&get(&agent(), &url, Some(c))?).into_owned(),
+        _ => page(&url, ao3_cookie, "</html>")?,
+    };
     let doc = scraper::Html::parse_document(&body);
     let sel = |s: &str| scraper::Selector::parse(s).unwrap();
     let clean = |e: scraper::ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1647,6 +1654,15 @@ pub fn list_works(list: &ListRef, page_no: u32, ao3_cookie: Option<&str>) -> Res
 
 /// One of the logged-in user's own AO3 pages. Never kept: always as it is now, and gone with the
 /// log-in. A page AO3 shows logged out means the log-in has expired.
+/// Lists that only the logged-in user sees in full: an expired log-in must be an error there.
+fn own_list(list: &ListRef, ao3_cookie: Option<&str>, ao3_user: Option<&str>) -> bool {
+    match list {
+        ListRef::MarkedForLater(_) | ListRef::History(_) | ListRef::Subscriptions(_) => true,
+        ListRef::Bookmarks(name) => ao3_cookie.is_some() && ao3_user.is_some_and(|u| !u.is_empty() && u == name),
+        _ => false,
+    }
+}
+
 fn mine(url: &str, ao3_cookie: Option<&str>) -> Result<String> {
     let cookie = ao3_cookie.filter(|c| !c.trim().is_empty()).ok_or_else(|| anyhow!("Log in to AO3 in Settings first."))?;
     let body = String::from_utf8_lossy(&get(&agent(), url, Some(cookie))?).into_owned();
@@ -1759,7 +1775,7 @@ fn parse_profile(page: &str, user: &str) -> AuthorProfile {
     let clean = |e: ElementRef| e.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     AuthorProfile {
         user: user.to_string(),
-        title: doc.select(&sel("div.profile > h3.heading")).next().map(clean).unwrap_or_default(),
+        title: doc.select(&sel("div.profile > h3.heading:not(.landmark)")).next().map(clean).unwrap_or_default(),
         bio: doc
             .select(&sel("div.bio blockquote.userstuff"))
             .next()
@@ -2379,7 +2395,7 @@ mod tests {
     fn live_lists() {
         for list in [ListRef::Wattpad(1869525651), ListRef::Series(1996009), ListRef::Bookmarks("GingerAnn".into())] {
             let t = Instant::now();
-            let p = list_works(&list, 1, None).unwrap();
+            let p = list_works(&list, 1, None, None).unwrap();
             println!("{list:?}: \"{}\" by {}: {} of {} in {:?}, more: {}", p.name, p.owner, p.page.works.len(), p.page.total, t.elapsed(), p.page.has_more);
             assert!(!p.page.works.is_empty() && !p.name.is_empty());
         }
@@ -2391,7 +2407,7 @@ mod tests {
         let (gifts, _) = search_collections(&q, 1, None).unwrap();
         println!("Naruto gift exchanges: {}, first: {:?}", gifts.len(), gifts.first());
         let first = found.first().unwrap().list.clone();
-        let p = list_works(&first, 1, None).unwrap();
+        let p = list_works(&first, 1, None, None).unwrap();
         println!("{first:?}: \"{}\": {} of {}", p.name, p.page.works.len(), p.page.total);
         println!("series by GingerAnn: {:?}", author_lists(SearchSite::Ao3, "GingerAnn", None).unwrap());
         println!("lists by wattpad: {}", author_lists(SearchSite::Wattpad, "wattpad", None).unwrap().len());
@@ -2827,6 +2843,16 @@ mod tests {
         assert_eq!(fields, [("subscription[subscribable_id]".to_string(), "42".to_string()), ("subscription[subscribable_type]".to_string(), "User".to_string())]);
         let logged_out = parse_profile(r#"<body class="logged-out"><div class="user home profile"><div class="primary header module"><h2 class="heading">h</h2></div></div></body>"#, "h");
         assert_eq!((logged_out.subscribed, logged_out.bio.as_str()), (None, ""));
+        // Your own profile without a title (profile/show): the "Actions" landmark is no title.
+        let own = r#"<body class="logged-in"><div class="user home profile"><div class="primary header module"><h2 class="heading">me</h2></div>
+          <h3 class="landmark heading">Actions</h3><ul class="navigation actions"><li><a href="/users/me/works/show_multiple">Edit My Works</a></li></ul></div></body>"#;
+        assert_eq!(parse_profile(own, "me").title, "");
+
+        // An expired log-in fails the user's own lists, never others' bookmarks.
+        let (c, me) = (Some("cookie"), Some("me"));
+        assert!(own_list(&ListRef::History("me".into()), c, me) && own_list(&ListRef::Bookmarks("me".into()), c, me));
+        assert!(!own_list(&ListRef::Bookmarks("someone".into()), c, me));
+        assert!(!own_list(&ListRef::Bookmarks("me".into()), None, me) && !own_list(&ListRef::Bookmarks("".into()), c, Some("")));
         assert_eq!((user_of("Fishy Pen (Stand_of_Fish)"), user_of(" Ann ")), ("Stand_of_Fish", "Ann"));
 
         // A work page's actions (works/_work_header_navigation).

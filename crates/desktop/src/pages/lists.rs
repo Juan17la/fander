@@ -19,6 +19,8 @@ use std::time::Duration;
 
 /// A list's page, inside Find.
 pub struct ListView {
+    /// Unique per opened page, so answers find it in either stack and an older one's are dropped.
+    pub id: u64,
     pub list: ListRef,
     pub name: String,
     pub owner: String,
@@ -57,7 +59,8 @@ impl Fander {
         }
         self.go(self.stack_page(), cx);
         self.find.open = None;
-        self.find.list = Some(ListView { list, name, owner, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None });
+        let id = self.view_id();
+        self.find.list = Some(ListView { id, list, name, owner, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None });
         self.find.scroll.set_offset(point(px(0.), px(0.)));
         self.load_list(cx);
     }
@@ -70,15 +73,14 @@ impl Fander {
         }
         v.loading = true;
         v.error = None;
-        let (list, page) = (v.list.clone(), v.page + 1);
-        let cookie = self.ao3_cookie();
+        let (id, list, page) = (v.id, v.list.clone(), v.page + 1);
+        let (cookie, user) = (self.ao3_cookie(), self.ao3_user());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let asked = list.clone();
-            let res = cx.background_executor().spawn(async move { fetch_list(&asked, page, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { fetch_list(&list, page, cookie.as_deref(), user.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 // Gone back, or on to another list: drop the answer.
-                let Some(v) = this.find.list.as_mut().filter(|v| v.list == list) else { return };
+                let Some(v) = this.list_view(id) else { return };
                 v.loading = false;
                 match res {
                     Ok(found) => {
@@ -144,7 +146,7 @@ impl Fander {
         self.refresh();
         self.list_job = Some(ListJob { url, name: name.clone(), total, done: 0, failed: 0, stopping: false, finished: false });
         cx.notify();
-        let (lib, cookie, wait) = (self.lib.clone(), self.ao3_cookie(), pause(&list));
+        let (lib, cookie, user, wait) = (self.lib.clone(), self.ao3_cookie(), self.ao3_user(), pause(&list));
         cx.spawn(async move |this, cx| {
             let stopping = |cx: &mut AsyncApp| this.read_with(cx, |this, _| this.list_job.as_ref().is_none_or(|j| j.stopping)).unwrap_or(true);
             let mut error = None;
@@ -152,8 +154,8 @@ impl Fander {
                 if stopping(cx) {
                     break;
                 }
-                let (asked, c) = (list.clone(), cookie.clone());
-                let found = match cx.background_executor().spawn(async move { source::list_works(&asked, page, c.as_deref()) }).await {
+                let (asked, c, u) = (list.clone(), cookie.clone(), user.clone());
+                let found = match cx.background_executor().spawn(async move { source::list_works(&asked, page, c.as_deref(), u.as_deref()) }).await {
                     Ok(f) => f,
                     Err(e) => {
                         error = Some(format!("{e:#}"));
@@ -182,7 +184,14 @@ impl Fander {
                             })
                             .ok();
                             let (info, l, c) = (w.clone(), lib.clone(), cookie.clone());
-                            let res = cx.background_executor().spawn(async move { Incoming::from_info(&info, c.as_deref()).and_then(|inc| l.lock().unwrap().add(inc)) }).await;
+                            let res = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    // Subscribed works come with only a title and author: look them up for the rest.
+                                    let inc = if info.chapters.is_empty() { Incoming::from_url(&info.url, c.as_deref()) } else { Incoming::from_info(&info, c.as_deref()) };
+                                    inc.and_then(|inc| l.lock().unwrap().add(inc))
+                                })
+                                .await;
                             this.update(cx, |this, cx| {
                                 this.refresh();
                                 if let Some(job) = this.jobs.iter_mut().find(|j| j.running() && j.url == w.url) {

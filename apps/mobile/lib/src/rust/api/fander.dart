@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `from_search`, `hit_of`, `pairs`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `from_search`, `hit_of`, `link_of`, `pairs`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -209,7 +209,8 @@ ListLink? asList({required String text}) =>
 
 /// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own
 /// order. The user's own lists (and bookmarks while logged in) are always asked fresh, so asking
-/// again refreshes them; an expired log-in is an error saying to log in again.
+/// again refreshes them; an expired log-in is an error saying to log in again on the user's own
+/// lists (their Bookmarks too), while others' bookmarks show what AO3 shows everyone.
 Future<ListResults> listWorks({required String url, required int page}) =>
     RustLib.instance.api.crateApiFanderListWorks(url: url, page: page);
 
@@ -970,10 +971,19 @@ class ListLink {
   final String site;
   final String kind;
 
-  const ListLink({required this.url, required this.site, required this.kind});
+  /// For kind "Author": the author's name as a work shows it, to open their author page.
+  final String? author;
+
+  const ListLink({
+    required this.url,
+    required this.site,
+    required this.kind,
+    this.author,
+  });
 
   @override
-  int get hashCode => url.hashCode ^ site.hashCode ^ kind.hashCode;
+  int get hashCode =>
+      url.hashCode ^ site.hashCode ^ kind.hashCode ^ author.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -982,7 +992,8 @@ class ListLink {
           runtimeType == other.runtimeType &&
           url == other.url &&
           site == other.site &&
-          kind == other.kind;
+          kind == other.kind &&
+          author == other.author;
 }
 
 class ListResults {

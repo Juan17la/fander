@@ -3963,10 +3963,12 @@ impl SseDecode for crate::api::fander::ListLink {
         let mut var_url = <String>::sse_decode(deserializer);
         let mut var_site = <String>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_author = <Option<String>>::sse_decode(deserializer);
         return crate::api::fander::ListLink {
             url: var_url,
             site: var_site,
             kind: var_kind,
+            author: var_author,
         };
     }
 }
@@ -5078,6 +5080,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::fander::ListLink {
             self.url.into_into_dart().into_dart(),
             self.site.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.author.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5789,6 +5792,7 @@ impl SseEncode for crate::api::fander::ListLink {
         <String>::sse_encode(self.url, serializer);
         <String>::sse_encode(self.site, serializer);
         <String>::sse_encode(self.kind, serializer);
+        <Option<String>>::sse_encode(self.author, serializer);
     }
 }
 
