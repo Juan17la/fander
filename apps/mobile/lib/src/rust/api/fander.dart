@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `hit_of`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
+// These functions are ignored because they are not marked as `pub`: `ao3_cookie`, `block_view`, `byte_at_utf16`, `from_search`, `hit_of`, `link_of`, `pairs`, `preview_of`, `shown`, `site_named`, `tag_kind`, `texts`, `to_search`, `utf16_at`, `with_lib`
 
 /// Call once at startup with the app's private data folder (path_provider), before anything else.
 Future<void> openLibrary({required String dataDir}) =>
@@ -63,6 +63,19 @@ Future<void> ao3Bookmark({
   private: private,
 );
 
+/// Puts an AO3 work on the user's Marked for Later list (`later`) or takes it off. False: it
+/// already was (or wasn't) there.
+Future<bool> ao3MarkForLater({required String url, required bool later}) =>
+    RustLib.instance.api.crateApiFanderAo3MarkForLater(url: url, later: later);
+
+/// Subscribes to (or unsubscribes from) an AO3 work, series or author; `url` is the work's link,
+/// a series `ListHit`/`ListLink` url, or an `AuthorProfile`'s `works_url`. False: already so.
+Future<bool> ao3Subscribe({required String url, required bool subscribe}) =>
+    RustLib.instance.api.crateApiFanderAo3Subscribe(
+      url: url,
+      subscribe: subscribe,
+    );
+
 /// Comments on a chapter (0-based, as the reader counts them) of an AO3 work.
 Future<void> ao3Comment({
   required String url,
@@ -113,6 +126,60 @@ List<(String, String)> searchCrossovers() =>
 List<(String, String)> searchSorts() =>
     RustLib.instance.api.crateApiFanderSearchSorts();
 
+/// Every order AO3 sorts by, for AO3 alone: (label, sort column).
+List<(String, String)> searchAo3Sorts() =>
+    RustLib.instance.api.crateApiFanderSearchAo3Sorts();
+
+/// AO3's sort directions: (label, value). Unset, AO3 picks (A to Z for Creator and Title, otherwise highest or newest first).
+List<(String, String)> searchSortDirections() =>
+    RustLib.instance.api.crateApiFanderSearchSortDirections();
+
+/// AO3's ratings, for AO3 alone: "Not Rated" and the four every site has.
+List<String> searchAo3Ratings() =>
+    RustLib.instance.api.crateApiFanderSearchAo3Ratings();
+
+/// AO3's archive warnings: (label, id). Several picked find works with all of them.
+List<(String, String)> searchWarnings() =>
+    RustLib.instance.api.crateApiFanderSearchWarnings();
+
+/// AO3's categories: (label, id). Several picked find works with all of them.
+List<(String, String)> searchCategories() =>
+    RustLib.instance.api.crateApiFanderSearchCategories();
+
+/// Finished or not: (label, value).
+List<(String, String)> searchCompletion() =>
+    RustLib.instance.api.crateApiFanderSearchCompletion();
+
+/// Every language AO3 has: (label, code). `search_languages` are the ones Wattpad has too.
+List<(String, String)> searchAo3Languages() =>
+    RustLib.instance.api.crateApiFanderSearchAo3Languages();
+
+/// A typed number range in AO3's syntax ("1,000-5,000" is "1000-5000", "1000+" is ">999"); "" for
+/// nothing typed; null when it isn't a number or range.
+String? numberRange({required String text}) =>
+    RustLib.instance.api.crateApiFanderNumberRange(text: text);
+
+/// A typed time range for "Date updated" in AO3's syntax ("< 2 weeks" newer, "> 1 year ago" older,
+/// "1-2 years"); "" for nothing typed; null when AO3 wouldn't understand it.
+String? dateRange({required String text}) =>
+    RustLib.instance.api.crateApiFanderDateRange(text: text);
+
+/// What is sent when searching the sites with these names at once: everything for AO3 alone,
+/// only the filters every site applies otherwise. Keep the full query for later; count active
+/// filters on this one.
+SearchQuery searchForSites({
+  required SearchQuery query,
+  required List<String> sites,
+}) => RustLib.instance.api.crateApiFanderSearchForSites(
+  query: query,
+  sites: sites,
+);
+
+/// Nothing to search for: no words, title, creators or tags, and no filter (AO3 searches on
+/// filters alone; Wattpad finds nothing without words).
+bool searchIsEmpty({required SearchQuery query}) =>
+    RustLib.instance.api.crateApiFanderSearchIsEmpty(query: query);
+
 /// One page (1-based) of results from the site with this name.
 Future<SearchResults> searchSite({
   required String site,
@@ -140,9 +207,34 @@ Future<SearchResults> authorWorks({
 ListLink? asList({required String text}) =>
     RustLib.instance.api.crateApiFanderAsList(text: text);
 
-/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own order.
+/// One page (1-based, 20 works) of the list at `url` (a `ListLink`'s or `ListHit`'s url), in its own
+/// order. The user's own lists (and bookmarks while logged in) are always asked fresh, so asking
+/// again refreshes them; an expired log-in is an error saying to log in again on the user's own
+/// lists (their Bookmarks too), while others' bookmarks show what AO3 shows everyone.
 Future<ListResults> listWorks({required String url, required int page}) =>
     RustLib.instance.api.crateApiFanderListWorks(url: url, page: page);
+
+/// The logged-in user's AO3 lists of works, in this order: Bookmarks (private ones too), Marked for
+/// later, History, Subscriptions (works). Empty when logged out. Open one with `list_works`.
+List<ListLink> myAo3Lists() => RustLib.instance.api.crateApiFanderMyAo3Lists();
+
+/// One page (1-based) of a user's series or collections, or of the series or authors the logged-in
+/// user subscribes to. Subscriptions are always asked fresh and have no work counts (`works` is 0);
+/// a subscribed author's `ListHit` has kind "Author" and opens with `author_profile(name)` /
+/// `author_works`, or as a list with `list_works(url)`.
+Future<ListHits> userLists({
+  required String user,
+  required UserListKind kind,
+  required int page,
+}) => RustLib.instance.api.crateApiFanderUserLists(
+  user: user,
+  kind: kind,
+  page: page,
+);
+
+/// An AO3 author's profile; `author` is one name as a result shows it ("Pseud (user)" for a pseud).
+Future<AuthorProfile> authorProfile({required String author}) =>
+    RustLib.instance.api.crateApiFanderAuthorProfile(author: author);
 
 List<(String, String)> collectionSorts() =>
     RustLib.instance.api.crateApiFanderCollectionSorts();
@@ -417,6 +509,53 @@ abstract class Lookup implements RustOpaqueInterface {
   Future<PlatformInt64> download();
 
   StoryPreview preview();
+}
+
+/// An AO3 author's profile (a pseud's is its user's).
+class AuthorProfile {
+  /// Their AO3 user name.
+  final String user;
+
+  /// The profile's own title and bio (plain text, paragraphs separated by blank lines); empty if none.
+  final String title;
+  final String bio;
+
+  /// Whether the logged-in user subscribes to them; null when logged out.
+  final bool? subscribed;
+
+  /// Their works and their public bookmarks, for `list_works`; `works_url` is also what `ao3_subscribe` takes.
+  final String worksUrl;
+  final String bookmarksUrl;
+
+  const AuthorProfile({
+    required this.user,
+    required this.title,
+    required this.bio,
+    this.subscribed,
+    required this.worksUrl,
+    required this.bookmarksUrl,
+  });
+
+  @override
+  int get hashCode =>
+      user.hashCode ^
+      title.hashCode ^
+      bio.hashCode ^
+      subscribed.hashCode ^
+      worksUrl.hashCode ^
+      bookmarksUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuthorProfile &&
+          runtimeType == other.runtimeType &&
+          user == other.user &&
+          title == other.title &&
+          bio == other.bio &&
+          subscribed == other.subscribed &&
+          worksUrl == other.worksUrl &&
+          bookmarksUrl == other.bookmarksUrl;
 }
 
 enum BlockKind { para, heading, quote, rule }
@@ -826,16 +965,25 @@ class ListHits {
 }
 
 /// A list a link points to: its canonical link, site name and kind ("Collection", "Series",
-/// "Bookmarks", "Reading list").
+/// "Bookmarks", "Reading list", "Author", "Marked for later", "History", "Subscriptions").
 class ListLink {
   final String url;
   final String site;
   final String kind;
 
-  const ListLink({required this.url, required this.site, required this.kind});
+  /// For kind "Author": the author's name as a work shows it, to open their author page.
+  final String? author;
+
+  const ListLink({
+    required this.url,
+    required this.site,
+    required this.kind,
+    this.author,
+  });
 
   @override
-  int get hashCode => url.hashCode ^ site.hashCode ^ kind.hashCode;
+  int get hashCode =>
+      url.hashCode ^ site.hashCode ^ kind.hashCode ^ author.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -844,15 +992,21 @@ class ListLink {
           runtimeType == other.runtimeType &&
           url == other.url &&
           site == other.site &&
-          kind == other.kind;
+          kind == other.kind &&
+          author == other.author;
 }
 
 class ListResults {
   final String name;
   final String owner;
   final List<StoryPreview> works;
+
+  /// 0 for the user's own lists (AO3 doesn't count them).
   final PlatformInt64 total;
   final bool hasMore;
+
+  /// Whether the logged-in user subscribes to this series or author; null when not shown.
+  final bool? subscribed;
 
   const ListResults({
     required this.name,
@@ -860,6 +1014,7 @@ class ListResults {
     required this.works,
     required this.total,
     required this.hasMore,
+    this.subscribed,
   });
 
   @override
@@ -868,7 +1023,8 @@ class ListResults {
       owner.hashCode ^
       works.hashCode ^
       total.hashCode ^
-      hasMore.hashCode;
+      hasMore.hashCode ^
+      subscribed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -879,7 +1035,8 @@ class ListResults {
           owner == other.owner &&
           works == other.works &&
           total == other.total &&
-          hasMore == other.hasMore;
+          hasMore == other.hasMore &&
+          subscribed == other.subscribed;
 }
 
 /// One spoken piece: where it is on the page and what the voice says.
@@ -907,20 +1064,39 @@ class NarrationItem {
           text == other.text;
 }
 
-/// `rating`: "", "General", "Teen", "Mature" or "Explicit". `sort`: a column of `search_sorts`.
-/// Fandoms, relationships, characters and tags are comma-separated AO3 tag names.
+/// `rating`: "", "General", "Teen", "Mature", "Explicit" or (AO3 alone) "Not Rated". `sort`: a column
+/// of `search_sorts` (or `search_ao3_sorts` for AO3 alone). Fandoms, relationships, characters and
+/// tags are comma-separated AO3 tag names. Fields marked "AO3 only" are cleared by
+/// `search_for_sites` when Wattpad is searched too.
 class SearchQuery {
   final String words;
+
+  /// Words in the title; creator names, comma-separated (both AO3 only).
+  final String title;
+  final String creators;
   final String fandom;
   final String relationship;
   final String characters;
   final String tags;
   final String rating;
-  final bool completeOnly;
+
+  /// A value of `search_completion`: "" any, "T" complete, "F" in progress.
+  final String complete;
+
+  /// One-chapter works only (AO3 only).
+  final bool singleChapter;
+
+  /// Values of `search_warnings` and of `search_categories` (AO3 only).
+  final List<String> warnings;
+  final List<String> categories;
   final String sort;
 
-  /// Tags to leave out; a code of `search_languages`; a range of `search_lengths`; a value of
-  /// `search_crossovers`; authors and summary words to hide (comma-separated).
+  /// A value of `search_sort_directions` (AO3 only); empty lets AO3 pick.
+  final String sortDirection;
+
+  /// Tags to leave out; a code of `search_languages` (or `search_ao3_languages`, AO3 only); a range
+  /// of `search_lengths` or typed (see `number_range`); a value of `search_crossovers` (AO3 only);
+  /// authors and summary words to hide (comma-separated).
   final String exclude;
   final String language;
   final String length;
@@ -928,39 +1104,69 @@ class SearchQuery {
   final String hideAuthors;
   final String hideWords;
 
+  /// Typed ranges (see `number_range`) of hits, kudos, comments and bookmarks, and when last
+  /// updated (see `date_range`), all AO3 only.
+  final String hits;
+  final String kudos;
+  final String comments;
+  final String bookmarks;
+  final String updated;
+
   const SearchQuery({
     required this.words,
+    required this.title,
+    required this.creators,
     required this.fandom,
     required this.relationship,
     required this.characters,
     required this.tags,
     required this.rating,
-    required this.completeOnly,
+    required this.complete,
+    required this.singleChapter,
+    required this.warnings,
+    required this.categories,
     required this.sort,
+    required this.sortDirection,
     required this.exclude,
     required this.language,
     required this.length,
     required this.crossover,
     required this.hideAuthors,
     required this.hideWords,
+    required this.hits,
+    required this.kudos,
+    required this.comments,
+    required this.bookmarks,
+    required this.updated,
   });
 
   @override
   int get hashCode =>
       words.hashCode ^
+      title.hashCode ^
+      creators.hashCode ^
       fandom.hashCode ^
       relationship.hashCode ^
       characters.hashCode ^
       tags.hashCode ^
       rating.hashCode ^
-      completeOnly.hashCode ^
+      complete.hashCode ^
+      singleChapter.hashCode ^
+      warnings.hashCode ^
+      categories.hashCode ^
       sort.hashCode ^
+      sortDirection.hashCode ^
       exclude.hashCode ^
       language.hashCode ^
       length.hashCode ^
       crossover.hashCode ^
       hideAuthors.hashCode ^
-      hideWords.hashCode;
+      hideWords.hashCode ^
+      hits.hashCode ^
+      kudos.hashCode ^
+      comments.hashCode ^
+      bookmarks.hashCode ^
+      updated.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -968,19 +1174,30 @@ class SearchQuery {
       other is SearchQuery &&
           runtimeType == other.runtimeType &&
           words == other.words &&
+          title == other.title &&
+          creators == other.creators &&
           fandom == other.fandom &&
           relationship == other.relationship &&
           characters == other.characters &&
           tags == other.tags &&
           rating == other.rating &&
-          completeOnly == other.completeOnly &&
+          complete == other.complete &&
+          singleChapter == other.singleChapter &&
+          warnings == other.warnings &&
+          categories == other.categories &&
           sort == other.sort &&
+          sortDirection == other.sortDirection &&
           exclude == other.exclude &&
           language == other.language &&
           length == other.length &&
           crossover == other.crossover &&
           hideAuthors == other.hideAuthors &&
-          hideWords == other.hideWords;
+          hideWords == other.hideWords &&
+          hits == other.hits &&
+          kudos == other.kudos &&
+          comments == other.comments &&
+          bookmarks == other.bookmarks &&
+          updated == other.updated;
 }
 
 class SearchResults {
@@ -1181,6 +1398,20 @@ class StoryPreview {
   /// Cover image link (Wattpad); empty means a generated cover.
   final String cover;
 
+  /// AO3 only, empty or 0 when unknown: language name, archive warnings, categories ("F/M, M/M"),
+  /// comments and public bookmarks.
+  final String language;
+  final List<String> warnings;
+  final String category;
+  final PlatformInt64 comments;
+  final PlatformInt64 bookmarks;
+
+  /// Whether the logged-in user has this AO3 work marked for later, bookmarked or subscribed,
+  /// when the page it came from shows it (their own lists, others' bookmarks); null when not.
+  final bool? markedForLater;
+  final bool? bookmarked;
+  final bool? subscribed;
+
   /// Id of the copy already in the library, if any (downloading updates it).
   final PlatformInt64? existingId;
 
@@ -1201,6 +1432,14 @@ class StoryPreview {
     required this.updated,
     required this.facts,
     required this.cover,
+    required this.language,
+    required this.warnings,
+    required this.category,
+    required this.comments,
+    required this.bookmarks,
+    this.markedForLater,
+    this.bookmarked,
+    this.subscribed,
     this.existingId,
   });
 
@@ -1222,6 +1461,14 @@ class StoryPreview {
       updated.hashCode ^
       facts.hashCode ^
       cover.hashCode ^
+      language.hashCode ^
+      warnings.hashCode ^
+      category.hashCode ^
+      comments.hashCode ^
+      bookmarks.hashCode ^
+      markedForLater.hashCode ^
+      bookmarked.hashCode ^
+      subscribed.hashCode ^
       existingId.hashCode;
 
   @override
@@ -1245,6 +1492,14 @@ class StoryPreview {
           updated == other.updated &&
           facts == other.facts &&
           cover == other.cover &&
+          language == other.language &&
+          warnings == other.warnings &&
+          category == other.category &&
+          comments == other.comments &&
+          bookmarks == other.bookmarks &&
+          markedForLater == other.markedForLater &&
+          bookmarked == other.bookmarked &&
+          subscribed == other.subscribed &&
           existingId == other.existingId;
 }
 
@@ -1341,6 +1596,19 @@ class TranslateState {
           total == other.total &&
           finished == other.finished &&
           error == other.error;
+}
+
+/// Which of an AO3 user's pages of lists `user_lists` reads.
+enum UserListKind {
+  /// Series they made.
+  series,
+
+  /// Collections they own or help run.
+  collections,
+
+  /// Series and authors the logged-in user subscribes to (their own account only).
+  subscribedSeries,
+  subscribedAuthors,
 }
 
 class Voice {

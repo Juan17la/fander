@@ -67,10 +67,28 @@ skip back and forth, change the voice and the speed while it plays.
 <tr>
 <td valign="top">
 
+**Search AO3 the way AO3 does**
+
+Every filter and sort order AO3 has, with its own tag names as you type. Turn
+Wattpad on to search both at once.
+
+</td>
+<td valign="top">
+
+**Your AO3, in the app**
+
+Log in to open your bookmarks, Marked for later, History, subscriptions and
+collections, and to download a whole list as a group.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 **A reader made for long nights**
 
 Four reading fonts, size, line spacing, width, and paper, sepia, night or
-black pages. Scroll the chapter or turn pages.
+black pages. Scroll, turn pages, or read two pages side by side.
 
 </td>
 <td valign="top">
@@ -109,11 +127,19 @@ file. Bring your own EPUB, HTML and TXT files too.
 <table>
 <tr>
 <td width="50%"><img src="website/assets/screenshots/l-narrating.webp" alt="Reading a chapter while it is read aloud" /></td>
-<td width="50%"><img src="website/assets/screenshots/l-find.webp" alt="Searching several sites by fandom, relationship and tags" /></td>
+<td width="50%"><img src="website/assets/screenshots/l-find.webp" alt="Finding stories with AO3's filters open" /></td>
 </tr>
 <tr>
 <td align="center"><sub>Read along while the voice highlights each sentence</sub></td>
-<td align="center"><sub>Search several sites at once by fandom, relationship, character or tag</sub></td>
+<td align="center"><sub>Search with all of AO3's own filters</sub></td>
+</tr>
+<tr>
+<td><img src="website/assets/screenshots/l-lists.webp" alt="The Lists page with your AO3 lists and your groups" /></td>
+<td><img src="website/assets/screenshots/l-details.webp" alt="A story's page with Mark for later and Subscribe" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Your AO3 bookmarks, history and subscriptions, next to your own groups</sub></td>
+<td align="center"><sub>Mark for later, subscribe, or check for new chapters</sub></td>
 </tr>
 <tr>
 <td><img src="website/assets/screenshots/d-voices.webp" alt="Choosing a voice" /></td>

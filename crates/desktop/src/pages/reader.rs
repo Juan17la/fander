@@ -5,6 +5,7 @@ use crate::Fander;
 use crate::assets::icon;
 use crate::input::TextInput;
 use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
+use crate::pages::lists_page::Ao3Act;
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
 use fander_core::{translate, tts};
@@ -980,6 +981,7 @@ impl Fander {
                         .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Bookmark, cx))),
                 )
                 .child(icon_button("r-comment", icon::COMMENT, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Comment, cx))))
+                .children([(Ao3Act::Later, "r-later"), (Ao3Act::Subscribe, "r-sub")].map(|(act, id)| self.ao3_icon(act, id, url, cx)))
         });
         let strip = div()
             .flex()
@@ -1007,6 +1009,11 @@ impl Fander {
 
         // Pages: the text below a page's last whole line is covered (it opens the next page).
         let pad = r.pad();
+        // The bars and the pill get out of the way when the mouse rests. The bars float over the
+        // text (no space kept for them), so the text uses the whole height and never moves when
+        // they come and go. The scrollbar comes and goes with them, below them.
+        let panel = r.panel;
+        let shown = !r.bar_hidden || panel != Panel::None;
         let page = |state: &ListState, cx: &mut Context<Self>| {
             let view = state.viewport_bounds();
             let cut = if pages { locate(state, view.bottom(), line, &pad).map(|c| c.1).filter(|y| view.bottom() - *y > px(1.)) } else { None };
@@ -1015,6 +1022,8 @@ impl Fander {
                 .size_full()
                 .child(list(state.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full())
                 .when_some(cut, |d, y| d.child(div().absolute().left_0().right_0().top(y - view.top()).bottom_0().bg(t.bg)))
+                // The list's view starts 16 px (pt_4) below the bars' top.
+                .when(!pages && shown, |d| d.child(list_scrollbar(state, BARS_H - 16., &t)))
         };
         let body = if r.two_up {
             div()
@@ -1063,11 +1072,6 @@ impl Fander {
                 .on_click(cx.listener(move |this, _, _, cx| this.page_turn(if left { -1 } else { 1 }, cx)))
         };
 
-        let panel = r.panel;
-        // The bars and the pill get out of the way when the mouse rests. The bars float over the
-        // text (no space kept for them), so the text uses the whole height and never moves when
-        // they come and go.
-        let shown = !r.bar_hidden || panel != Panel::None;
         let tts = r.tts && read_aloud;
         div()
             .relative()
@@ -1291,6 +1295,7 @@ impl Fander {
     }
 
     fn side_sheet(&self, panel: Panel, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let scroll = self.scroll("sheet-body");
         let (title, body, key) = match panel {
             Panel::Contents => ("Contents", self.contents(t, cx).into_any_element(), "sheet-toc"),
             Panel::Voices => ("Voice", self.voice_list(t, cx).into_any_element(), "sheet-voice"),
@@ -1327,7 +1332,7 @@ impl Fander {
                     .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child(title))
                     .child(icon_button("sheet-x", icon::CLOSE, t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::None, cx)))),
             )
-            .child(div().id("sheet-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+            .child(div().id("sheet-body").flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).child(body).child(scrollbar(&scroll, t)))
             .with_animation(key, Animation::new(Duration::from_millis(300)).with_easing(ease_out), move |d, p| {
                 d.opacity(p).right(px(8. - slide * (1. - p)))
             })
@@ -1363,6 +1368,26 @@ impl Fander {
                 .child(r.comment.clone())
                 .child(send("sup-comment", "Post comment", Support::Comment(chapter), cx))
         }
+    }
+
+    /// Mark for later or Subscribe as a chapter-bar icon (filled when done), pressed again to undo.
+    fn ao3_icon(&self, act: Ao3Act, id: &'static str, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let on = self.ao3_state(act, url, None);
+        if self.ao3_busy(act, url) {
+            return div().id(id).flex().flex_none().items_center().justify_center().size(px(40.)).child(spinner((id, 1usize), 20., t.primary, &t)).into_any_element();
+        }
+        let (ic, tip) = match (act, on) {
+            (Ao3Act::Later, false) => (icon::LATER, "Mark for later"),
+            (Ao3Act::Later, true) => (icon::LATER_FILL, "Marked for later"),
+            (Ao3Act::Subscribe, false) => (icon::BELL, "Subscribe"),
+            (Ao3Act::Subscribe, true) => (icon::BELL_FILL, "Subscribed"),
+        };
+        let url = url.to_string();
+        icon_button(id, ic, &t)
+            .tooltip(move |_, cx| cx.new(|_| crate::pages::library::Tip(tip)).into())
+            .on_click(cx.listener(move |this, _, _, cx| this.ao3_act(act, url.clone(), !on, cx)))
+            .into_any_element()
     }
 
     fn send_support(&mut self, what: Support, cx: &mut Context<Self>) {

@@ -1,5 +1,6 @@
 //! About a story, full page: cover, stats, the full summary, relationships and every tag.
-//! Library stories add read / update / delete; search results add "Add to library".
+//! Library stories add read / update / delete; search results add "Add to library". AO3 stories
+//! add Mark for later and Subscribe.
 
 use crate::assets::icon;
 use crate::pages::library::{badges, split_tags};
@@ -13,7 +14,7 @@ use gpui::*;
 /// The page itself. `reading` is (chapter, progress) for a library story; `back` and `actions`
 /// come from the caller.
 /// `author` replaces the plain "by …" line (search results link it to the author's page).
-pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyElement>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, t: &Theme) -> Stateful<Div> {
+pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyElement>, back: impl IntoElement, actions: impl IntoElement, author: Option<AnyElement>, scroll: &ScrollHandle, t: &Theme) -> Stateful<Div> {
     let t = *t;
     let stat = |ic: &'static str, text: String| div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text);
     let section = |title: &'static str, body: Div| div().flex().flex_col().gap_3().child(section_heading(title, &t)).child(body);
@@ -60,7 +61,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
     let rels = (!rels.is_empty()).then(|| section("Relationships", chips(rels)));
     let tags = (!tags.is_empty()).then(|| section("Tags", chips(tags)));
 
-    div().id("details").size_full().overflow_y_scroll().child(
+    div().id("details").size_full().overflow_y_scroll().track_scroll(scroll).child(
         page(
             div()
                 .flex()
@@ -76,6 +77,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
                 .children(source),
         ),
     )
+    .child(scrollbar(scroll, &t))
 }
 
 impl Fander {
@@ -100,7 +102,9 @@ impl Fander {
 
     pub(crate) fn render_details(&mut self, id: i64, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let back = text_button("info-back", Some(icon::BACK), "Library", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Library, cx)));
+        // Back to where it was opened: the Library, or a group on Lists.
+        let from = self.lists.details_from;
+        let back = text_button("info-back", Some(icon::BACK), if from == Page::Lists { "Back" } else { "Library" }, &t).on_click(cx.listener(move |this, _, _, cx| this.go(from, cx)));
         let Some(b) = self.books.iter().find(|b| b.id == id).cloned() else {
             // Deleted from elsewhere: nothing to show.
             return div().p_10().child(back).into_any_element();
@@ -122,6 +126,7 @@ impl Fander {
                         .when(!updating, |b| b.on_click(cx.listener(move |this, _, _, cx| this.update_book(url.clone(), title.clone(), cx)))),
                 )
             })
+            .children(b.source_url.as_deref().map(|u| self.story_ao3_buttons(u, (None, None), cx)).unwrap_or_default())
             .child(
                 outlined_button("info-groups", Some(icon::FOLDER), if self.groups.iter().any(|g| g.books.contains(&id)) { "Groups" } else { "Add to group" }, &t)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(vec![id]), cx))),
@@ -133,6 +138,6 @@ impl Fander {
             let comments = self.comments_section(&u, m.chapters, cx);
             div().flex().flex_col().gap_6().child(self.source_link(u, cx)).children(comments).into_any_element()
         });
-        details_view(m, Some((b.chapter, b.progress)), source, back, actions, author, &t).into_any_element()
+        details_view(m, Some((b.chapter, b.progress)), source, back, actions, author, &self.scroll("details"), &t).into_any_element()
     }
 }

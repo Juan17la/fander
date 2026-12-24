@@ -1,11 +1,12 @@
 //! Reusable Material-style building blocks with their motion: buttons, FAB, nav items,
-//! chips, segmented buttons, slider, switch, progress, skeletons, spinner, waveform, covers.
+//! chips, segmented buttons, slider, switch, progress, skeletons, spinner, waveform, covers, scrollbars.
 
 use crate::assets::icon as ic;
 use crate::theme::{Theme, alpha, fandom_cover, mix, seed_hash};
 use fander_core::book::Style;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -592,6 +593,172 @@ pub fn runs(styles: &[(Range<usize>, Style)], mark: Option<Range<usize>>, mark_b
         .collect()
 }
 
+/// Shortest the scrollbar's thumb gets, so it stays easy to grab on very long pages.
+const MIN_THUMB: f32 = 32.;
+
+/// The thumb's (top, height) on a track `track` px long, for a view that shows `shown` (0..1)
+/// of the content and is `pos` (0..1) of the way down.
+fn thumb(track: f32, pos: f32, shown: f32) -> (f32, f32) {
+    let h = (track * shown).max(MIN_THUMB).min(track);
+    ((track - h) * pos.clamp(0., 1.), h)
+}
+
+/// What a scrollbar moves: a scrolling div, or a list counted in items. Unmeasured list items
+/// count as 0 px in gpui, so pixels would make the bar jump as the book gets measured; items don't.
+#[derive(Clone)]
+enum Scrolled {
+    Div(ScrollHandle),
+    Items(ListState),
+}
+
+impl Scrolled {
+    fn view(&self) -> Bounds<Pixels> {
+        match self {
+            Scrolled::Div(h) => h.bounds(),
+            Scrolled::Items(l) => l.viewport_bounds(),
+        }
+    }
+
+    /// For lists: the item at the top (with the part of it scrolled past) and how many items show.
+    fn items(l: &ListState) -> (f32, f32) {
+        let (view, top) = (l.viewport_bounds(), l.logical_scroll_top());
+        let (mut start, mut shown, mut ix) = (top.item_ix as f32, 0., top.item_ix);
+        while let Some(b) = l.bounds_for_item(ix).filter(|b| b.top() < view.bottom()) {
+            let h = f32::from(b.size.height).max(1.);
+            if ix == top.item_ix {
+                start += f32::from(top.offset_in_item) / h;
+            }
+            shown += (f32::from(b.bottom().min(view.bottom()) - b.top().max(view.top())) / h).max(0.);
+            ix += 1;
+        }
+        (start, shown)
+    }
+
+    /// How far down (0..1) and how much of the content shows (0..1); `None` when it all fits.
+    fn metrics(&self) -> Option<(f32, f32)> {
+        match self {
+            Scrolled::Div(h) => {
+                let (max, view) = (f32::from(h.max_offset().height), f32::from(h.bounds().size.height));
+                (max > 0.5 && view > 0.).then(|| (-f32::from(h.offset().y) / max, view / (view + max)))
+            }
+            Scrolled::Items(l) => {
+                if l.max_offset_for_scrollbar().height <= px(0.5) {
+                    return None;
+                }
+                let (start, shown) = Self::items(l);
+                let n = l.item_count() as f32;
+                Some((start / (n - shown).max(1.), shown / n))
+            }
+        }
+    }
+
+    fn scroll_to(&self, pos: f32) {
+        let pos = pos.clamp(0., 1.);
+        match self {
+            Scrolled::Div(h) => h.set_offset(point(h.offset().x, -h.max_offset().height * pos)),
+            Scrolled::Items(l) => {
+                let at = pos * (l.item_count() as f32 - Self::items(l).1).max(0.);
+                let ix = at as usize;
+                // At the item's top first: only items from the top down report their height.
+                l.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                if let Some(b) = l.bounds_for_item(ix) {
+                    l.scroll_to(ListOffset { item_ix: ix, offset_in_item: b.size.height * at.fract() });
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The scrollbar being dragged, known by its view's bounds (one pointer, one drag), and where
+    /// on the thumb it was grabbed.
+    static DRAG: Cell<Option<(Bounds<Pixels>, f32)>> = const { Cell::new(None) };
+}
+
+/// Vertical scrollbar for a div scrolled by `scroll`: thin and quiet, darker and wider under the
+/// pointer. Add it as the last child of that div (`.track_scroll(scroll)`); it shows only when
+/// the content is taller than the view, can be dragged or clicked, and keeps clear of the
+/// window's resize edge.
+pub fn scrollbar(scroll: &ScrollHandle, t: &Theme) -> impl IntoElement {
+    bar(Scrolled::Div(scroll.clone()), 0., t)
+}
+
+/// The same bar for a `list`, starting `top` px below the top of its view.
+pub fn list_scrollbar(list: &ListState, top: f32, t: &Theme) -> impl IntoElement {
+    bar(Scrolled::Items(list.clone()), top, t)
+}
+
+fn bar(src: Scrolled, inset: f32, t: &Theme) -> impl IntoElement {
+    let (rest, hot, track_hot) = (alpha(t.text, 0.24), alpha(t.text, 0.46), alpha(t.text, 0.06));
+    canvas(
+        move |_, window, _| {
+            let (pos, shown) = src.metrics()?;
+            let view = src.view();
+            // 6 px in from the right: the window's resize edge is there.
+            let strip = Bounds::from_corners(point(view.right() - px(20.), view.top() + px(inset + 4.)), point(view.right() - px(6.), view.bottom() - px(4.)));
+            (strip.size.height >= px(MIN_THUMB)).then(|| (src, view, strip, pos, shown, window.insert_hitbox(strip, HitboxBehavior::Normal)))
+        },
+        move |_, state, window, _| {
+            let Some((src, view, strip, pos, shown, hitbox)) = state else { return };
+            let track = f32::from(strip.size.height);
+            let (top, h) = thumb(track, pos, shown);
+            let dragging = DRAG.get().is_some_and(|(v, _)| v == view);
+            let lit = dragging || hitbox.is_hovered(window);
+            if lit {
+                window.paint_quad(fill(strip, track_hot).corner_radii(px(7.)));
+            }
+            let w = if lit { 8. } else { 5. };
+            let thumb_bounds = Bounds::new(point(strip.center().x - px(w / 2.), strip.top() + px(top)), size(px(w), px(h)));
+            window.paint_quad(fill(thumb_bounds, if lit { hot } else { rest }).corner_radii(px(w / 2.)));
+
+            let to = move |y: f32, grab: f32| (y - grab) / (track - h).max(1.);
+            let down = src.clone();
+            let over = hitbox.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || e.button != MouseButton::Left || !over.is_hovered(window) {
+                    return;
+                }
+                let y = f32::from(e.position.y - strip.top());
+                // A click on the track brings the thumb's middle under the pointer.
+                let on_thumb = (top..top + h).contains(&y);
+                let grab = if on_thumb { y - top } else { h / 2. };
+                if !on_thumb {
+                    down.scroll_to(to(y, grab));
+                }
+                DRAG.set(Some((view, grab)));
+                window.refresh();
+                // Only the press: moves still reach the page (the reader keeps its bars up while they come).
+                cx.stop_propagation();
+            });
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match DRAG.get() {
+                    // The button can come up where no bar saw it (the bar went away).
+                    Some((v, _)) if v == view && e.pressed_button != Some(MouseButton::Left) => DRAG.set(None),
+                    Some((v, grab)) if v == view => {
+                        src.scroll_to(to(f32::from(e.position.y - strip.top()), grab));
+                        window.refresh();
+                    }
+                    _ if hitbox.is_hovered(window) != lit => window.refresh(),
+                    _ => {}
+                }
+            });
+            window.on_mouse_event(move |e: &MouseUpEvent, _, window, _| {
+                if e.button == MouseButton::Left && DRAG.get().is_some_and(|(v, _)| v == view) {
+                    DRAG.set(None);
+                    window.refresh();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0()
+}
+
 pub use fander_core::compact;
 
 #[cfg(test)]
@@ -623,6 +790,15 @@ mod tests {
         assert_eq!(ease_out(0.), 0.);
         assert_eq!(ease_out(1.), 1.);
         assert!(ease_out(0.5) > 0.5, "decelerates");
+    }
+
+    #[::core::prelude::v1::test]
+    fn scrollbar_thumb() {
+        assert_eq!(thumb(400., 0., 0.5), (0., 200.));
+        assert_eq!(thumb(400., 1., 0.5), (200., 200.));
+        assert_eq!(thumb(400., 2., 0.5), (200., 200.), "clamped to the track");
+        assert_eq!(thumb(400., 1., 0.001), (400. - MIN_THUMB, MIN_THUMB), "long content keeps a grabbable thumb");
+        assert_eq!(thumb(20., 0., 0.001), (0., 20.), "never taller than the track");
     }
 }
 

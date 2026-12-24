@@ -33,6 +33,8 @@ pub enum Page {
     Library,
     /// Search AO3 and Wattpad, or add a story by link.
     Find,
+    /// The user's AO3 lists, their groups, and AO3's collections.
+    Lists,
     Activity,
     Settings,
     /// "Your reading": stats per year, and Rewind.
@@ -84,9 +86,10 @@ pub struct Fander {
     pub(crate) jobs: Vec<pages::activity::Job>,
     /// Library selection mode: the picked book ids (None when not selecting).
     pub(crate) selected: Option<Vec<i64>>,
-    /// Library groups, and the one the Library shows (None: all stories).
+    /// Library groups (opened from Lists).
     pub(crate) groups: Vec<fander_core::library::Group>,
-    pub(crate) group_filter: Option<i64>,
+    /// The Lists page: the open group or list, and AO3 actions asked this session.
+    pub(crate) lists: pages::lists_page::ListsState,
     /// The group dialog (pick groups for stories, new group, rename), and its name box.
     pub(crate) group_dialog: Option<pages::groups::GroupDialog>,
     pub(crate) group_name: Entity<TextInput>,
@@ -108,6 +111,8 @@ pub struct Fander {
     pub(crate) comments: Option<pages::comments::Comments>,
     /// The Library page's scroll position (for its back-to-top button).
     pub(crate) library_scroll: ScrollHandle,
+    /// Scroll positions of the other scroll areas, by id, for their scrollbars (see `scroll`).
+    scrolls: std::cell::RefCell<std::collections::HashMap<&'static str, (ScrollHandle, bool)>>,
     /// Wi-Fi sync server while Settings > Sync is on, and how many syncs it has seen.
     pub(crate) sync: Option<(fander_core::sync::Server, u32)>,
     /// Whether the OS is in dark mode (for the System theme).
@@ -169,7 +174,7 @@ impl Fander {
             jobs: vec![],
             selected: None,
             groups: vec![],
-            group_filter: None,
+            lists: Default::default(),
             group_dialog: None,
             group_name: cx.new(|cx| TextInput::new("Group name, e.g. Comfort reads", cx)),
             group_search: cx.new(|cx| TextInput::new("Search your stories", cx).leading(icon::SEARCH)),
@@ -183,6 +188,7 @@ impl Fander {
             comments: None,
             bookmarked: Default::default(),
             library_scroll: ScrollHandle::new(),
+            scrolls: Default::default(),
             system_dark,
             media: media::Media::new(window),
             titlebar_drag: false,
@@ -209,8 +215,15 @@ impl Fander {
         }
         // Dev-only: open a page directly (screenshots / UI work). e.g. FANDER_DEV_PAGE=reader
         #[cfg(debug_assertions)]
+        if pages::lists_page::sample() {
+            // FANDER_DEV_SAMPLE: invented stories in an empty (throwaway) library, and a pretend AO3 log-in.
+            pages::lists_page::dev::seed(&app.lib.lock().unwrap());
+            app.refresh();
+        }
+        #[cfg(debug_assertions)]
         if let Ok(page) = std::env::var("FANDER_DEV_PAGE") {
             match page.as_str() {
+                p if p.starts_with("lists") => app.dev_lists_page(p, cx),
                 "library" => app.page = Page::Library,
                 "find" => app.page = Page::Find,
                 "search" | "search-open" => app.dev_search(page == "search-open", cx),
@@ -247,9 +260,8 @@ impl Fander {
                     app.open_group_dialog(pages::groups::GroupDialog::Pick(ids), cx);
                 }
                 "group-add" => {
-                    app.page = Page::Library;
                     if let Some(g) = app.groups.first().map(|g| g.id) {
-                        app.group_filter = Some(g);
+                        app.open_group(Some(g), cx);
                         app.open_group_dialog(pages::groups::GroupDialog::Add(g), cx);
                     }
                 }
@@ -374,6 +386,10 @@ impl Fander {
     }
 
     pub(crate) fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.switch_stack(page);
+        if matches!(page, Page::Details(_)) && !matches!(self.page, Page::Details(_)) {
+            self.lists.details_from = if self.page == Page::Lists { Page::Lists } else { Page::Library };
+        }
         self.page = page;
         self.selected = None;
         self.refocus = true;
@@ -423,6 +439,7 @@ impl Fander {
         let lib = self.lib.clone();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
+            let count = paths.len();
             let errors = cx
                 .background_executor()
                 .spawn(async move {
@@ -438,6 +455,11 @@ impl Fander {
                 .await;
             this.update(cx, |this, cx| {
                 this.refresh();
+                // Don't let a search or scroll position hide what was just imported.
+                if errors.len() < count {
+                    this.search.update(cx, |i, cx| i.set_text("", cx));
+                    this.library_scroll.set_offset(point(px(0.), px(0.)));
+                }
                 match errors.is_empty() {
                     true => this.notify_user("Imported.", Tone::Success, cx),
                     false => this.notify_user(errors.join("; "), Tone::Error, cx),
@@ -502,7 +524,7 @@ impl Fander {
             this.selected = None;
             this.refresh();
             if matches!(this.page, Page::Details(_)) {
-                this.go(Page::Library, cx);
+                this.go(this.lists.details_from, cx);
             }
         }, cx);
     }
@@ -570,7 +592,8 @@ impl Fander {
         let running = self.jobs.iter().filter(|j| j.running()).count();
         let greeting = if self.prefs.name.is_empty() { "Welcome back".to_string() } else { format!("Hi, {}", self.prefs.name) };
         let nav = |id, ic, ic_sel, label: &'static str, page: Page, this: &Self, cx: &mut Context<Self>| {
-            let selected = this.page == page || (page == Page::Library && matches!(this.page, Page::Details(_))) || (page == Page::Settings && this.page == Page::Ao3);
+            let details = matches!(this.page, Page::Details(_)) && this.lists.details_from == page;
+            let selected = this.page == page || details || (page == Page::Settings && this.page == Page::Ao3);
             let item = if rail {
                 nav_item(id, ic, ic_sel, "", selected, &t).w(px(56.)).px_0().gap_0().justify_center().tooltip(move |_, cx| cx.new(|_| pages::library::Tip(label)).into())
             } else {
@@ -606,6 +629,7 @@ impl Fander {
                     .gap_1()
                     .child(nav("nav-lib", icon::LIBRARY, icon::LIBRARY_FILL, "Library", Page::Library, self, cx))
                     .child(nav("nav-find", icon::SEARCH, icon::SEARCH, "Find stories", Page::Find, self, cx))
+                    .child(nav("nav-lists", icon::LISTS, icon::LISTS_FILL, "Lists", Page::Lists, self, cx))
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
                         if rail {
                             d.relative().child(div().absolute().top_1().right_1().child(badge(running.to_string(), t.primary, t.on_primary)))
@@ -767,6 +791,8 @@ impl Render for Fander {
         if std::mem::take(&mut self.refocus) {
             self.focus.focus(window);
         }
+        // Scroll areas not drawn last frame start at the top again, as gpui's own do.
+        self.scrolls.get_mut().retain(|_, (_, drawn)| std::mem::take(drawn));
         let t = self.theme;
         let body = if self.reader.is_some() {
             self.render_reader(window.viewport_size().width >= px(1000.), cx).into_any_element()
@@ -777,6 +803,7 @@ impl Render for Fander {
         } else {
             let page = match self.page {
                 Page::Find => self.render_find(cx).into_any_element(),
+                Page::Lists => self.render_lists(cx),
                 Page::Activity => self.render_activity(cx).into_any_element(),
                 Page::Settings => self.render_settings(cx).into_any_element(),
                 Page::Stats => self.render_stats(cx).into_any_element(),
@@ -786,6 +813,7 @@ impl Render for Fander {
             };
             let key: ElementId = match self.page {
                 Page::Find => "page-find".into(),
+                Page::Lists => "page-lists".into(),
                 Page::Activity => "page-act".into(),
                 Page::Settings => "page-set".into(),
                 Page::Stats => ("page-stats", self.stats.year as usize).into(),
@@ -844,6 +872,14 @@ impl Render for Fander {
 }
 
 impl Fander {
+    /// The scroll position of scroll area `id`, kept while it shows, so its scrollbar can read it.
+    pub(crate) fn scroll(&self, id: &'static str) -> ScrollHandle {
+        let mut all = self.scrolls.borrow_mut();
+        let (handle, drawn) = all.entry(id).or_insert_with(|| (ScrollHandle::new(), true));
+        *drawn = true;
+        handle.clone()
+    }
+
     /// Drag area plus minimize / maximize / close, for client-side decorations only.
     fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;

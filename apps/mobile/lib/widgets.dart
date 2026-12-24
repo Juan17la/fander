@@ -25,6 +25,8 @@ abstract final class Ic {
   static const heart = 'heart', eye = 'eye', textLeft = 'text-align-left', funnel = 'funnel-simple';
   static const heartFill = 'heart-fill', bookmark = 'bookmark-simple', bookmarkFill = 'bookmark-simple-fill', comment = 'chat-circle';
   static const pulse = 'pulse', user = 'user', warning = 'warning-circle', waveform = 'waveform', x = 'x', translate = 'translate';
+  static const lists = 'stack', listsFill = 'stack-fill', clock = 'clock', clockFill = 'clock-fill', history = 'clock-counter-clockwise';
+  static const bell = 'bell-simple', bellFill = 'bell-simple-fill', more = 'dots-three-vertical';
 }
 
 class AppIcon extends StatelessWidget {

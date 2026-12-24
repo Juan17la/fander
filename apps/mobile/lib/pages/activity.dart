@@ -44,7 +44,7 @@ class ActivityPage extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    l.stopping ? 'Stopping "${l.name}"…' : '"${l.name}": ${l.done} of ${l.total}${l.failed > 0 ? ' · ${l.failed} failed' : ''}',
+                    l.stopping ? 'Stopping "${l.name}"…' : '"${l.name}": ${l.progress}${l.failed > 0 ? ' · ${l.failed} failed' : ''}',
                     style: TextStyle(fontWeight: FontWeight.w600, color: t.onSecondaryContainer),
                   ),
                 ),

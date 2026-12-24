@@ -89,6 +89,7 @@ impl Fander {
             // A pasted session belongs to no name Fander knows.
             let _ = lib.set_setting("ao3_user", "");
         }
+        self.forget_ao3_account();
         self.settings.cookie.update(cx, |i, cx| i.set_text("", cx));
         self.notify_user("AO3 session saved.", Tone::Success, cx);
         self.go(self.settings.ao3_back, cx);
@@ -118,6 +119,7 @@ impl Fander {
                             let _ = lib.set_setting("ao3_cookie", &cookie);
                             let _ = lib.set_setting("ao3_user", &user);
                         }
+                        this.forget_ao3_account();
                         this.settings.ao3_password.update(cx, |i, cx| i.set_text("", cx));
                         this.notify_user(&format!("Logged in to AO3 as {user}."), Tone::Success, cx);
                         this.go(this.settings.ao3_back, cx);
@@ -139,6 +141,7 @@ impl Fander {
             let _ = lib.set_setting("ao3_cookie", "");
             let _ = lib.set_setting("ao3_user", "");
         }
+        self.forget_ao3_account();
         self.notify_user("Logged out of AO3.", Tone::Success, cx);
     }
 
@@ -168,6 +171,7 @@ impl Fander {
 
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let voices = self.scroll("set-voices");
         let p = self.prefs.clone();
         let weak = cx.entity().downgrade();
         let handler = |f: fn(&mut Prefs)| -> Handler {
@@ -336,10 +340,11 @@ impl Fander {
                             .flex()
                             .flex_col()
                             .child(div().px_6().pt_4().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Voice"))
-                            .child(div().id("set-voices").h(px(360.)).overflow_y_scroll()
+                            .child(div().id("set-voices").h(px(360.)).overflow_y_scroll().track_scroll(&voices)
                                 // GPUI bubbles the wheel to the page too; our own scroll already ran, so stop it here.
                                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                .child(self.voice_list(&t, cx)))
+                                .child(self.voice_list(&t, cx))
+                                .child(scrollbar(&voices, &t)))
                             .into_any_element(),
                     ]).into_iter().flatten())
                     .collect(),
@@ -416,11 +421,14 @@ impl Fander {
             .child(div().child(large_title("Settings", &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child("Everything stays on this computer.")))
             .child(div().flex().items_start().gap_8().child(tab_list).child(div().flex_1().min_w_0().flex().flex_col().gap_8().children(sections)));
 
+        let scroll = self.scroll("settings");
         div()
             .id("settings")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&scroll)
             .child(page(content))
+            .child(scrollbar(&scroll, &t))
     }
 }
 
@@ -626,6 +634,7 @@ impl Fander {
                     )
                 })
             });
-        div().id("ao3").size_full().overflow_y_scroll().child(page(content))
+        let scroll = self.scroll("ao3");
+        div().id("ao3").size_full().overflow_y_scroll().track_scroll(&scroll).child(page(content)).child(scrollbar(&scroll, &t))
     }
 }

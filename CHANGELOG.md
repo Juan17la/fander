@@ -2,6 +2,27 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.7.0 (2026-12-24)
+
+### New
+- **Your AO3 in the app**: log in with your AO3 name and password and the new **Lists** page (in the sidebar, or the bottom bar on the phone) has your bookmarks, Marked for later, History, subscriptions, collections, series and profile. Refresh a list, open it in the browser, or download all of it as a group.
+- **All of AO3's filters**: search by title, author, warnings, category, rating (with Not Rated), complete or in progress, crossovers, one chapter only, date updated, kudos, hits, comments and bookmarks, in every language AO3 has and every sort order, in either direction. Type your own numbers and times, like 1000-5000 words, >500 kudos or < 2 weeks for updated in the last two weeks. They are there when AO3 is the only website you search.
+- **Mark for later and Subscribe**: save an AO3 story for later or subscribe to it from its page (on the computer, from the reader too), and subscribe to authors from theirs. Press again to undo.
+- **More on an AO3 author's page**: read their bio and open their bookmarks.
+- **Scrollbars on the computer**: every page that scrolls has one you can see, drag or click.
+
+### Better
+- **Search starts with AO3 only.** Turn Wattpad on when you want it; if you already chose your websites, your choice stays. With Wattpad on, only the filters that work on both sites show, and **Only AO3** brings the rest back as you left them.
+- **Search with filters alone**, without typing any words.
+- **Find a language by its English name**: typing "Dutch" finds Nederlands.
+- **What you just imported or added is at the top of the Library.** Unread stories that arrive by Wi-Fi sync take their place by date instead of jumping to the top.
+- **Your groups moved to Lists**, and each opens as its own page with search, selection and Add stories. The Library shows all your stories.
+- **Logging in or out of AO3 starts clean**: kudos, bookmarks and lists from the account you used before no longer show.
+- On the phone, pasting the link of an AO3 author in Find opens their author page.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.6.0 (2026-12-14)
 
 ### New
