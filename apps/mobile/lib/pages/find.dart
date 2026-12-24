@@ -936,7 +936,7 @@ class FindPageState extends State<FindPage> {
                                   Navigator.pop(sheet);
                                   _find();
                                 },
-                          icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
+                          icon: AppIcon(Ic.search, size: 20),
                           label: const Text('Search'),
                         ),
                       ),

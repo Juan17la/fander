@@ -207,7 +207,7 @@ class _ListPageState extends State<ListPage> {
               height: 48,
               child: FilledButton.icon(
                 onPressed: busyElsewhere || (_page == 0 && _loading) || (_page > 0 && _works.isEmpty) ? null : _downloadAll,
-                icon: AppIcon(Ic.download, size: 20, color: t.onPrimary),
+                icon: AppIcon(Ic.download, size: 20),
                 label: Text(group == null ? 'Download all as a group' : 'Download the rest into "${group.name}"', overflow: TextOverflow.ellipsis),
               ),
             ),
