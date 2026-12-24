@@ -124,8 +124,16 @@ class _LibraryPageState extends State<LibraryPage> {
     await FilePicker.clearTemporaryFiles(); // the picker keeps its own copies in the cache
     await app.refreshBooks();
     if (!mounted) return;
-    setState(() => _importing = false);
     final ok = picked.length - errors.length;
+    setState(() {
+      _importing = false;
+      // Don't let a search, group or scroll position hide what was just imported.
+      if (ok > 0) {
+        _search.clear();
+        _group = null;
+      }
+    });
+    if (ok > 0 && _scroll.hasClients) _scroll.jumpTo(0);
     _snack(errors.isEmpty ? (ok == 1 ? 'Imported.' : 'Imported $ok stories.') : errors.join('\n'));
   }
 

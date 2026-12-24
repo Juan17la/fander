@@ -423,6 +423,7 @@ impl Fander {
         let lib = self.lib.clone();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
+            let count = paths.len();
             let errors = cx
                 .background_executor()
                 .spawn(async move {
@@ -438,6 +439,12 @@ impl Fander {
                 .await;
             this.update(cx, |this, cx| {
                 this.refresh();
+                // Don't let a search, group or scroll position hide what was just imported.
+                if errors.len() < count {
+                    this.search.update(cx, |i, cx| i.set_text("", cx));
+                    this.group_filter = None;
+                    this.library_scroll.set_offset(point(px(0.), px(0.)));
+                }
                 match errors.is_empty() {
                     true => this.notify_user("Imported.", Tone::Success, cx),
                     false => this.notify_user(errors.join("; "), Tone::Error, cx),
