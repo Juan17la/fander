@@ -472,6 +472,12 @@ class FindPageState extends State<FindPage> {
     setState(() {
       _chosen = names;
       if (!names.contains(_only)) _only = null;
+      // A dropped site's results go at once, also when the search can't be redone yet.
+      bool kept(_SiteResults r) => names.contains(r.site.name);
+      _results.retainWhere(kept);
+      _fixed = _merged.take(_fixed).where((e) => kept(e.$1)).length;
+      _merged.retainWhere((e) => kept(e.$1));
+      _group.removeWhere((g) => !kept(g.$1));
     });
     setSetting(key: _sitesSetting, value: _chosen.join(','));
     if (_query != null && _link == null) _find(show: false);
