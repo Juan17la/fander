@@ -354,6 +354,9 @@ class FindPageState extends State<FindPage> {
     _find();
   }
 
+  /// Lists' "Search AO3 collections": the form in its Lists mode.
+  void showLists() => setState(() => _lists = true);
+
   /// Back to searching: the link leaves the box, earlier results show again.
   void _clearLink() => setState(() {
         _link = null;
