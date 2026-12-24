@@ -86,7 +86,8 @@ impl Fander {
                 s.cards.iter().enumerate().filter(|(i, _)| i % 2 == odd).map(|(_, c)| slide_card(c, &t)),
             )
         };
-        div().id("stats").size_full().overflow_y_scroll().child(
+        let scroll = self.scroll("stats");
+        div().id("stats").size_full().overflow_y_scroll().track_scroll(&scroll).child(
             page(
                 div()
                     .flex()
@@ -120,6 +121,7 @@ impl Fander {
                     .child(div().flex().gap_4().items_start().child(column(0)).child(column(1))),
             ),
         )
+        .child(scrollbar(&scroll, &t))
     }
 
     pub(crate) fn render_rewind(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {

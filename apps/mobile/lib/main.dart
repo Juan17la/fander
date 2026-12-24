@@ -8,6 +8,8 @@ import 'share.dart';
 import 'pages/activity.dart';
 import 'pages/find.dart';
 import 'pages/library.dart';
+import 'pages/lists.dart';
+import 'pages/lists_sample.dart';
 import 'pages/onboarding.dart';
 import 'pages/settings.dart';
 import 'pages/stats.dart';
@@ -23,8 +25,24 @@ Future<void> main() async {
   await openLibrary(dataDir: (await getApplicationSupportDirectory()).path);
   await initMedia();
   await initShare();
-  runApp(FanderApp(state: await AppState.load()));
+  final state = await AppState.load();
+  if (sampleAo3) {
+    listsApi = SampleListsApi();
+    state.ao3 = true;
+    state.ao3User = sampleUser;
+  }
+  runApp(FanderApp(state: state));
 }
+
+/// The bottom bar's and rail's destinations: icon, selected icon, label.
+const shellTabs = [
+  (Ic.books, Ic.booksFill, 'Library'),
+  (Ic.search, Ic.search, 'Find'),
+  (Ic.lists, Ic.listsFill, 'Lists'),
+  (Ic.pulse, Ic.pulse, 'Activity'),
+  (Ic.gear, Ic.gearFill, 'Settings'),
+];
+const _activityTab = 3;
 
 class FanderApp extends StatelessWidget {
   const FanderApp({super.key, required this.state});
@@ -119,19 +137,18 @@ class ShellState extends State<Shell> {
       ),
       label: label,
     );
-    const pages = [
-      (Ic.books, Ic.booksFill, 'Library'),
-      (Ic.search, Ic.search, 'Find'),
-      (Ic.pulse, Ic.pulse, 'Activity'),
-      (Ic.gear, Ic.gearFill, 'Settings'),
-    ];
+    const pages = shellTabs;
     final wide = MediaQuery.sizeOf(context).width >= 600;
-    Widget badged(int i, Widget icon) => Badge(isLabelVisible: i == 2 && running > 0, label: Text('$running'), child: icon);
+    Widget badged(int i, Widget icon) => Badge(isLabelVisible: i == _activityTab && running > 0, label: Text('$running'), child: icon);
     final body = IndexedStack(
       index: _tab,
       children: [
         LibraryPage(onAddStory: () => goTo(1)),
         FindPage(key: _find),
+        ListsPage(onSearchCollections: () {
+          goTo(1);
+          _find.currentState?.showLists();
+        }),
         ActivityPage(onAddStory: () => goTo(1)),
         const SettingsPage(),
       ],
@@ -187,7 +204,7 @@ class ShellState extends State<Shell> {
             : NavigationBar(
                 selectedIndex: _tab,
                 onDestinationSelected: goTo,
-                destinations: [for (final (i, (icon, selected, label)) in pages.indexed) dest(icon, selected, label, count: i == 2 ? running : 0)],
+                destinations: [for (final (i, (icon, selected, label)) in pages.indexed) dest(icon, selected, label, count: i == _activityTab ? running : 0)],
               ),
       ),
     );

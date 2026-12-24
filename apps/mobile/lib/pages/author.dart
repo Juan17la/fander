@@ -1,5 +1,6 @@
 // An author's page: everything one AO3 or Wattpad writer has posted, newest first, as search
 // result cards. Opened from the author's name on a result card or a story's details page.
+// AO3 writers also show their bio, their public bookmarks and Subscribe.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'details.dart';
 import 'list.dart';
+import 'lists.dart';
 
 /// Only AO3 and Wattpad list a writer's works; anonymous works have no one to list.
 bool hasAuthorPage(String site, String author) =>
@@ -80,14 +82,48 @@ class _AuthorPageState extends State<AuthorPage> {
   /// The writer's series (AO3) or reading lists (Wattpad); null while asked.
   List<ListHit>? _lists;
 
+  /// AO3: the writer's profile (bio, bookmarks link, subscription); null while asked or if it failed.
+  AuthorProfile? _profile;
+  bool? _subscribed;
+  bool _subscribing = false, _bioOpen = false;
+
   @override
   void initState() {
     super.initState();
     _load();
-    authorLists(site: widget.site, author: widget.author).then(
+    listsApi.authorLists(widget.site, widget.author).then(
       (l) => mounted ? setState(() => _lists = l) : null,
       onError: (_) => mounted ? setState(() => _lists = const []) : null, // the works still show
     );
+    if (widget.site == ao3Site) {
+      listsApi.profile(widget.author).then(
+        (p) => mounted
+            ? setState(() {
+                _profile = p;
+                _subscribed = p.subscribed;
+              })
+            : null,
+        onError: (_) {}, // no bio or buttons; the works still show
+      );
+    }
+  }
+
+  Future<void> _subscribe() async {
+    final p = _profile!;
+    setState(() => _subscribing = true);
+    final now = await ao3Toggle(
+      context,
+      on: _subscribed != true,
+      send: (on) => listsApi.subscribe(p.worksUrl, on),
+      loggedOut: 'Log in to AO3 in Settings to subscribe.',
+      done: 'Subscribed. AO3 emails you when ${widget.author} posts.',
+      undone: 'Unsubscribed from ${widget.author}.',
+    );
+    if (!mounted) return;
+    setState(() {
+      _subscribed = now ?? _subscribed;
+      _subscribing = false;
+    });
   }
 
   /// The next page of works.
@@ -97,7 +133,7 @@ class _AuthorPageState extends State<AuthorPage> {
       _error = null;
     });
     try {
-      final found = await authorWorks(site: widget.site, author: widget.author, page: _page + 1);
+      final found = await listsApi.authorWorks(widget.site, widget.author, _page + 1);
       _page++;
       _works.addAll(found.works);
       _total = found.total;
@@ -111,7 +147,10 @@ class _AuthorPageState extends State<AuthorPage> {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
+    final app = AppScope.of(context);
     final wattpad = widget.site == 'Wattpad';
+    final bio = _profile?.bio.trim() ?? '';
+    final longBio = bio.length > 280 || '\n'.allMatches(bio).length > 3;
     final noun = wattpad ? (_total == 1 ? 'story' : 'stories') : (_total == 1 ? 'work' : 'works');
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
     return Scaffold(
@@ -130,7 +169,35 @@ class _AuthorPageState extends State<AuthorPage> {
               ]),
             ),
           ]),
-          if (!wattpad && !AppScope.of(context).ao3)
+          if (bio.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(bio, maxLines: longBio && !_bioOpen ? 4 : null, overflow: longBio && !_bioOpen ? TextOverflow.ellipsis : null, style: TextStyle(fontSize: 15, height: 1.5, color: t.text)),
+            if (longBio)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(onPressed: () => setState(() => _bioOpen = !_bioOpen), child: Text(_bioOpen ? 'Show less' : 'Show more')),
+              ),
+          ],
+          if (_profile case final p?) ...[
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                onPressed: () => openList(context, p.bookmarksUrl, 'Bookmarks', widget.site, name: 'Bookmarks', owner: widget.author),
+                icon: AppIcon(Ic.bookmark, size: 18, color: t.primary),
+                label: const Text('Bookmarks'),
+              ),
+              // Not on the user's own profile: AO3 offers it, but subscribing to yourself is pointless.
+              if (p.user != app.ao3User && (!app.ao3 || _subscribed != null))
+                FilledButton.tonalIcon(
+                  onPressed: _subscribing ? null : _subscribe,
+                  icon: _subscribing
+                      ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.onSecondaryContainer))
+                      : AppIcon(_subscribed == true ? Ic.bellFill : Ic.bell, size: 18, color: t.onSecondaryContainer),
+                  label: Text(_subscribed == true ? 'Subscribed' : 'Subscribe'),
+                ),
+            ]),
+          ],
+          if (!wattpad && !app.ao3)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text('Logged out of AO3: it hides some works from guests.', style: TextStyle(fontSize: 13, color: t.muted)),

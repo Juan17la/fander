@@ -1,11 +1,12 @@
 //! Library: a "Continue reading" card in the primary container tone, then a grid of
-//! generated covers.
+//! generated covers. A group opened from Lists is the same shelf with only its stories.
 
 use crate::assets::icon;
 use crate::theme::{Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
-use fander_core::library::{Entry, Meta};
+use crate::pages::groups::GroupDialog;
+use fander_core::library::{Entry, Group, Meta};
 use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -169,9 +170,13 @@ pub(crate) fn percent_label(p: f64) -> String {
 
 impl Fander {
     pub(crate) fn render_library(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_shelf(None, cx)
+    }
+
+    /// Every story, or only `group`'s (titled with its name, with Back to Lists and its own actions).
+    pub(crate) fn render_shelf(&mut self, group: Option<Group>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let group = self.group_filter.and_then(|id| self.groups.iter().find(|g| g.id == id)).cloned();
         let shown: Vec<(usize, &Entry)> =
             self.books.iter().enumerate().filter(|(_, b)| matches(b, &q) && group.as_ref().is_none_or(|g| g.books.contains(&b.id))).collect();
         let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none() && group.is_none()).cloned();
@@ -179,6 +184,39 @@ impl Fander {
 
         let header = if let Some(sel) = &self.selected {
             self.selection_bar(sel, shown_ids.clone(), cx)
+        } else if let Some(g) = &group {
+            let (id, n) = (g.id, g.books.len());
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().flex().ml(px(-12.)).child(text_button("shelf-back", Some(icon::BACK), "Lists", &t).on_click(cx.listener(|this, _, _, cx| this.open_group(None, cx)))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_6()
+                        .child(div().min_w_0().child(large_title(g.name.clone(), &t)).child(div().mt_1().text_size(px(14.)).text_color(t.muted).child(format!("{n} {}", if n == 1 { "story" } else { "stories" }))))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_3()
+                                .child(div().w(px(300.)).child(self.search.clone()))
+                                .when(n > 0, |d| {
+                                    d.child(outlined_button("shelf-select", Some(icon::CHECK), "Select", &t).on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected = Some(vec![]);
+                                        cx.notify();
+                                    })))
+                                })
+                                .child(filled_button("shelf-add", Some(icon::PLUS), "Add stories", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Add(id), cx))))
+                                .child(text_button("shelf-rename", None, "Rename", &t).on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(GroupDialog::Rename(id), cx))))
+                                .child(text_button("shelf-delete", Some(icon::TRASH), "Delete group", &t).on_click(cx.listener(move |this, _, _, cx| this.delete_group(id, cx)))),
+                        ),
+                )
         } else {
             div()
             .flex()
@@ -206,7 +244,7 @@ impl Fander {
             )
         };
 
-        let body = if self.books.is_empty() {
+        let body = if self.books.is_empty() && group.is_none() {
             self.empty_library(cx).into_any_element()
         } else if shown.is_empty() {
             div()
@@ -217,7 +255,7 @@ impl Fander {
                 .gap_2()
                 .child(icon(if q.is_empty() { icon::FOLDER } else { icon::SEARCH }, 28., t.subtle))
                 .child(div().text_color(t.muted).child(if q.is_empty() {
-                    "Nothing in this group yet. Select stories, then add them to the group.".to_string()
+                    "Nothing in this group yet. Use Add stories to put some in.".to_string()
                 } else {
                     format!("No stories match \"{q}\".")
                 }))
@@ -255,18 +293,17 @@ impl Fander {
                 .flex_col()
                 .gap_8()
                 .child(header)
-                .when(!self.books.is_empty(), |d| d.child(self.group_chips(cx)))
                 .when_some(hero, |d, b| d.child(div().flex().flex_col().gap_4().child(section_heading("Continue reading", &t)).child(self.hero(&b, cx))))
-                .when(!self.books.is_empty(), |d| {
+                .when(!self.books.is_empty() && (!shown_ids.is_empty() || !q.is_empty()), |d| {
                     let heading = match (&group, q.is_empty()) {
                         (_, false) => format!("{count} found"),
-                        (Some(g), true) => g.name.clone(),
+                        (Some(_), true) => "Stories".to_string(),
                         (None, true) => "All stories".to_string(),
                     };
                     d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
                 })
                 .child(body),
-        )))
+        )).child(scrollbar(&self.library_scroll, &t)))
     }
 
     fn hero(&self, b: &Entry, cx: &mut Context<Self>) -> Div {

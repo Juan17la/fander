@@ -48,6 +48,8 @@ pub struct Incoming {
     meta: Meta,
     /// When a download began (unix seconds): a story deleted after that isn't added back.
     started: Option<i64>,
+    /// A file the user picked: it goes to the top even when it is already in the library.
+    imported: bool,
 }
 
 impl Incoming {
@@ -98,12 +100,13 @@ impl Incoming {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("txt").to_ascii_lowercase();
         let mut inc = Self::new(std::fs::read(path)?, &ext, None, &doc);
         inc.meta.site = "Imported".into();
+        inc.imported = true;
         Ok(inc)
     }
 
     /// A book received from another device by sync: its file and the metadata that came with it.
     pub fn from_parts(bytes: Vec<u8>, ext: &str, source_url: Option<String>, meta: Meta) -> Self {
-        Self { bytes, ext: ext.into(), source_url, meta, started: None }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None, imported: false }
     }
 
     fn sync_key(&self) -> String {
@@ -120,7 +123,7 @@ impl Incoming {
             words: doc.word_count() as i64,
             ..Default::default()
         };
-        Self { bytes, ext: ext.into(), source_url, meta, started: None }
+        Self { bytes, ext: ext.into(), source_url, meta, started: None, imported: false }
     }
 }
 
@@ -194,6 +197,9 @@ impl Library {
         ] {
             let _ = db.execute(&format!("ALTER TABLE books ADD COLUMN {col}"), []);
         }
+        // Books received by sync before 0.7 were placed by when they arrived: use their file time,
+        // as set_synced now does. Only those have a file older than their arrival.
+        db.execute("UPDATE books SET added=updated WHERE updated > 0 AND updated < added", [])?;
         db.execute_batch(crate::stats::SCHEMA)?;
         std::fs::create_dir_all(&books_dir)?;
         Ok(Self { db, books_dir })
@@ -254,6 +260,10 @@ impl Library {
         {
             self.db.execute("UPDATE books SET progress=?1 WHERE id=?2", params![progress * before as f64 / m.chapters as f64, id])?;
         }
+        // Importing again brings it to the top; updates and sync leave its place.
+        if inc.imported {
+            self.db.execute("UPDATE books SET added=unixepoch() WHERE id=?1", [id])?;
+        }
         // Added again after being deleted: sync must not delete it on the other device.
         self.db.execute("DELETE FROM removed WHERE key=?1", [inc.sync_key()])?;
         Ok(id)
@@ -270,12 +280,12 @@ impl Library {
         Ok(self.db.query_row("SELECT id FROM books WHERE source_url=?1", [url.trim()], |r| r.get(0)).optional()?)
     }
 
-    /// Most recently opened first, then most recently added.
+    /// Newest first, by when it was last opened or added, whichever is later.
     pub fn list(&self) -> Result<Vec<Entry>> {
         let mut stmt = self.db.prepare(
             "SELECT id, title, author, source_url, file, chapters, words, chapter, block,
                     site, fandoms, tags, summary, rating, status, progress, likes, reads, cover
-             FROM books ORDER BY COALESCE(opened, 0) DESC, added DESC, id DESC",
+             FROM books ORDER BY MAX(COALESCE(opened, 0), added) DESC, id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(Entry {
@@ -409,15 +419,18 @@ impl Library {
     }
 
     /// Sets what sync copied from the other device, keeping its timestamps so the next sync
-    /// sees both sides as equal (instead of this copy looking newer).
+    /// sees both sides as equal (instead of this copy looking newer). A received file takes its
+    /// place by the other device's file time, or by its reading time, never by when it arrived.
     pub fn set_synced(&self, id: i64, updated: Option<i64>, position: Option<(i64, i64, f64, i64)>) -> Result<()> {
         if let Some(u) = updated {
-            self.db.execute("UPDATE books SET updated=?1 WHERE id=?2", params![u, id])?;
+            self.db.execute("UPDATE books SET updated=?1, added=MIN(added, ?1) WHERE id=?2", params![u, id])?;
         }
         if let Some((chapter, block, progress, opened)) = position {
             self.db.execute(
-                "UPDATE books SET chapter=?1, block=?2, progress=?3, opened=?4 WHERE id=?5",
-                params![chapter, block, progress, opened, id],
+                // A book just received by sync takes its place by when it was read, not when it arrived.
+                "UPDATE books SET chapter=?1, block=?2, progress=?3, opened=?4,
+                 added=CASE WHEN ?6 THEN MIN(added, ?4) ELSE added END WHERE id=?5",
+                params![chapter, block, progress, opened, id, updated.is_some()],
             )?;
         }
         Ok(())
@@ -496,6 +509,69 @@ mod tests {
         let list = lib.list().unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list.iter().find(|e| e.id == a).unwrap().chapter, 2, "reading position kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newest_opened_or_added_comes_first() {
+        let dir = std::env::temp_dir().join(format!("fander-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = Library::open(&dir.join("t.db"), dir.join("books")).unwrap();
+        let import = |name: &str| {
+            let path = dir.join(format!("{name}.txt"));
+            std::fs::write(&path, name).unwrap();
+            lib.add(Incoming::from_file(&path).unwrap()).unwrap()
+        };
+        let at = |id: i64, added: i64, opened: Option<i64>| {
+            lib.db.execute("UPDATE books SET added=?1, opened=?2 WHERE id=?3", params![added, opened, id]).unwrap();
+        };
+        let order = || lib.list().unwrap().iter().map(|e| e.id).collect::<Vec<_>>();
+        let (a, b) = (import("a"), import("b"));
+
+        at(a, 100, Some(200));
+        at(b, 300, None);
+        assert_eq!(order(), [b, a], "imported after the other was opened");
+        at(a, 100, Some(400));
+        assert_eq!(order(), [a, b], "opened after the import");
+        assert_eq!(import("b"), b);
+        assert_eq!(order(), [b, a], "imported again");
+
+        // An update by URL keeps the story's place.
+        let url = || Incoming::from_parts(b"u".to_vec(), "txt", Some("https://x/u".into()), Meta::default());
+        let u = lib.add(url()).unwrap();
+        at(u, 50, None);
+        lib.add(url()).unwrap();
+        assert_eq!(order().last(), Some(&u));
+        // Received by sync with an older reading position: placed by that, not by its arrival.
+        lib.set_synced(b, Some(1), Some((0, 0, 0.5, 10))).unwrap();
+        assert_eq!(order(), [a, u, b]);
+        // Received unread: placed by the other device's file time, below what was read here.
+        let p = lib.add(Incoming::from_parts(b"p".to_vec(), "txt", Some("https://x/p".into()), Meta::default())).unwrap();
+        lib.set_synced(p, Some(20), None).unwrap();
+        assert_eq!(order(), [a, u, p, b]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn books_synced_before_take_their_file_time_once() {
+        let dir = std::env::temp_dir().join(format!("fander-repair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let (local, synced) = {
+            let lib = Library::open(&db, dir.join("books")).unwrap();
+            let add = |u: &str| lib.add(Incoming::from_parts(u.as_bytes().to_vec(), "txt", Some(u.into()), Meta::default())).unwrap();
+            let (local, synced) = (add("https://x/l"), add("https://x/s"));
+            lib.db.execute("UPDATE books SET added=1000, updated=1500 WHERE id=?1", [local]).unwrap();
+            lib.db.execute("UPDATE books SET added=5000, updated=200 WHERE id=?1", [synced]).unwrap(); // arrived at 5000, file from 200
+            (local, synced)
+        };
+        for _ in 0..2 {
+            let lib = Library::open(&db, dir.join("books")).unwrap();
+            let added = |id: i64| lib.db.query_row("SELECT added FROM books WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!((added(local), added(synced)), (1000, 200));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

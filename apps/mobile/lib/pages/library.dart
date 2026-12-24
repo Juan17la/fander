@@ -1,5 +1,6 @@
 // Library: Continue reading card, search, and the cover grid (port of crates/desktop/src/pages/library.rs).
 // Long-press (or Select) picks stories for bulk Update / Delete; the info button opens the details.
+// The same page shows one group's stories when opened from Lists.
 
 import 'dart:io';
 
@@ -55,8 +56,11 @@ bool bookMatches(BookEntry b, String q) {
 }
 
 class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key, required this.onAddStory});
-  final VoidCallback onAddStory;
+  const LibraryPage({super.key, this.onAddStory, this.group});
+  final VoidCallback? onAddStory;
+
+  /// Shows only this group's stories, as its own page.
+  final int? group;
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -66,21 +70,6 @@ class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
   final _scroll = ScrollController();
   Set<int>? _selected; // selection mode while not null
-  bool _list = false; // wide rows instead of the cover grid (remembered)
-  int? _group; // showing one group's stories; null shows all
-
-  @override
-  void initState() {
-    super.initState();
-    getSetting(key: 'library_view').then((v) {
-      if (mounted && v == 'list') setState(() => _list = true);
-    });
-  }
-
-  void _setList(bool list) {
-    setState(() => _list = list);
-    setSetting(key: 'library_view', value: list ? 'list' : 'gallery');
-  }
 
   @override
   void dispose() {
@@ -124,8 +113,13 @@ class _LibraryPageState extends State<LibraryPage> {
     await FilePicker.clearTemporaryFiles(); // the picker keeps its own copies in the cache
     await app.refreshBooks();
     if (!mounted) return;
-    setState(() => _importing = false);
     final ok = picked.length - errors.length;
+    setState(() {
+      _importing = false;
+      // Don't let a search or scroll position hide what was just imported (it comes first).
+      if (ok > 0) _search.clear();
+    });
+    if (ok > 0 && _scroll.hasClients) _scroll.jumpTo(0);
     _snack(errors.isEmpty ? (ok == 1 ? 'Imported.' : 'Imported $ok stories.') : errors.join('\n'));
   }
 
@@ -201,35 +195,41 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final t = Palette.of(context);
-    final books = app.books;
+    final group = app.groups.where((g) => g.id == widget.group).firstOrNull; // gone if deleted elsewhere
+    final inGroup = widget.group != null;
+    if (inGroup && group == null) return const Scaffold();
+    // The library: every story. A group: its own.
+    final books = group == null ? app.books : app.books.where((b) => group.books.contains(b.id)).toList();
     final q = _search.text.trim().toLowerCase();
-    final group = app.groups.where((g) => g.id == _group).firstOrNull; // gone if deleted elsewhere
-    final shown = books.where((b) => bookMatches(b, q) && (group == null || group.books.contains(b.id))).toList();
-    final hero = q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
+    final shown = books.where((b) => bookMatches(b, q)).toList();
+    final hero = !inGroup && q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
+    final list = app.libraryList;
 
     // Back leaves selection first.
-    return PopScope(
+    final page = PopScope(
       canPop: _selected == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) setState(() => _selected = null);
       },
       child: BackToTop(controller: _scroll, child: CustomScrollView(controller: _scroll, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        padding: EdgeInsets.fromLTRB(20, inGroup ? 0 : 16, 20, 0),
         sliver: SliverList.list(children: [
-          Row(children: [
-            AppIcon(Ic.mark, size: 22, color: t.primary),
-            const SizedBox(width: 8),
-            Expanded(child: Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600))),
-            TextButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StatsPage())),
-              icon: AppIcon(Ic.sparkle, size: 18, color: t.primary),
-              label: const Text('Your reading'),
-            ),
-          ]),
-          const SizedBox(height: 12),
+          if (!inGroup) ...[
+            Row(children: [
+              AppIcon(Ic.mark, size: 22, color: t.primary),
+              const SizedBox(width: 8),
+              Expanded(child: Text(app.prefs.name.isEmpty ? 'Fander' : 'Hi, ${app.prefs.name}', style: TextStyle(color: t.muted, fontWeight: FontWeight.w600))),
+              TextButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StatsPage())),
+                icon: AppIcon(Ic.sparkle, size: 18, color: t.primary),
+                label: const Text('Your reading'),
+              ),
+            ]),
+            const SizedBox(height: 12),
+          ],
           if (_selected != null) _selectionBar(shown) else Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: LargeTitle('Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'}')),
+            Expanded(child: LargeTitle(group?.name ?? 'Library', subtitle: '${books.length} ${books.length == 1 ? 'story' : 'stories'}')),
             if (books.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -240,6 +240,17 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ),
               const SizedBox(width: 8),
+            ],
+            if (group != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: IconButton.filledTonal(
+                  tooltip: 'Add stories',
+                  onPressed: () => addStories(context, group.id),
+                  icon: AppIcon(Ic.plus, size: 22, color: t.onSecondaryContainer),
+                ),
+              )
+            else if (books.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: IconButton.filledTonal(
@@ -250,9 +261,8 @@ class _LibraryPageState extends State<LibraryPage> {
                       : AppIcon(Ic.fileUp, size: 22, color: t.onSecondaryContainer),
                 ),
               ),
-            ],
           ]),
-          if (app.prefs.readAloud && !voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
+          if (!inGroup && app.prefs.readAloud && !voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
           if (books.isNotEmpty) ...[
             const SizedBox(height: 16),
             TextField(
@@ -274,67 +284,25 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
             ),
           ],
-          // Groups: tap to show one, long-press to rename or delete, + to make one.
-          if (books.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(label: const Text('All'), selected: group == null, onSelected: (_) => setState(() => _group = null)),
-                ),
-                for (final g in app.groups)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: GestureDetector(
-                      onLongPress: () => manageGroup(context, g, onDeleted: () => setState(() => _group = null)),
-                      child: ChoiceChip(
-                        label: Text('${g.name} · ${g.books.length}'),
-                        selected: group?.id == g.id,
-                        onSelected: (_) => setState(() => _group = group?.id == g.id ? null : g.id),
-                      ),
-                    ),
-                  ),
-                ActionChip(
-                  avatar: AppIcon(Ic.plus, size: 18, color: t.primary),
-                  label: Text(app.groups.isEmpty ? 'New group' : 'Group'),
-                  tooltip: 'New group',
-                  onPressed: () async {
-                    final name = await askGroupName(context);
-                    if (name == null) return;
-                    final id = await createGroup(name: name);
-                    await app.refreshBooks();
-                    if (mounted) setState(() => _group = id);
-                  },
-                ),
-              ]),
-            ),
-          ],
-          if (hero != null && group == null) ...[
+          if (hero != null) ...[
             const SectionHeading('Continue reading'),
             _HeroCard(book: hero, onResume: () => _open(hero)),
           ],
           if (books.isNotEmpty)
             Row(children: [
-              Expanded(child: SectionHeading(q.isNotEmpty ? '${shown.length} found' : group?.name ?? 'All stories')),
-              if (group != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: IconButton(tooltip: 'Add stories', onPressed: () => addStories(context, group.id), icon: AppIcon(Ic.plus, color: t.primary)),
-                ),
+              Expanded(child: SectionHeading(q.isNotEmpty ? '${shown.length} found' : inGroup ? 'Stories' : 'All stories')),
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: SegmentedButton<bool>(
                   segments: const [ButtonSegment(value: false, label: Text('Gallery')), ButtonSegment(value: true, label: Text('List'))],
-                  selected: {_list},
-                  onSelectionChanged: (v) => _setList(v.first),
+                  selected: {list},
+                  onSelectionChanged: (v) => app.setLibraryList(v.first),
                 ),
               ),
             ]),
         ]),
       ),
-      if (books.isEmpty)
+      if (!inGroup && books.isEmpty)
         SliverFillRemaining(hasScrollBody: false, child: _EmptyLibrary(onAddStory: widget.onAddStory, onImport: _importing ? null : _import))
       else if (shown.isEmpty)
         SliverPadding(
@@ -344,14 +312,14 @@ class _LibraryPageState extends State<LibraryPage> {
               AppIcon(q.isEmpty ? Ic.folder : Ic.search, size: 28, color: t.subtle),
               const SizedBox(height: 8),
               Text(
-                q.isNotEmpty ? 'No stories match "$q".' : 'Nothing in this group yet. Long-press stories to select them, then add them to the group.',
+                q.isNotEmpty ? 'No stories match "$q".' : 'Nothing in this group yet. Tap Add stories to pick some from your library.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.muted),
               ),
             ]),
           ),
         )
-      else if (_list)
+      else if (list)
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           sliver: SliverList.separated(
@@ -409,6 +377,20 @@ class _LibraryPageState extends State<LibraryPage> {
           }),
         ),
       ])),
+    );
+    if (group == null) return page;
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: AppIcon(Ic.arrowLeft, color: t.text)),
+        actions: [
+          IconButton(
+            tooltip: 'Options for ${group.name}',
+            onPressed: () => manageGroup(context, group, onDeleted: () => Navigator.pop(context)),
+            icon: AppIcon(Ic.more, color: t.text),
+          ),
+        ],
+      ),
+      body: page,
     );
   }
 }
@@ -621,7 +603,7 @@ class _VoicesCard extends StatelessWidget {
 
 class _EmptyLibrary extends StatelessWidget {
   const _EmptyLibrary({required this.onAddStory, required this.onImport});
-  final VoidCallback onAddStory;
+  final VoidCallback? onAddStory;
   final VoidCallback? onImport;
 
   @override

@@ -7,6 +7,7 @@ pub mod groups;
 pub mod languages;
 pub mod library;
 pub mod lists;
+pub mod lists_page;
 pub mod onboarding;
 pub mod reader;
 pub mod settings;

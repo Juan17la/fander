@@ -28,7 +28,8 @@ impl Fander {
     /// The section for `url` (an AO3 work with `chapters` chapters); None for other sites.
     /// Opening another story's details starts over, loading its first page.
     pub(crate) fn comments_section(&mut self, url: &str, chapters: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !url.starts_with("https://archiveofourown.org/") {
+        // Sample mode's invented works aren't on AO3: don't ask it for their comments.
+        if !url.starts_with("https://archiveofourown.org/") || crate::pages::lists_page::sample() {
             return None;
         }
         if self.comments.as_ref().is_none_or(|c| c.url != url) {

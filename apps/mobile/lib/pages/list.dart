@@ -1,15 +1,17 @@
-// A list's page: an AO3 collection, series or user's bookmarks, or a Wattpad reading list. Its
-// works as result cards, and "Download all as a group": one story at a time, with a pause between
-// them, into a library group named after the list (see AppState.downloadList).
+// A list's page: an AO3 collection, series, bookmarks or one of the user's own AO3 lists, or a
+// Wattpad reading list. Its works as result cards, and "Download all as a group": one story at a
+// time, with a pause between them, into a library group named after the list (see AppState.downloadList).
 
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
+import '../share.dart';
 import '../src/rust/api/fander.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'author.dart';
 import 'details.dart';
+import 'lists.dart';
 
 /// A list found by a search or on an author page; opens its page.
 class ListHitCard extends StatelessWidget {
@@ -21,12 +23,13 @@ class ListHitCard extends StatelessWidget {
     final t = Palette.of(context);
     final h = hit;
     final noun = h.site == 'Wattpad' ? (h.works == 1 ? 'story' : 'stories') : (h.works == 1 ? 'work' : 'works');
+    final author = h.kind == 'Author'; // a subscribed author: opens their page
     return Material(
       color: t.surface,
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => openList(context, h.url, h.kind, h.site, name: h.name, owner: h.owner),
+        onTap: () => author ? openAuthor(context, h.site, h.name) : openList(context, h.url, h.kind, h.site, name: h.name, owner: h.owner),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(children: [
@@ -34,18 +37,21 @@ class ListHitCard extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(14)),
-              child: Center(child: AppIcon(Ic.folder, size: 24, color: t.onSecondaryContainer)),
+              child: Center(child: AppIcon(author ? Ic.user : Ic.folder, size: 24, color: t.onSecondaryContainer)),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(h.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 17, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                 const SizedBox(height: 2),
-                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
+                Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty && h.owner != h.name) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
               ]),
             ),
-            const SizedBox(width: 8),
-            Text('${compact(h.works)} $noun', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.text)),
+            // Subscriptions come without a count.
+            if (h.works > 0) ...[
+              const SizedBox(width: 8),
+              Text('${compact(h.works)} $noun', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.text)),
+            ],
           ]),
         ),
       ),
@@ -53,12 +59,14 @@ class ListHitCard extends StatelessWidget {
   }
 }
 
-void openList(BuildContext context, String url, String kind, String site, {String name = '', String owner = ''}) =>
-    Navigator.push(context, MaterialPageRoute(builder: (_) => ListPage(url: url, kind: kind, site: site, name: name, owner: owner)));
+/// [personal]: one of the user's own AO3 lists, asked fresh each time, so it offers Refresh.
+void openList(BuildContext context, String url, String kind, String site, {String name = '', String owner = '', bool personal = false}) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ListPage(url: url, kind: kind, site: site, name: name, owner: owner, personal: personal)));
 
 class ListPage extends StatefulWidget {
-  const ListPage({super.key, required this.url, required this.kind, required this.site, this.name = '', this.owner = ''});
+  const ListPage({super.key, required this.url, required this.kind, required this.site, this.name = '', this.owner = '', this.personal = false});
   final String url, kind, site, name, owner;
+  final bool personal;
 
   @override
   State<ListPage> createState() => _ListPageState();
@@ -78,13 +86,18 @@ class _ListPageState extends State<ListPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refresh = false}) async {
     setState(() {
       _loading = true;
       _error = null;
+      if (refresh) {
+        _works.clear();
+        _page = _total = 0;
+        _hasMore = false;
+      }
     });
     try {
-      final found = await listWorks(url: widget.url, page: _page + 1);
+      final found = await listsApi.listWorks(widget.url, _page + 1);
       _page++;
       _works.addAll(found.works);
       _total = found.total;
@@ -99,22 +112,16 @@ class _ListPageState extends State<ListPage> {
 
   bool get _wattpad => widget.site == 'Wattpad';
 
-  /// More than 15 stories: say first how long it takes and why, then start.
+  /// More than 15 stories, or a count the site doesn't give: say first how long it takes and why, then start.
   Future<void> _downloadAll() async {
     final app = AppScope.of(context);
-    final n = _total > 0 ? _total : _works.length;
-    if (n > 15) {
-      final perStory = _wattpad ? 3 : 6; // seconds: the download plus the pause between stories
-      final minutes = (n * perStory / 60).ceil();
+    final n = _total > 0 ? _total : (_hasMore ? null : _works.length);
+    if (downloadAllPrompt(n, wattpad: _wattpad) case (final title, final text)) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Download all $n stories?'),
-          content: Text(
-            'Fander downloads them one at a time with a short pause in between, so ${_wattpad ? 'Wattpad' : 'AO3'} '
-            "doesn't block you for asking too much at once. That takes about ${minutes < 2 ? 'a minute' : '$minutes minutes'}. "
-            'Keep Fander open meanwhile; you can stop it any time, and what is downloaded stays.',
-          ),
+          title: Text(title),
+          content: Text(text),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Download all')),
@@ -123,21 +130,27 @@ class _ListPageState extends State<ListPage> {
       );
       if (ok != true) return;
     }
-    app.downloadList(widget.url, _name.isEmpty ? widget.kind : _name, widget.site, n);
+    app.downloadList(widget.url, _name.isEmpty ? widget.kind : _name, widget.site, n ?? 0);
   }
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final t = Palette.of(context);
-    final noun = _wattpad ? (_total == 1 ? 'story' : 'stories') : (_total == 1 ? 'work' : 'works');
+    final count = listCount(_total, _works.length, hasMore: _hasMore, wattpad: _wattpad);
     final job = app.listJob?.url == widget.url ? app.listJob : null;
     final running = job != null && !job.finished;
     final busyElsewhere = app.listJob != null && !app.listJob!.finished && !running;
     final group = app.groups.where((g) => g.sourceUrl == widget.url).firstOrNull;
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
     return Scaffold(
-      appBar: AppBar(leading: IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: AppIcon(Ic.arrowLeft, color: t.text))),
+      appBar: AppBar(
+        leading: IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: AppIcon(Ic.arrowLeft, color: t.text)),
+        actions: [
+          if (widget.personal) IconButton(tooltip: 'Refresh', onPressed: _loading ? null : () => _load(refresh: true), icon: AppIcon(Ic.refresh, color: t.text)),
+          IconButton(tooltip: 'Open in browser', onPressed: () => openInBrowser(widget.url), icon: AppIcon(Ic.link, color: t.text)),
+        ],
+      ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(side, 0, side, 32),
         children: [
@@ -162,8 +175,8 @@ class _ListPageState extends State<ListPage> {
                       )
                     : Text('by $_owner', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: t.muted)),
               ),
-            if (_owner.isNotEmpty && _page > 0) Text('  ·  ', style: TextStyle(color: t.muted)),
-            if (_page > 0) Text('${compact(_total)} $noun', style: TextStyle(fontSize: 14, color: t.muted)),
+            if (_owner.isNotEmpty && count != null) Text('  ·  ', style: TextStyle(color: t.muted)),
+            if (count != null) Text(count, style: TextStyle(fontSize: 14, color: t.muted)),
           ]),
           const SizedBox(height: 16),
           if (running)
@@ -174,7 +187,7 @@ class _ListPageState extends State<ListPage> {
                 Row(children: [
                   Expanded(
                     child: Text(
-                      job.stopping ? 'Stopping after this story…' : 'Downloading ${job.done} of ${job.total}${job.failed > 0 ? ' · ${job.failed} failed' : ''}',
+                      job.stopping ? 'Stopping after this story…' : 'Downloading ${job.progress}${job.failed > 0 ? ' · ${job.failed} failed' : ''}',
                       style: TextStyle(fontWeight: FontWeight.w600, color: t.text),
                     ),
                   ),
@@ -194,7 +207,7 @@ class _ListPageState extends State<ListPage> {
               height: 48,
               child: FilledButton.icon(
                 onPressed: busyElsewhere || (_page == 0 && _loading) || (_page > 0 && _works.isEmpty) ? null : _downloadAll,
-                icon: AppIcon(Ic.download, size: 20, color: t.onPrimary),
+                icon: AppIcon(Ic.download, size: 20),
                 label: Text(group == null ? 'Download all as a group' : 'Download the rest into "${group.name}"', overflow: TextOverflow.ellipsis),
               ),
             ),
@@ -225,25 +238,13 @@ class _ListPageState extends State<ListPage> {
               ),
             ),
           if (_error case final msg?)
-            Container(
-              margin: const EdgeInsets.only(top: 12),
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(msg, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
-                const SizedBox(height: 10),
-                FilledButton.tonal(onPressed: _load, child: const Text('Try again')),
-              ]),
-            )
+            LoadError(msg, onRetry: _load)
           else if (_loading)
             const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Center(child: CircularProgressIndicator()))
           else if (_works.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 16),
-              child: Text(
-                _total > 0 ? "This list's works are hidden from guests or can't be downloaded." : 'Nothing in this list yet.',
-                style: TextStyle(fontSize: 14, color: t.muted),
-              ),
+              child: Text(emptyListText(widget.kind, _total), style: TextStyle(fontSize: 14, color: t.muted)),
             )
           else if (_hasMore)
             Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton(onPressed: _load, child: const Text('Load more'))),
