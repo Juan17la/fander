@@ -300,7 +300,7 @@ impl Fander {
             (false, false) => "works",
         };
         let mut meta = vec![l.list.kind().to_string(), short_site(l.list.site().name()).to_string()];
-        if !l.owner.is_empty() {
+        if !l.owner.is_empty() && l.owner != l.name {
             meta.push(format!("by {}", l.owner));
         }
         let (list, name, owner) = (l.list.clone(), l.name.clone(), l.owner.clone());
