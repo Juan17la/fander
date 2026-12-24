@@ -1,6 +1,8 @@
-// Find stories: search AO3 and Wattpad at once without leaving the app, or paste (or share) a
-// story's link to add it (link_lookup.dart). Results from every site go into one mixed list as
-// they arrive, each card saying where it came from; they download through Activity.
+// Find stories: search AO3 (and Wattpad, once turned on) without leaving the app, or paste (or
+// share) a story's link to add it (link_lookup.dart). Results from every site go into one mixed
+// list as they arrive, each card saying where it came from; they download through Activity.
+// AO3 alone gets every AO3 filter; with Wattpad on only the shared ones are sent (`searchForSites`),
+// the others kept for when AO3 is alone again.
 // Port of crates/desktop/src/pages/find.rs.
 
 import 'dart:async';
@@ -20,12 +22,28 @@ import 'link_lookup.dart';
 import 'ao3_account.dart';
 
 const _ratings = [('Any', ''), ('General', 'General'), ('Teen', 'Teen'), ('Mature', 'Mature'), ('Explicit', 'Explicit')];
-final _sorts = searchSorts();
+final _sorts = searchSorts(), _ao3Sorts = searchAo3Sorts(), _directions = [('Default', ''), ...searchSortDirections()];
 final _languages = [('Any', ''), ...searchLanguages()];
+
+/// Every AO3 language, the ones Wattpad has too (the most used) first.
+final _allLanguages = [..._languages, ...searchAo3Languages().where((l) => !_languages.any((w) => w.$2 == l.$2))];
 final _lengths = searchLengths();
 final _crossovers = searchCrossovers();
+final _warnings = searchWarnings(), _categories = searchCategories(), _completion = searchCompletion();
+
+/// "Updated" choices: (label, a range of `dateRange`).
+const _updatedChoices = [('Any time', ''), ('Last week', '< 1 week'), ('Last month', '< 1 month'), ('Last year', '< 1 year')];
+const _numberHint = 'Use a number or a range, like 1000-5000, >1000 or 1000+.';
+const _dateHint = 'Use a time, like 2 weeks, < 1 month or > 1 year ago.';
 const _hideAuthorsSetting = 'search_hide_authors', _hideWordsSetting = 'search_hide_words';
 const _sitesSetting = 'search_sites';
+const _ao3 = 'Archive of Our Own';
+
+/// The websites to search: the saved choice (of those still offered), else AO3 alone.
+Set<String> chosenSites(String? saved, Iterable<String> offered) {
+  final names = (saved ?? '').split(',').toSet().intersection(offered.toSet());
+  return names.isNotEmpty ? names : {_ao3};
+}
 
 /// Answers this quick are interleaved with each other; later ones go below what is being read.
 const _settle = Duration(seconds: 3);
@@ -81,18 +99,29 @@ class FindPageState extends State<FindPage> {
     _TagBox('freeform', 'Tags', 'Type to pick, e.g. Slow Burn'),
     _TagBox('any', 'Leave out', 'Tags to leave out, e.g. Major Character Death'),
   ];
-  String _rating = '', _sort = '_score';
+  String _rating = '', _sort = '_score', _direction = '';
 
-  /// A code of `searchLanguages`, a range of `searchLengths`, a value of `searchCrossovers`.
-  String _language = '', _length = '', _crossover = '';
+  /// A value of `searchCompletion`; ids of `searchWarnings` and `searchCategories`.
+  String _complete = '';
+  final _warningIds = <String>{}, _categoryIds = <String>{};
+  bool _singleChapter = false;
+
+  /// A code of `_allLanguages`, a range of `searchLengths`, a value of `searchCrossovers`, of `_updatedChoices`.
+  String _language = '', _length = '', _crossover = '', _updated = '';
 
   /// Authors and summary words to hide, comma-separated (remembered between runs).
   final _hideAuthors = TextEditingController(), _hideWords = TextEditingController();
-  bool _complete = false;
+
+  /// Title words, creator names, typed ranges (they replace the length or updated choice), all AO3 only.
+  final _title = TextEditingController(), _creators = TextEditingController();
+  final _lengthText = TextEditingController(), _updatedText = TextEditingController();
+  final _kudos = TextEditingController(), _views = TextEditingController(), _comments = TextEditingController(), _bookmarks = TextEditingController();
+  List<TextEditingController> get _texts => [_hideAuthors, _hideWords, _title, _creators, _lengthText, _updatedText, _kudos, _views, _comments, _bookmarks];
   final _sites = searchSites();
 
   /// Names of the websites to search (remembered between runs).
-  late Set<String> _chosen = {for (final s in _sites) s.name};
+  Set<String> _chosen = {_ao3};
+  bool get _ao3Alone => _chosen.length == 1 && _chosen.contains(_ao3);
 
   /// The search the results belong to; null before the first one.
   SearchQuery? _query;
@@ -171,13 +200,19 @@ class FindPageState extends State<FindPage> {
   void initState() {
     super.initState();
     getSetting(key: _sitesSetting).then((saved) {
-      final names = (saved ?? '').split(',').toSet().intersection(_chosen);
-      if (mounted && names.isNotEmpty) setState(() => _chosen = names);
+      if (mounted) setState(() => _chosen = chosenSites(saved, _sites.map((s) => s.name)));
     });
     // The Filters count and chips follow these boxes as they're typed in.
-    for (final c in [_hideAuthors, _hideWords]) {
+    for (final c in _texts) {
       c.addListener(() => setState(() {}));
     }
+    // A typed range replaces the choice above it.
+    _lengthText.addListener(() {
+      if (_lengthText.text.isNotEmpty) _length = '';
+    });
+    _updatedText.addListener(() {
+      if (_updatedText.text.isNotEmpty) _updated = '';
+    });
     getSetting(key: _hideAuthorsSetting).then((v) => _hideAuthors.text = v ?? '');
     getSetting(key: _hideWordsSetting).then((v) => _hideWords.text = v ?? '');
   }
@@ -185,8 +220,9 @@ class FindPageState extends State<FindPage> {
   @override
   void dispose() {
     _words.dispose();
-    _hideAuthors.dispose();
-    _hideWords.dispose();
+    for (final c in _texts) {
+      c.dispose();
+    }
     _scroll.dispose();
     _changed.dispose();
     _lFandom.wait?.cancel();
@@ -298,17 +334,13 @@ class FindPageState extends State<FindPage> {
     for (final b in _boxes) {
       if (_takeTyped(b) case final msg?) return _say(msg);
     }
-    if (_words.text.trim().isEmpty && _boxes.every((b) => b.picked.isEmpty)) return _say('Type some words, or pick a fandom, a relationship or a tag first.');
+    final query = _sent;
+    if (_rangeProblem(query) case final msg?) return _say(msg);
+    if (searchIsEmpty(query: query)) return _say('Type some words, or pick a fandom, a tag or another filter first.');
     FocusScope.of(context).unfocus();
-    String picked(int i) => _boxes[i].picked.join(', ');
     setState(() {
       _link = null;
-      _query = SearchQuery(
-          words: _words.text, fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
-          rating: _rating, complete: _complete ? 'T' : '', sort: _sort,
-          exclude: picked(4), language: _language, length: _length, crossover: _crossover, hideAuthors: _hideAuthors.text, hideWords: _hideWords.text,
-          title: '', creators: '', singleChapter: false, warnings: const [], categories: const [], sortDirection: '',
-          hits: '', kudos: '', comments: '', bookmarks: '', updated: '');
+      _query = query;
       setSetting(key: _hideAuthorsSetting, value: _hideAuthors.text);
       setSetting(key: _hideWordsSetting, value: _hideWords.text);
       _results = [for (final s in _sites) if (_chosen.contains(s.name)) _SiteResults(s)];
@@ -400,27 +432,46 @@ class FindPageState extends State<FindPage> {
     });
   }
 
+  /// The search with every filter set, AO3-only ones included; `_sent` is what goes out.
+  SearchQuery get _full {
+    String picked(int i) => _boxes[i].picked.join(', ');
+    final length = _lengthText.text.trim(), updated = _updatedText.text.trim();
+    return SearchQuery(
+        words: _words.text, title: _title.text.trim(), creators: _creators.text.trim(),
+        fandom: picked(0), relationship: picked(1), characters: picked(2), tags: picked(3),
+        rating: _rating, complete: _complete, singleChapter: _singleChapter, warnings: [..._warningIds], categories: [..._categoryIds],
+        sort: _sort, sortDirection: _direction, exclude: picked(4), language: _language,
+        // The typed range is AO3 only here: with Wattpad on it is kept but not sent.
+        length: length.isEmpty ? _length : (_ao3Alone ? length : ''),
+        crossover: _crossover, hideAuthors: _hideAuthors.text, hideWords: _hideWords.text,
+        hits: _views.text.trim(), kudos: _kudos.text.trim(), comments: _comments.text.trim(), bookmarks: _bookmarks.text.trim(),
+        updated: updated.isEmpty ? _updated : updated);
+  }
+
+  /// What the chosen sites are sent, and what the chips and the Filters count show.
+  SearchQuery get _sent => searchForSites(query: _full, sites: [..._chosen]);
+
+  /// A typed range that would be sent but can't be read: searching would quietly ignore it.
+  static String? _rangeProblem(SearchQuery q) {
+    for (final (label, v) in [('Length', q.length), ('Kudos', q.kudos), ('Hits', q.hits), ('Comments', q.comments), ('Bookmarks', q.bookmarks)]) {
+      if (numberRange(text: v) == null) return '$label: $_numberHint';
+    }
+    return dateRange(text: q.updated) == null ? 'Updated: $_dateHint' : null;
+  }
+
   void _toggleSite(SiteInfo site, bool on) {
     if (!on && _chosen.length == 1) return _say('Keep at least one website.');
+    _setSites(on ? {..._chosen, site.name} : ({..._chosen}..remove(site.name)));
+  }
+
+  /// What is sent changes with the sites (AO3 alone gets every filter), so the search is redone.
+  void _setSites(Set<String> names) {
     setState(() {
-      if (on) {
-        _chosen.add(site.name);
-      } else {
-        _chosen.remove(site.name);
-        _results.removeWhere((r) => r.site.name == site.name);
-        bool other((_SiteResults, int) e) => e.$1.site.name != site.name;
-        _fixed = _merged.take(_fixed).where(other).length;
-        _merged.retainWhere(other);
-        _group.removeWhere((g) => g.$1.site.name == site.name);
-        if (_only == site.name) _only = null;
-      }
+      _chosen = names;
+      if (!names.contains(_only)) _only = null;
     });
     setSetting(key: _sitesSetting, value: _chosen.join(','));
-    if (on && _query != null) {
-      final r = _SiteResults(site);
-      setState(() => _results.add(r));
-      _load(r);
-    }
+    if (_query != null && _link == null) _find(show: false);
   }
 
   /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
@@ -530,13 +581,15 @@ class FindPageState extends State<FindPage> {
   Widget _label(String text) => Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 6), child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.of(context).muted)));
 
-  Widget _field(TextEditingController c, String hint, [String? icon, Widget? suffix]) => TextField(
+  Widget _field(TextEditingController c, String hint, [String? icon, Widget? suffix, String? error]) => TextField(
         controller: c,
         textInputAction: TextInputAction.search,
         onSubmitted: (_) => _find(),
         onTapOutside: (_) => FocusScope.of(context).unfocus(),
         decoration: InputDecoration(
           hintText: hint,
+          errorText: error,
+          errorMaxLines: 3,
           prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: Palette.of(context).muted)),
           suffixIcon: suffix,
         ),
@@ -632,22 +685,53 @@ class FindPageState extends State<FindPage> {
     ]);
   }
 
-  Widget _choices(List<(String, String)> items, String selected, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final (label, value) in items) ChoiceChip(label: Text(label), selected: selected == value, onSelected: (_) => _set(() => pick(value))),
+  /// One of `items` (none lit when `selected` is null); `onPick` also runs (e.g. to clear a typed range the choice replaces).
+  Widget _choices(List<(String, String)> items, String? selected, ValueChanged<String> pick, {VoidCallback? onPick}) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (label, value) in items)
+          ChoiceChip(
+            label: Text(label),
+            selected: selected == value,
+            onSelected: (_) {
+              onPick?.call();
+              _set(() => pick(value));
+            },
+          ),
       ]);
 
   static String _named(List<(String, String)> items, String value) => items.firstWhere((e) => e.$2 == value, orElse: () => (value, value)).$1;
 
-  /// Every filter that is on, as (chip text, how to turn it off): shown under the Filters button.
-  List<(String, VoidCallback)> get _active => [
+  /// Several of `items` at once (AO3 finds works with all of them).
+  Widget _several(List<(String, String)> items, Set<String> on) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (label, id) in items) FilterChip(label: Text(label), selected: on.contains(id), onSelected: (v) => _set(() => v ? on.add(id) : on.remove(id))),
+      ]);
+
+  /// Every filter `q` sends, as (chip text, how to turn it off): shown under the Filters button.
+  List<(String, VoidCallback)> _activeIn(SearchQuery q) => [
         for (final (i, b) in _boxes.indexed)
           for (final name in b.picked) (i == 4 ? 'Without $name' : name, () => _unpick(b, name)),
-        if (_rating.isNotEmpty) (_named(_ratings, _rating), () => _set(() => _rating = '')),
-        if (_sort != '_score') ('Sort: ${_named(_sorts, _sort)}', () => _set(() => _sort = '_score')),
-        if (_complete) ('Complete only', () => _set(() => _complete = false)),
-        if (_language.isNotEmpty) (_named(_languages, _language), () => _set(() => _language = '')),
-        if (_length.isNotEmpty) (_named(_lengths, _length), () => _set(() => _length = '')),
-        if (_crossover.isNotEmpty) ('Crossovers: ${_named(_crossovers, _crossover).toLowerCase()}', () => _set(() => _crossover = '')),
+        if (q.title.isNotEmpty) ('Title: ${q.title}', () => _set(_title.clear)),
+        if (q.creators.isNotEmpty) ('Author: ${q.creators}', () => _set(_creators.clear)),
+        if (q.rating.isNotEmpty) (q.rating, () => _set(() => _rating = '')),
+        for (final id in q.warnings) (_named(_warnings, id), () => _set(() => _warningIds.remove(id))),
+        for (final id in q.categories) (_named(_categories, id), () => _set(() => _categoryIds.remove(id))),
+        if (q.complete.isNotEmpty) (_named(_completion, q.complete), () => _set(() => _complete = '')),
+        if (q.crossover.isNotEmpty) ('Crossovers: ${_named(_crossovers, q.crossover).toLowerCase()}', () => _set(() => _crossover = '')),
+        if (q.singleChapter) ('One chapter only', () => _set(() => _singleChapter = false)),
+        if (q.length.isNotEmpty)
+          (_lengths.any((l) => l.$2 == q.length) ? _named(_lengths, q.length) : '${q.length} words', () => _set(() {
+                _length = '';
+                _lengthText.clear();
+              })),
+        if (q.language.isNotEmpty) (_named(_allLanguages, q.language), () => _set(() => _language = '')),
+        if (q.updated.isNotEmpty)
+          ('Updated ${_updatedChoices.any((u) => u.$2 == q.updated) ? _named(_updatedChoices, q.updated).toLowerCase() : q.updated}', () => _set(() {
+                _updated = '';
+                _updatedText.clear();
+              })),
+        for (final (label, value, box) in [('Kudos', q.kudos, _kudos), ('Hits', q.hits, _views), ('Comments', q.comments, _comments), ('Bookmarks', q.bookmarks, _bookmarks)])
+          if (value.isNotEmpty) ('$label $value', () => _set(box.clear)),
+        if (q.sort.isNotEmpty && q.sort != '_score') ('Sort: ${_named(_ao3Alone ? _ao3Sorts : _sorts, q.sort)}', () => _set(() => _sort = '_score')),
+        if (q.sortDirection.isNotEmpty) (_named(_directions, q.sortDirection), () => _set(() => _direction = '')),
         if (_hideAuthors.text.trim().isNotEmpty) ('Hiding authors: ${_hideAuthors.text.trim()}', () => _clearHidden(_hideAuthors, _hideAuthorsSetting)),
         if (_hideWords.text.trim().isNotEmpty) ('Hiding words: ${_hideWords.text.trim()}', () => _clearHidden(_hideWords, _hideWordsSetting)),
       ];
@@ -655,6 +739,39 @@ class FindPageState extends State<FindPage> {
   void _clearHidden(TextEditingController c, String setting) {
     _set(c.clear);
     setSetting(key: setting, value: '');
+  }
+
+  /// Every filter back to none, the AO3-only ones kept aside too; the search words stay.
+  void _clearAll() {
+    for (final b in _boxes) {
+      b.picked.clear();
+    }
+    for (final c in _texts) {
+      c.clear();
+    }
+    setSetting(key: _hideAuthorsSetting, value: '');
+    setSetting(key: _hideWordsSetting, value: '');
+    _set(() {
+      _rating = _complete = _direction = _language = _length = _crossover = _updated = '';
+      _sort = '_score';
+      _warningIds.clear();
+      _categoryIds.clear();
+      _singleChapter = false;
+    });
+    _loadPopular();
+  }
+
+  /// AO3's whole language list, searchable, in its own sheet over the filters.
+  Future<void> _pickLanguage() async {
+    final code = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: Palette.of(context).surface,
+      builder: (_) => _LanguagePicker(selected: _language),
+    );
+    if (code != null) _set(() => _language = code);
   }
 
   /// All the filters, grouped, in a tall sheet that ends in Search. Same controls as before; they
@@ -676,14 +793,16 @@ class FindPageState extends State<FindPage> {
               listenable: _changed,
               builder: (_, _) {
                 final t = Palette.of(context);
+                final q = _sent, alone = _ao3Alone, problem = _rangeProblem(q);
+                Widget heading(String title) => Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text));
                 Widget group(String title, List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
-                      ),
+                      Padding(padding: const EdgeInsets.only(top: 20), child: heading(title)),
                       ...children,
                     ]);
                 Widget note(String text) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(text, style: TextStyle(fontSize: 13, color: t.muted)));
+                String? numberError(TextEditingController c) => numberRange(text: c.text) == null ? _numberHint : null;
+                // Rarely used, so folded until one is set.
+                final popularity = [('Kudos', _kudos), ('Hits', _views), ('Comments', _comments), ('Bookmarks', _bookmarks)];
                 return Column(children: [
                   Expanded(
                     child: ListView(
@@ -691,7 +810,15 @@ class FindPageState extends State<FindPage> {
                       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                       children: [
-                        Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text)),
+                        Row(children: [
+                          Expanded(child: Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text))),
+                          if (_activeIn(q).isNotEmpty) TextButton(onPressed: _clearAll, child: const Text('Clear all')),
+                        ]),
+                        if (!alone)
+                          Row(children: [
+                            Expanded(child: Text('Search only AO3 to use all of its filters.', style: TextStyle(fontSize: 14, color: t.muted))),
+                            TextButton(onPressed: () => _setSites({_ao3}), child: const Text('Only AO3')),
+                          ]),
                         group('What to find', [
                           _label('Fandom'),
                           _tagBox(_boxes[0]),
@@ -701,27 +828,79 @@ class FindPageState extends State<FindPage> {
                           _tagBox(_boxes[2]),
                           _label('Tags'),
                           _tagBox(_boxes[3]),
+                          if (alone) ...[
+                            _label('Title'),
+                            _field(_title, 'Words in the title'),
+                            _label('Author'),
+                            _field(_creators, 'e.g. name1, name2'),
+                          ],
                         ]),
                         group('Narrow down', [
                           _label('Rating'),
-                          _choices(_ratings, _rating, (v) => _rating = v),
-                          _label('Sort by'),
-                          _choices(_sorts, _sort, (v) => _sort = v),
-                          if (_sort != '_score' && _chosen.contains('Wattpad')) note("Wattpad can't sort, so its results are sorted among those loaded."),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Complete only'),
-                            value: _complete,
-                            onChanged: (v) => _set(() => _complete = v),
-                          ),
-                          _label('Language'),
-                          _choices(_languages, _language, (v) => _language = v),
-                          if (_language.isEmpty && _chosen.contains('Wattpad')) note('Wattpad shows English stories unless you pick a language.'),
+                          _choices([..._ratings, if (alone) ('Not Rated', 'Not Rated')], q.rating, (v) => _rating = v),
+                          if (alone) ...[
+                            _label('Warnings'),
+                            _several(_warnings, _warningIds),
+                            _label('Category'),
+                            _several(_categories, _categoryIds),
+                          ],
+                          _label('Status'),
+                          _choices(_completion, q.complete, (v) => _complete = v),
+                          if (alone) ...[
+                            _label('Crossovers'),
+                            _choices(_crossovers, q.crossover, (v) => _crossover = v),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('One chapter only'),
+                              value: _singleChapter,
+                              onChanged: (v) => _set(() => _singleChapter = v),
+                            ),
+                          ],
                           _label('Length'),
-                          _choices(_lengths, _length, (v) => _length = v),
-                          if (_chosen.contains('Archive of Our Own')) ...[
-                            _label('Crossovers (AO3 only)'),
-                            _choices(_crossovers, _crossover, (v) => _crossover = v),
+                          _choices(_lengths, alone && _lengthText.text.isNotEmpty ? null : q.length, (v) => _length = v, onPick: _lengthText.clear),
+                          if (alone) ...[const SizedBox(height: 8), _field(_lengthText, 'Or type a word count, e.g. 1000-5000', null, null, numberError(_lengthText))],
+                          _label('Language'),
+                          if (alone)
+                            OutlinedButton(
+                              onPressed: _pickLanguage,
+                              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
+                              child: Row(children: [
+                                Expanded(child: Text(_language.isEmpty ? 'Any language' : _named(_allLanguages, _language))),
+                                AppIcon('caret-down', size: 18, color: t.muted),
+                              ]),
+                            )
+                          else
+                            _choices(_languages, q.language, (v) => _language = v),
+                          if (q.language.isEmpty && _chosen.contains('Wattpad')) note('Wattpad shows English stories unless you pick a language.'),
+                          if (alone) ...[
+                            _label('Updated'),
+                            _choices(_updatedChoices, _updatedText.text.isNotEmpty ? null : q.updated, (v) => _updated = v, onPick: _updatedText.clear),
+                            const SizedBox(height: 8),
+                            _field(_updatedText, 'Or type a time, e.g. < 2 weeks', null, null, dateRange(text: _updatedText.text) == null ? _dateHint : null),
+                          ],
+                        ]),
+                        if (alone)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: ExpansionTile(
+                              initiallyExpanded: popularity.any((p) => p.$2.text.isNotEmpty),
+                              tilePadding: EdgeInsets.zero,
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                              title: heading('Popularity'),
+                              children: [
+                                for (final (label, box) in popularity) ...[_label(label), _field(box, 'e.g. 1000+ or 100-500', null, null, numberError(box))],
+                              ],
+                            ),
+                          ),
+                        group('Sort by', [
+                          const SizedBox(height: 8),
+                          _choices(alone ? _ao3Sorts : _sorts, q.sort.isEmpty ? '_score' : q.sort, (v) => _sort = v),
+                          if (q.sort.isNotEmpty && q.sort != '_score' && _chosen.contains('Wattpad')) note("Wattpad can't sort, so its results are sorted among those loaded."),
+                          if (alone) ...[
+                            _label('Direction'),
+                            _choices(_directions, q.sortDirection, (v) => _direction = v),
                           ],
                         ]),
                         group('Hide', [
@@ -735,6 +914,11 @@ class FindPageState extends State<FindPage> {
                       ],
                     ),
                   ),
+                  if (problem != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                      child: Text(problem, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
+                    ),
                   SafeArea(
                     top: false,
                     child: Padding(
@@ -743,10 +927,12 @@ class FindPageState extends State<FindPage> {
                         width: double.infinity,
                         height: 48,
                         child: FilledButton.icon(
-                          onPressed: () {
-                            Navigator.pop(sheet);
-                            _find();
-                          },
+                          onPressed: problem != null
+                              ? null
+                              : () {
+                                  Navigator.pop(sheet);
+                                  _find();
+                                },
                           icon: AppIcon(Ic.search, size: 20, color: t.onPrimary),
                           label: const Text('Search'),
                         ),
@@ -764,7 +950,7 @@ class FindPageState extends State<FindPage> {
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     final loading = _results.any((r) => r.loading);
-    final active = _active;
+    final active = _activeIn(_sent);
 
     // Tablets: a readable column instead of edge-to-edge cards.
     final side = ((MediaQuery.sizeOf(context).width - 840) / 2).clamp(20.0, double.infinity);
@@ -775,7 +961,7 @@ class FindPageState extends State<FindPage> {
       children: [
         const LargeTitle('Find stories'),
         const SizedBox(height: 4),
-        Text('Search AO3 and Wattpad, or paste a link to any story.', style: TextStyle(fontSize: 15, color: t.muted)),
+        Text('Search AO3, add Wattpad if you like, or paste a link to any story.', style: TextStyle(fontSize: 15, color: t.muted)),
         const SizedBox(height: 16),
         SegmentedButton<bool>(
           showSelectedIcon: false,
@@ -841,6 +1027,7 @@ class FindPageState extends State<FindPage> {
                   onDeleted: off,
                   deleteButtonTooltipMessage: 'Remove $text',
                 ),
+              TextButton(onPressed: _clearAll, child: const Text('Clear all')),
             ]),
           ),
         ],
@@ -969,5 +1156,59 @@ class FindPageState extends State<FindPage> {
           ),
         ),
     ];
+  }
+}
+
+/// AO3's languages with a box to narrow them down; pops the chosen code ("" for any).
+class _LanguagePicker extends StatefulWidget {
+  const _LanguagePicker({required this.selected});
+  final String selected;
+
+  @override
+  State<_LanguagePicker> createState() => _LanguagePickerState();
+}
+
+class _LanguagePickerState extends State<_LanguagePicker> {
+  final _typed = TextEditingController();
+
+  @override
+  void dispose() {
+    _typed.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final typed = _typed.text.trim().toLowerCase();
+    final shown = [('Any language', ''), ..._allLanguages.skip(1)].where((l) => l.$1.toLowerCase().contains(typed)).toList();
+    // Above the keyboard, the list taking what room is left.
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: FractionallySizedBox(
+        heightFactor: 0.85,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: TextField(
+              controller: _typed,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: 'Find a language',
+                prefixIcon: Padding(padding: const EdgeInsets.all(12), child: AppIcon(Ic.search, size: 20, color: t.muted)),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(children: [
+              for (final (name, code) in shown)
+                ListTile(title: Text(name), selected: code == widget.selected, onTap: () => Navigator.pop(context, code)),
+              if (shown.isEmpty)
+                Padding(padding: const EdgeInsets.all(20), child: Text('AO3 has no language like that.', style: TextStyle(fontSize: 14, color: t.muted))),
+            ]),
+          ),
+        ]),
+      ),
+    );
   }
 }
