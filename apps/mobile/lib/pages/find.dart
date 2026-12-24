@@ -594,9 +594,12 @@ class FindPageState extends State<FindPage> {
         controller: c,
         textInputAction: TextInputAction.search,
         onSubmitted: (_) => _find(),
+        // Room for a two-line error under the box above the keyboard.
+        scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 80),
         onTapOutside: (_) => FocusScope.of(context).unfocus(),
         decoration: InputDecoration(
           hintText: hint,
+          hintMaxLines: 2, // the example is the useful part; large text would cut it off
           errorText: error,
           errorMaxLines: 3,
           prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, size: 20, color: Palette.of(context).muted)),
@@ -649,6 +652,7 @@ class FindPageState extends State<FindPage> {
         onTapOutside: (_) => FocusScope.of(context).unfocus(),
         decoration: InputDecoration(
           hintText: b.hint,
+          hintMaxLines: 2,
           suffixIcon: b.busy ? const Padding(padding: EdgeInsets.all(14), child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
         ),
       ),
