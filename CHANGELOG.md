@@ -2,6 +2,20 @@
 
 Each release's notes on GitHub are its section below.
 
+## Unreleased
+
+### New
+- **All of AO3's filters**: with AO3 as the only website, Filters has what AO3's own search has: title and author, warnings, category, rating (with Not Rated), status, crossovers, one chapter only, date updated, kudos, hits, comments and bookmarks, every language, and every sort order in either direction. Type your own numbers and times, like 1000-5000 words, over 500 kudos (>500) or updated in the last 2 weeks (< 2 weeks).
+- **Lists**: a new place in the sidebar and the bottom bar. Logged in to AO3 you find your bookmarks, Marked for later, History, subscriptions, collections, series and profile there. Your groups live there too, next to the search for AO3 collections.
+- **Mark for later and Subscribe** on AO3 stories, and **Subscribe** to authors.
+- **More on an AO3 author's page**: their bio and their bookmarks.
+- **Scrollbars on the computer**: every page that scrolls has one you can see and drag.
+
+### Better
+- **Search starts with AO3 only.** Turn Wattpad on when you want it; if you already chose your websites, your choice stays. With Wattpad on, only the filters that work on both sites show.
+- **What you just imported or added is at the top of the Library.**
+- The Library shows all your stories; the row of groups moved to Lists.
+
 ## 0.6.0 (2026-12-14)
 
 ### New

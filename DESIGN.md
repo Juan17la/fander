@@ -297,12 +297,22 @@ The reading column has its own page colors: Auto (Paper in light, Night in dark)
 
 A fixed 256px navigation drawer on `surface`, then a scrolling main column with 40px side and top padding and 64px bottom padding. Page sections stack with 32px gaps; the header puts the display title left and a 300px pill search, tonal Import and extended FAB right. The library grid is a wrapping row of 168px covers with 28px column and 36px row gaps. Settings rows pad 24px by 16px with 24px gaps and 1px dividers inset 24px. The reader hides the drawer: a top bar, a centered reading column (user width, 32px padding), a floating player bar (max 880px, 20px from the bottom) and a right side sheet (390px, inset 8px). Spacing follows GPUI's 4px scale (4, 8, 12, 16, 20, 24, 32, 40, 64).
 
-The library shows either the cover grid (Gallery) or a column of story cards 12px apart (List); the choice is remembered. Find stories and the details page keep a centered column (840px on Find, 900px on details).
+The library shows either the cover grid (Gallery) or a column of story cards 12px apart (List); the choice is remembered. It always shows every story. Find stories, Lists and the details page keep a centered column (840px on Find and Lists, 900px on details).
+
+### Lists page
+Three sections under the display title, each a Section heading over a `surface` card of rows (a 40px `secondary-container` icon tile, a 15px 600 label, an optional `muted` 13px line, a chevron; Android: `ListTile`s split by 1px dividers):
+1. **Your AO3:** Bookmarks, Marked for later, History, Subscriptions, Collections, Series, Your profile. Logged out it is one card saying what logging in brings, with Log in.
+2. **Your groups:** with a New group text button by the heading. A row carries Add stories, Rename and delete (Android: a "⋮" menu, also on long press).
+3. **More lists:** Search AO3 collections (opens Find in its Lists mode) and a `muted` line about pasting list links.
+
+Subscriptions is a page of three rows: Stories, Series, Authors. A list, story or author opened from Lists stacks on Lists, and Back returns there; Find keeps its own. A list that fails to load shows a `danger-container` box with Try again, plus Log in when AO3 wants the log-in again.
+
+**Group view:** a group opens as the Library's shelf under a Back to Lists button: the group's name and story count, search, Select, Add stories, Rename and Delete group (Android: the last two sit in the app bar's options).
 
 ### Window and screen sizes
 - **Desktop, 1000px and wider:** the full 256px drawer.
 - **Desktop, narrower than 1000px:** the drawer shrinks to an 80px icon rail; the library header wraps under the title.
-- **Android, narrower than 600dp:** a bottom navigation bar.
+- **Android, narrower than 600dp:** a bottom navigation bar: Library, Find, Lists, Activity, Settings.
 - **Android, 600dp and wider (tablets, landscape):** a navigation rail that opens into a labelled drawer from a caret at its top; it scrolls when the screen is too short. Pages keep an 840dp column.
 - **Android two-page view:** in Pages mode on a landscape screen at least 840dp wide, the reader shows two pages split by a 1px `page-muted` rule at 25%. The right page continues the left one with one line repeated, and a page turn moves the whole spread.
 
@@ -356,9 +366,9 @@ A full page about one story, for library stories and Find results alike: a card 
 ### Find results
 Find is also where stories are added by link: a link typed, pasted (the Paste button) or shared into the search box shows the story's preview card in place of the results, with Download to library and Clear.
 
-Every site's results go into one list, each card wearing its site badge and, after words and chapters, the site's own popularity facts ("3.5k kudos · 78k hits · Updated 2024-02-03", votes and reads on Wattpad). Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. Sorted by a number (Popular, Most read, Updated, Longest), each arrival is sorted among itself instead, and a `muted` 13px line under Sort by says Wattpad's results are sorted among those loaded. The site chips above filter the list, and a site that failed gets a card with Try again.
+Only AO3 is searched until the user turns another site on; at least one stays on. Every site's results go into one list, each card wearing its site badge and, after words and chapters, the site's own popularity facts ("3.5k kudos · 78k hits · Updated 2024-02-03", votes and reads on Wattpad). Sites that answer within 3s of a request are interleaved first match by first match; later answers and "Load more" go below what is on screen, so the list never jumps. With more than one site and a sort other than Best match, each arrival is sorted among itself instead, and a `muted` 13px line under Sort by says Wattpad's results are sorted among those loaded. AO3 alone keeps AO3's own order. The site chips above filter the list, and a site that failed gets a card with Try again.
 
-- **More filters (Find):** a text button under the form (Android: the existing "More filters" expansion) opens Leave out (a tag picker), Language, Length and Crossovers (AO3 only) as wrapping toggle chips, then Hide authors and Hide stories with these words as outlined fields. A `muted` 13px line under the results counts the works the filters hid.
+- **Filter sheet (Find):** a `tertiary-container` **Filters** chip (with the count, "Filters · 3") sits before the site chips; each active filter is a removable `secondary-container` chip under them, with Clear all. The chip opens one grouped sheet (desktop: a 460px side sheet; Android: a tall bottom sheet) with a Search button at its foot. Groups, in order: What to find (Fandom, Relationship, Characters, Tags, Title, Author), Narrow down (Rating, Warnings, Category, Status, Crossovers, One chapter only, Length, Language, Updated), Popularity (folded until opened or set), Sort by (and Direction), Hide (Leave out these tags, Hide authors, Hide stories with these words). Choices are wrapping toggle chips or segmented buttons; typed ranges are outlined fields with a red hint when unreadable. With Wattpad on, AO3-only controls are not shown and a line at the top says "Search only AO3 to use all of its filters." with an Only AO3 button. A `muted` 13px line under the results counts the works the filters hid.
 
 - **AO3 log-in:** logged out, Settings › Sources shows user name, password (masked) and Log in, with the paste-a-cookie row below; logged in, "Logged in as …" and Log out. While logged out with AO3 chosen, Find shows a `muted` 13px "Logged out of AO3: it hides some works from guests." with the same boxes inline (desktop) or a Log in button opening the form in a bottom sheet on the `surface` color (Android), where errors show in a `danger-container` box because a snack bar would hide under the sheet.
 
@@ -370,9 +380,12 @@ Every site's results go into one list, each card wearing its site badge and, aft
 - **Popular in a fandom (Find):** once a fandom is picked, the empty Relationship, Characters and Tags boxes show `muted` 13px "Popular in Naruto" and up to 8 of AO3's most-used tags for it as toggle chips labeled "name · 22k" (Android: `ActionChip`s in one row that scrolls sideways, since long ship names would stack eight lines deep); a tap picks one. While AO3 is asked, a 14px spinner and "Asking AO3 what is popular…".
 
 ### Navigation
-Drawer items are 48px pills with 22px icons and 14px labels. Selected: `secondary-container` fill, bold label, Phosphor fill icon. Unselected: `muted`, 6% `text` hover layer. The mark (30px, `primary`) and wordmark (22px bold) head the drawer, a 13px greeting below.
+Drawer items are 48px pills with 22px icons and 14px labels, in this order: Library, Find stories, Lists, Activity, Your reading, Settings. Selected: `secondary-container` fill, bold label, Phosphor fill icon. Unselected: `muted`, 6% `text` hover layer. The mark (30px, `primary`) and wordmark (22px bold) head the drawer, a 13px greeting below.
 
 - **Rail:** in narrow windows, 56px icon-only pills with the same selected state and a tooltip naming the destination. Only the mark heads the rail; the greeting and the voices card are hidden, and the Activity count rides as a badge on its icon.
+
+### Scrollbar (desktop)
+Every page, sheet and dialog list that scrolls up and down has one, shown only when the content is taller than its view. A thin rounded thumb in `text` at 24%, 6px in from the right edge (clear of the window's resize edge), at least 32px long; under the pointer or while dragged it widens from 5 to 8px, darkens to 46% and shows a faint track. Drag it or click the track. In the reader's scroll layouts it shows only while the bars are up.
 
 ### Segmented buttons, slider, switch
 - **Segmented:** 40px outlined pill split equally, 1px `outline` dividers; the selected segment fills `secondary-container` and leads with a 16px check. The library's Gallery / List toggle is one, right of the "All stories" heading.
