@@ -75,6 +75,13 @@ icons! {
     FILTER = "funnel-simple",
     TRANSLATE = "translate",
     ACTIVITY = "pulse",
+    LISTS = "stack",
+    LISTS_FILL = "stack-fill",
+    LATER = "clock",
+    LATER_FILL = "clock-fill",
+    HISTORY = "clock-counter-clockwise",
+    BELL = "bell-simple",
+    BELL_FILL = "bell-simple-fill",
 }
 
 pub struct Assets;

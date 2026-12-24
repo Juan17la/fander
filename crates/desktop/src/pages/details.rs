@@ -1,5 +1,6 @@
 //! About a story, full page: cover, stats, the full summary, relationships and every tag.
-//! Library stories add read / update / delete; search results add "Add to library".
+//! Library stories add read / update / delete; search results add "Add to library". AO3 stories
+//! add Mark for later and Subscribe.
 
 use crate::assets::icon;
 use crate::pages::library::{badges, split_tags};
@@ -101,7 +102,9 @@ impl Fander {
 
     pub(crate) fn render_details(&mut self, id: i64, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let back = text_button("info-back", Some(icon::BACK), "Library", &t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Library, cx)));
+        // Back to where it was opened: the Library, or a group on Lists.
+        let from = self.lists.details_from;
+        let back = text_button("info-back", Some(icon::BACK), if from == Page::Lists { "Back" } else { "Library" }, &t).on_click(cx.listener(move |this, _, _, cx| this.go(from, cx)));
         let Some(b) = self.books.iter().find(|b| b.id == id).cloned() else {
             // Deleted from elsewhere: nothing to show.
             return div().p_10().child(back).into_any_element();
@@ -123,6 +126,7 @@ impl Fander {
                         .when(!updating, |b| b.on_click(cx.listener(move |this, _, _, cx| this.update_book(url.clone(), title.clone(), cx)))),
                 )
             })
+            .children(b.source_url.as_deref().map(|u| self.story_ao3_buttons(u, (None, None), cx)).unwrap_or_default())
             .child(
                 outlined_button("info-groups", Some(icon::FOLDER), if self.groups.iter().any(|g| g.books.contains(&id)) { "Groups" } else { "Add to group" }, &t)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_group_dialog(crate::pages::groups::GroupDialog::Pick(vec![id]), cx))),

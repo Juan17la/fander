@@ -1,5 +1,6 @@
-//! Lists: an AO3 collection, series or user's bookmarks, or a Wattpad reading list. Opened from a
-//! pasted link, the Lists search or an author page; shown inside Find like the author page.
+//! Lists: an AO3 collection, series or user's bookmarks, the user's own AO3 lists, or a Wattpad
+//! reading list. Opened from a pasted link, the Lists search, an author page or the Lists page;
+//! shown on Find or on Lists like the author page.
 //! "Download all as a group" fetches the list page by page and downloads one story at a time,
 //! with a pause between them, into a library group named after the list. Stories already in the
 //! library are only added to the group, never downloaded again.
@@ -7,6 +8,7 @@
 use crate::assets::icon;
 use crate::pages::activity::{Job, JobState};
 use crate::pages::library::short_site;
+use crate::pages::lists_page::{fetch_list, list_count, personal, sample};
 use crate::widgets::*;
 use crate::Fander;
 use fander_core::library::Incoming;
@@ -50,10 +52,13 @@ fn pause(list: &ListRef) -> Duration {
 impl Fander {
     /// Shows a list's works (from any page).
     pub(crate) fn open_list(&mut self, list: ListRef, name: String, owner: String, cx: &mut Context<Self>) {
+        if let ListRef::Author(author) = list {
+            return self.open_author(SearchSite::Ao3, author, cx);
+        }
+        self.go(self.stack_page(), cx);
         self.find.open = None;
         self.find.list = Some(ListView { list, name, owner, works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None });
         self.find.scroll.set_offset(point(px(0.), px(0.)));
-        self.go(crate::Page::Find, cx);
         self.load_list(cx);
     }
 
@@ -70,7 +75,7 @@ impl Fander {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let asked = list.clone();
-            let res = cx.background_executor().spawn(async move { source::list_works(&asked, page, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { fetch_list(&asked, page, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 // Gone back, or on to another list: drop the answer.
                 let Some(v) = this.find.list.as_mut().filter(|v| v.list == list) else { return };
@@ -102,21 +107,26 @@ impl Fander {
         let Some(v) = self.find.list.as_ref() else { return };
         let (list, name) = (v.list.clone(), if v.name.is_empty() { v.list.kind().to_string() } else { v.name.clone() });
         let n = v.total.max(v.works.len() as u64);
-        if n <= WARN_OVER {
+        // AO3 doesn't count some lists: then only a fully loaded one is known.
+        let known = v.total > 0 || !v.has_more;
+        if known && n <= WARN_OVER {
             return self.download_list(list, name, n, cx);
         }
         let wattpad = list.site() == SearchSite::Wattpad;
-        let minutes = (n * if wattpad { 3 } else { 6 }).div_ceil(60);
+        let each = if wattpad { 3 } else { 6 };
+        let minutes = (n * each).div_ceil(60);
+        let site = if wattpad { "Wattpad" } else { "AO3" };
+        let pace = format!("Fander downloads them one at a time with a short pause in between, so {site} doesn't block you for asking too much at once.");
+        let keep = "Keep Fander open meanwhile; you can stop it any time, and what is downloaded stays.";
+        let (title, text) = match known {
+            true => (format!("Download all {n} stories?"), format!("{pace} That takes about {}. {keep}", if minutes < 2 { "a minute".to_string() } else { format!("{minutes} minutes") })),
+            false => ("Download the whole list?".to_string(), format!("{site} doesn't say how many stories this list has. {pace} Each one takes about {each} seconds. {keep}")),
+        };
         self.ask_plain(
-            format!("Download all {n} stories?"),
-            format!(
-                "Fander downloads them one at a time with a short pause in between, so {} doesn't block you for asking too much at once. \
-                 That takes about {}. Keep Fander open meanwhile; you can stop it any time, and what is downloaded stays.",
-                if wattpad { "Wattpad" } else { "AO3" },
-                if minutes < 2 { "a minute".to_string() } else { format!("{minutes} minutes") }
-            ),
+            title,
+            text,
             "Download all",
-            move |this, cx| this.download_list(list, name, n, cx),
+            move |this, cx| this.download_list(list, name, if known { n } else { 0 }, cx),
             cx,
         );
     }
@@ -238,12 +248,14 @@ impl Fander {
     pub(crate) fn list_progress(&self, id: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;
         let j = self.list_job.as_ref().filter(|j| !j.finished)?;
-        let text = if j.stopping {
-            format!("Stopping \"{}\" after this story…", j.name)
-        } else {
-            format!("\"{}\": {} of {}{}", j.name, j.done, j.total, if j.failed > 0 { format!(" · {} failed", j.failed) } else { String::new() })
+        let failed = if j.failed > 0 { format!(" · {} failed", j.failed) } else { String::new() };
+        let text = match (j.stopping, j.total) {
+            (true, _) => format!("Stopping \"{}\" after this story…", j.name),
+            // Not counted by AO3 (total 0): what is done so far, and a bar that only says it is working.
+            (false, 0) => format!("\"{}\": {} so far{failed}", j.name, j.done),
+            (false, total) => format!("\"{}\": {} of {total}{failed}", j.name, j.done),
         };
-        let fraction = if j.total == 0 { 0. } else { j.done as f32 / j.total as f32 };
+        let bar = if j.total == 0 { progress_indeterminate((id, 1usize), &t) } else { progress_bar(j.done as f32 / j.total as f32, t.primary, t.surface, 6.).into_any_element() };
         Some(
             div()
                 .flex()
@@ -262,7 +274,7 @@ impl Fander {
                         .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).truncate().child(text))
                         .when(!j.stopping, |d| d.child(outlined_button(id, None, "Stop", &t).on_click(cx.listener(|this, _, _, cx| this.stop_list(cx))))),
                 )
-                .child(progress_bar(fraction, t.primary, t.surface, 6.))
+                .child(bar)
                 .child(div().text_size(px(13.)).child("One at a time, with a pause between stories. Keep Fander open."))
                 .into_any_element(),
         )
@@ -283,6 +295,7 @@ impl Fander {
             meta.push(format!("by {}", l.owner));
         }
         let (list, name, owner) = (l.list.clone(), l.name.clone(), l.owner.clone());
+        let author = matches!(l.list, ListRef::Author(_));
         card(&t)
             .id(id)
             .p_4()
@@ -293,7 +306,7 @@ impl Fander {
             .border_2()
             .border_color(gpui::transparent_black())
             .hover(move |s| s.border_color(hover))
-            .child(div().size(px(48.)).flex_none().rounded(px(14.)).flex().items_center().justify_center().bg(t.secondary_container).child(icon(icon::FOLDER, 24., t.on_secondary_container)))
+            .child(div().size(px(48.)).flex_none().rounded(px(14.)).flex().items_center().justify_center().bg(t.secondary_container).child(icon(if author { icon::USER } else { icon::FOLDER }, 24., t.on_secondary_container)))
             .child(
                 div()
                     .flex_1()
@@ -304,7 +317,8 @@ impl Fander {
                     .child(div().font_family("PT Serif").text_size(px(18.)).font_weight(FontWeight::BOLD).line_clamp(2).child(l.name.clone()))
                     .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(meta.join(" · "))),
             )
-            .child(div().flex_none().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {noun}", compact(l.works as i64))))
+            // AO3 doesn't count the works of subscribed series and authors (0).
+            .when(l.works > 0, |d| d.child(div().flex_none().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {noun}", compact(l.works as i64)))))
             .on_click(cx.listener(move |this, _, _, cx| this.open_list(list.clone(), name.clone(), owner.clone(), cx)))
     }
 
@@ -316,12 +330,6 @@ impl Fander {
         }));
         let v = self.find.list.as_ref().unwrap();
         let wattpad = v.list.site() == SearchSite::Wattpad;
-        let noun = match (wattpad, v.total == 1) {
-            (true, true) => "story",
-            (true, false) => "stories",
-            (false, true) => "work",
-            (false, false) => "works",
-        };
         let url = v.list.url();
         let group = self.groups.iter().find(|g| g.source_url.as_deref() == Some(url.as_str())).map(|g| g.name.clone());
         let running_here = self.list_job.as_ref().is_some_and(|j| !j.finished && j.url == url);
@@ -332,7 +340,27 @@ impl Fander {
         let (kind, site) = (v.list.kind(), v.list.site());
         let site_name = site.name().to_string();
         let owner_link = if owner.is_empty() { None } else { self.author_links(&site_name, &owner, 15., "list-owner", cx) };
-        let logged_out = !wattpad && self.ao3_cookie().is_none();
+        let logged_out = !wattpad && self.ao3_cookie().is_none() && !sample();
+        let user = self.ao3_user();
+        let mine = personal(&v.list, user.as_deref());
+        let empty_text = match &v.list {
+            ListRef::MarkedForLater(_) | ListRef::History(_) => "Nothing here yet. AO3 keeps this list only while history is turned on in your AO3 preferences.",
+            _ if total > 0 => "This list's works are hidden from guests or can't be downloaded.",
+            _ => "Nothing in this list yet.",
+        };
+        let count = list_count(total, v.works.len(), more, wattpad);
+        let refresh = (mine && !loading).then(|| {
+            outlined_button("list-refresh", Some(icon::REFRESH), "Refresh", &t).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(v) = this.find.list.as_mut() {
+                    (v.works, v.page, v.total, v.has_more) = (vec![], 0, 0, false);
+                }
+                this.load_list(cx);
+            }))
+        });
+        let web = outlined_button("list-web", Some(icon::LINK), "Open in browser", &t).on_click({
+            let url = url.clone();
+            move |_, _, cx| cx.open_url(&url)
+        });
         let works = v.works.clone();
         let cards: Vec<AnyElement> = works.iter().map(|w| self.result_card(w, cx).into_any_element()).collect();
         let progress = if running_here { self.list_progress("list-stop", cx) } else { None };
@@ -341,7 +369,8 @@ impl Fander {
                 None => "Download all as a group".to_string(),
                 Some(g) => format!("Download the rest into \"{g}\""),
             };
-            let disabled = busy_elsewhere || (page == 0 && loading) || (page > 0 && empty);
+            // Nothing loaded (yet, or AO3 failed): nothing to download.
+            let disabled = busy_elsewhere || empty;
             filled_button("list-download", Some(icon::DOWNLOAD), label, &t)
                 .h(px(48.))
                 .when(disabled, |b| b.opacity(0.5))
@@ -369,7 +398,16 @@ impl Fander {
                         .max_w(px(840.))
                         .child(div().flex().ml(px(-12.)).child(back))
                         .child(div().flex().gap_2().child(badge(kind, t.secondary_container, t.on_secondary_container)).child(badge(short_site(site.name()).to_string(), t.primary_container, t.on_primary_container)))
-                        .child(div().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(title))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_4()
+                                .child(div().min_w_0().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(title))
+                                .child(div().flex().flex_wrap().gap_3().children(refresh).child(web)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -382,7 +420,7 @@ impl Fander {
                                     None if !owner.is_empty() => d.child(format!("by {owner}")),
                                     None => d,
                                 })
-                                .when(page > 0, |d| d.when(!owner.is_empty(), |d| d.child("·")).child(format!("{} {noun}", compact(total as i64)))),
+                                .when_some(count.filter(|_| page > 0), |d, c| d.when(!owner.is_empty(), |d| d.child("·")).child(c)),
                         )
                         .children(progress)
                         .when_some(download, |d, b| d.child(div().flex().child(b)))
@@ -400,29 +438,9 @@ impl Fander {
                             )
                         })
                         .child(div().flex().flex_col().gap_4().children(cards)) // own column, see render_author
-                        .when_some(error, |d, msg| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_4()
-                                    .p_5()
-                                    .rounded(px(20.))
-                                    .bg(t.danger_container)
-                                    .text_color(t.on_danger_container)
-                                    .child(icon(icon::WARNING, 22., t.on_danger_container))
-                                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(msg))
-                                    .child(tonal_button("list-retry", Some(icon::REFRESH), "Try again", &t).on_click(cx.listener(|this, _, _, cx| this.load_list(cx)))),
-                            )
-                        })
+                        .when_some(error, |d, msg| d.child(self.list_error("list-retry", msg, |this, cx| this.load_list(cx), cx)))
                         .when(loading, |d| d.children((0..if empty { 3usize } else { 1 }).map(|i| skeleton(("list-sk", i), relative(1.).into(), 200., 20., &t))))
-                        .when(!loading && empty && page > 0, |d| {
-                            d.child(div().text_size(px(14.)).text_color(t.muted).child(if total > 0 {
-                                "This list's works are hidden from guests or can't be downloaded."
-                            } else {
-                                "Nothing in this list yet."
-                            }))
-                        })
+                        .when(!loading && empty && page > 0, |d| d.child(div().text_size(px(14.)).text_color(t.muted).child(empty_text)))
                         .when(!loading && more, |d| {
                             d.child(div().flex().justify_center().child(outlined_button("list-more", None, "Load more", &t).on_click(cx.listener(|this, _, _, cx| this.load_list(cx)))))
                         }),

@@ -7,6 +7,7 @@ use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
 use crate::pages::details::details_view;
 use crate::pages::library::{badges, day_label, short_site, split_tags};
+use crate::pages::lists_page::{Ao3Act, fetch_author_lists, fetch_author_works, fetch_profile, sample};
 use crate::{Fander, alpha};
 use fander_core::library::{Library, Meta};
 use fander_core::source::{self, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORTS, Search, SearchSite, StoryInfo, TagKind};
@@ -53,7 +54,7 @@ pub struct FindState {
     /// The result shown full page.
     pub(crate) open: Option<StoryInfo>,
     /// The author page shown (under `open`, if both).
-    author: Option<AuthorView>,
+    pub(crate) author: Option<AuthorView>,
     /// A list's page (between `open` and `author`).
     pub(crate) list: Option<crate::pages::lists::ListView>,
     /// Lists mode: AO3 collections matching the words (Wattpad has no list search).
@@ -97,11 +98,13 @@ const TAG_FIELDS: [(TagKind, &str, &str); 5] = [
 const LIST_FANDOM: usize = TAG_FIELDS.len();
 const HIDE_AUTHORS_SETTING: &str = "search_hide_authors";
 const HIDE_WORDS_SETTING: &str = "search_hide_words";
+/// A bio's first paragraph longer than this (in bytes) starts folded, with Show more.
+const BIO_SHORT: usize = 400;
 /// Pause in typing before asking AO3.
 const TYPING_PAUSE: Duration = Duration::from_millis(350);
 
 /// One writer's works on AO3 or Wattpad, newest first.
-struct AuthorView {
+pub(crate) struct AuthorView {
     site: SearchSite,
     name: String,
     works: Vec<StoryInfo>,
@@ -112,6 +115,9 @@ struct AuthorView {
     error: Option<String>,
     /// Their series (AO3) or reading lists (Wattpad); None while asked.
     lists: Option<Vec<source::ListSummary>>,
+    /// Their AO3 profile; None while asked or if AO3 didn't answer (the works show anyway).
+    profile: Option<source::AuthorProfile>,
+    bio_open: bool,
 }
 
 /// The site an author page can be fetched from, for one name (never "Anonymous").
@@ -656,25 +662,49 @@ impl Fander {
         cx.notify();
     }
 
-    pub(crate) fn render_find(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The story, list or author opened over Find (or over Lists), top one first; None if none is.
+    pub(crate) fn render_stack(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;
         if let Some(w) = self.find.open.clone() {
-            let back = text_button("find-back", Some(icon::BACK), "Find stories", &t).on_click(cx.listener(|this, _, _, cx| {
+            let back = text_button("find-back", Some(icon::BACK), self.back_label(), &t).on_click(cx.listener(|this, _, _, cx| {
                 this.find.open = None;
                 cx.notify();
             }));
             let url = w.url.clone();
-            let actions = self.add_button(&w, cx).child(outlined_button("find-web", Some(icon::LINK), "Open in browser", &t).on_click(move |_, _, cx| cx.open_url(&url)));
+            let actions = self
+                .add_button(&w, cx)
+                .children(self.story_ao3_buttons(&w.url, (w.marked_for_later, w.subscribed), cx))
+                .child(outlined_button("find-web", Some(icon::LINK), "Open in browser", &t).on_click(move |_, _, cx| cx.open_url(&url)));
             let author = self.author_links(&w.site, &w.author, 15., "find-info-author", cx);
             let comments = self.comments_section(&w.url, meta_of(&w).chapters, cx);
             let source = Some(div().flex().flex_col().gap_6().child(self.source_link(w.url.clone(), cx)).children(comments).into_any_element());
-            return details_view(&meta_of(&w), None, source, back, actions, author, &self.scroll("details"), &t).into_any_element();
+            return Some(details_view(&meta_of(&w), None, source, back, actions, author, &self.scroll("details"), &t).into_any_element());
         }
         if self.find.list.is_some() {
-            return self.render_list(cx);
+            return Some(self.render_list(cx));
         }
         if self.find.author.is_some() {
-            return self.render_author(cx);
+            return Some(self.render_author(cx));
+        }
+        None
+    }
+
+    /// Back from a story or author goes to the page under it: Find, or Lists.
+    fn back_label(&self) -> &'static str {
+        if self.page == crate::Page::Lists { "Back" } else { "Find stories" }
+    }
+
+    /// Find in its Lists mode, from the Lists page's "Search AO3 collections".
+    pub(crate) fn open_find_lists(&mut self, cx: &mut Context<Self>) {
+        self.go(crate::Page::Find, cx);
+        (self.find.open, self.find.list, self.find.author) = (None, None, None);
+        self.find.lists = true;
+    }
+
+    pub(crate) fn render_find(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        if let Some(stacked) = self.render_stack(cx) {
+            return stacked;
         }
         let weak = cx.entity().downgrade();
         let pick = |set: Rc<dyn Fn(&mut FindState)>| -> Handler {
@@ -1378,16 +1408,31 @@ impl Fander {
 
     /// Shows one writer's works (from any page), newest first.
     pub(crate) fn open_author(&mut self, site: SearchSite, name: String, cx: &mut Context<Self>) {
+        self.go(self.stack_page(), cx);
         self.find.open = None;
         self.find.list = None;
-        self.find.author = Some(AuthorView { site, name: name.clone(), works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, lists: None });
+        self.find.author = Some(AuthorView { site, name: name.clone(), works: vec![], total: 0, page: 0, has_more: false, loading: false, error: None, lists: None, profile: None, bio_open: false });
         self.find.scroll.set_offset(point(px(0.), px(0.)));
-        self.go(crate::Page::Find, cx);
         self.load_author(cx);
         let cookie = self.ao3_cookie();
+        // The profile (bio, Subscribe) comes in beside the works and never holds them up.
+        if site == SearchSite::Ao3 {
+            let (asked, name, cookie) = (name.clone(), name.clone(), cookie.clone());
+            cx.spawn(async move |this, cx| {
+                let res = cx.background_executor().spawn(async move { fetch_profile(&asked, cookie.as_deref()) }).await;
+                this.update(cx, |this, cx| {
+                    if let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) {
+                        a.profile = res.ok();
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| {
             let asked = name.clone();
-            let res = cx.background_executor().spawn(async move { source::author_lists(site, &asked, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { fetch_author_lists(site, &asked, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 if let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) {
                     a.lists = Some(res.unwrap_or_default()); // nothing to show if the site didn't answer; the works still do
@@ -1412,7 +1457,7 @@ impl Fander {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let asked = name.clone();
-            let res = cx.background_executor().spawn(async move { source::author_works(site, &asked, page, cookie.as_deref()) }).await;
+            let res = cx.background_executor().spawn(async move { fetch_author_works(site, &asked, page, cookie.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 // Gone back, or on to another author: drop the answer.
                 let Some(a) = this.find.author.as_mut().filter(|a| a.site == site && a.name == name) else { return };
@@ -1435,7 +1480,7 @@ impl Fander {
 
     fn render_author(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let back = text_button("author-back", Some(icon::BACK), "Find stories", &t).on_click(cx.listener(|this, _, _, cx| {
+        let back = text_button("author-back", Some(icon::BACK), self.back_label(), &t).on_click(cx.listener(|this, _, _, cx| {
             this.find.author = None;
             cx.notify();
         }));
@@ -1464,7 +1509,53 @@ impl Fander {
                     .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(a.name.clone()))
                     .child(div().text_size(px(15.)).text_color(t.muted).child(subtitle)),
             );
-        let logged_out = !wattpad && self.ao3_cookie().is_none();
+        let logged_out = !wattpad && self.ao3_cookie().is_none() && !sample();
+        // AO3 authors: their bio (short until Show more), public bookmarks and Subscribe.
+        // Only once the profile answered; a failed one leaves just the works.
+        let ao3 = a.profile.as_ref().filter(|_| !wattpad).map(|p| {
+            let name = a.name.clone();
+            let paragraphs: Vec<String> = p.bio.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect();
+            // Folded: the first paragraph, at most four lines.
+            let long = paragraphs.len() > 1 || paragraphs.first().is_some_and(|p| p.len() > BIO_SHORT);
+            let bio_open = a.bio_open;
+            // Logged in, AO3 shows no Subscribe on the user's own profile.
+            let subscribe = ((self.ao3_cookie().is_none() && !sample()) || p.subscribed.is_some()).then(|| self.ao3_button(Ao3Act::Subscribe, &source::ListRef::Author(name.clone()).url(), p.subscribed, cx));
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .when(!paragraphs.is_empty(), |d| {
+                    let shown = if bio_open { paragraphs.len() } else { 1 };
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap_2()
+                            .children(paragraphs.into_iter().take(shown).map(|p| {
+                                div().w_full().text_size(px(15.)).line_height(relative(1.5)).when(!bio_open, |d| d.line_clamp(4)).child(p)
+                            }))
+                            .when(long, |d| {
+                                d.child(text_button("author-bio-more", None, if bio_open { "Show less" } else { "Show more" }, &t).ml(px(-12.)).on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(a) = this.find.author.as_mut() {
+                                        a.bio_open = !a.bio_open;
+                                    }
+                                    cx.notify();
+                                })))
+                            }),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(outlined_button("author-bookmarks", Some(icon::BOOKMARK), "Bookmarks", &t).on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_list(source::ListRef::Bookmarks(name.clone()), String::new(), String::new(), cx)
+                        })))
+                        .children(subscribe),
+                )
+        });
+        let a = self.find.author.as_ref().unwrap();
         let (error, loading, empty, more) = (a.error.clone(), a.loading, a.works.is_empty(), a.has_more);
         let works = a.works.clone();
         let lists = a.lists.clone().unwrap_or_default();
@@ -1485,6 +1576,7 @@ impl Fander {
                         .max_w(px(840.))
                         .child(div().flex().ml(px(-12.)).child(back))
                         .child(head)
+                        .children(ao3)
                         .when(logged_out, |d| {
                             d.child(
                                 div()

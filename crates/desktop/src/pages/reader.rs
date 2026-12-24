@@ -5,6 +5,7 @@ use crate::Fander;
 use crate::assets::icon;
 use crate::input::TextInput;
 use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
+use crate::pages::lists_page::Ao3Act;
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
 use fander_core::{translate, tts};
@@ -980,6 +981,7 @@ impl Fander {
                         .on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Bookmark, cx))),
                 )
                 .child(icon_button("r-comment", icon::COMMENT, &t).on_click(cx.listener(|this, _, _, cx| this.set_panel(Panel::Comment, cx))))
+                .children([(Ao3Act::Later, "r-later"), (Ao3Act::Subscribe, "r-sub")].map(|(act, id)| self.ao3_icon(act, id, url, cx)))
         });
         let strip = div()
             .flex()
@@ -1366,6 +1368,26 @@ impl Fander {
                 .child(r.comment.clone())
                 .child(send("sup-comment", "Post comment", Support::Comment(chapter), cx))
         }
+    }
+
+    /// Mark for later or Subscribe as a chapter-bar icon (filled when done), pressed again to undo.
+    fn ao3_icon(&self, act: Ao3Act, id: &'static str, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let on = self.ao3_state(act, url, None);
+        if self.ao3_busy(act, url) {
+            return div().id(id).flex().flex_none().items_center().justify_center().size(px(40.)).child(spinner((id, 1usize), 20., t.primary, &t)).into_any_element();
+        }
+        let (ic, tip) = match (act, on) {
+            (Ao3Act::Later, false) => (icon::LATER, "Mark for later"),
+            (Ao3Act::Later, true) => (icon::LATER_FILL, "Marked for later"),
+            (Ao3Act::Subscribe, false) => (icon::BELL, "Subscribe"),
+            (Ao3Act::Subscribe, true) => (icon::BELL_FILL, "Subscribed"),
+        };
+        let url = url.to_string();
+        icon_button(id, ic, &t)
+            .tooltip(move |_, cx| cx.new(|_| crate::pages::library::Tip(tip)).into())
+            .on_click(cx.listener(move |this, _, _, cx| this.ao3_act(act, url.clone(), !on, cx)))
+            .into_any_element()
     }
 
     fn send_support(&mut self, what: Support, cx: &mut Context<Self>) {
