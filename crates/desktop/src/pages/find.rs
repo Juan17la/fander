@@ -315,9 +315,8 @@ fn language_name(code: &str) -> &str {
     common.or_else(|| AO3_LANGUAGES.iter().find(|l| l.1 == code).map(|l| l.0)).unwrap_or(code)
 }
 
-/// AO3 languages, other than the common ones shown anyway, whose name has `typed` in it or whose
-/// code is `typed`. shortcut: names are in the language itself, so "Dutch" finds nothing; add
-/// English names to AO3_LANGUAGES if readers ask.
+/// AO3 languages, other than the common ones shown anyway, whose name (in the language itself or
+/// in English) has `typed` in it or whose code is `typed`.
 fn languages_like(typed: &str) -> Vec<(&'static str, &'static str)> {
     let t = typed.trim().to_lowercase();
     if t.is_empty() {
@@ -1978,6 +1977,7 @@ mod tests {
         assert_eq!((language_name("es"), language_name("afr"), language_name("??")), ("Español", "Afrikaans", "??"));
         assert_eq!(languages_like("afri"), vec![("Afrikaans", "afr")]);
         assert_eq!(languages_like("AFR"), vec![("Afrikaans", "afr")]);
+        assert_eq!(languages_like("dutch").first(), Some(&("Nederlands (Dutch)", "nl")), "English names find them too");
         assert!(languages_like("Español").is_empty(), "common ones are shown anyway");
         assert!(languages_like(" ").is_empty());
         let mut picked = vec!["16"];

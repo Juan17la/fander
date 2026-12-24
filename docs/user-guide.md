@@ -20,7 +20,7 @@ code-signed yet, so each system asks once whether you trust it:
 - **Filters**: the **Filters** button opens them all; the ones in use show as chips you can remove, and **Clear all** empties them. You can search with filters alone, without typing any words.
   With AO3 as the only website you get AO3's own filters:
   - *What to find*: fandom, relationship, characters, tags, title and author.
-  - *Narrow down*: rating, warnings, category, status (complete or in progress), crossovers, one chapter only, length, language (any language AO3 has), date updated, and under **Popularity** kudos, hits, comments and bookmarks.
+  - *Narrow down*: rating, warnings, category, status (complete or in progress), crossovers, one chapter only, length, language (any language AO3 has, found by its own name or its English one), date updated, and under **Popularity** kudos, hits, comments and bookmarks.
   - *Sort by*: any of AO3's orders, ascending or descending.
   - *Hide*: tags to leave out, and authors and words whose stories you never want to see (remembered between runs).
 
