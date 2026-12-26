@@ -20,9 +20,9 @@ sudo dnf install alsa-lib-devel libxkbcommon-x11-devel
 
 Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Windows: Visual Studio Build Tools (C++). macOS: Xcode (its Metal compiler builds the shaders).
 
-CI (`.github/workflows/`): `desktop.yml` tests and builds on Linux, Windows and macOS (Apple Silicon and Intel);
-`android.yml` runs `flutter analyze`, `flutter test` and builds the arm64 APK. Both upload their builds as artifacts.
-`release.yml` runs both on a `v*` tag and publishes a GitHub release with
+CI (`.github/workflows/`): `desktop.yml` runs the Rust tests on Linux for every pull request;
+`android.yml` runs `flutter analyze` and `flutter test` when the mobile app or the Rust it uses changes, and builds the arm64 APK on manual runs.
+`release.yml` builds every platform on a `v*` tag and publishes a GitHub release with
 `fander-<tag>-windows-x64.exe`, `-linux-x86_64.AppImage`, `-macos-universal.dmg` and `-android-arm64.apk`
 (the website's download buttons pick these names). Release APKs are signed in CI from the repository secrets
 `ANDROID_KEYSTORE_BASE64` (`base64 -w0 fander-release.jks`), `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
@@ -118,17 +118,17 @@ More debug-build hooks, for screens that need AO3 or a log-in. Use a throwaway `
 
 ## Branches
 
-- `main`: released code only. It changes only by merging `develop`.
+- `main`: released code only. It changes only through a pull request from `develop` with the `test` check passing; GitHub refuses direct pushes.
 - `develop`: integration branch. Every feature merges here first.
 - `feature/<name>`: one branch per feature or piece of the implementation, cut from `develop`.
 
 ```bash
 git checkout develop && git pull
 git checkout -b feature/<name>
-# ...commit work...
-git checkout develop && git merge --no-ff feature/<name>
-# when develop is ready to release:
-git checkout main && git merge --no-ff develop
+# ...commit work, push, and open a pull request into develop (see CONTRIBUTING.md)...
+# when develop is ready to release (maintainer):
+gh pr create --base main --head develop --title "Release X.Y.Z"
+gh pr merge develop --merge   # once the test check passes; then tag main
 ```
 
 Machine-specific build settings go in `.cargo/config.toml`, which is not tracked.
