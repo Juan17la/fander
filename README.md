@@ -201,7 +201,8 @@ apps from your browser or file manager.
 | I want to... | Read |
 |--------------|------|
 | Learn every screen and shortcut | [User guide](docs/user-guide.md) |
-| Build it, run the tests or help out | [Building and developing](docs/development.md) |
+| Report a bug or help out | [Contributing](CONTRIBUTING.md) |
+| Build it and run the tests | [Building and developing](docs/development.md) |
 | Understand the product and the design | [PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md) |
 
 <div align="center">
