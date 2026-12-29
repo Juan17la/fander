@@ -65,6 +65,12 @@ class _SettingsPageState extends State<SettingsPage> {
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
+  void _pickLook(Look look) {
+    final app = AppScope.of(context);
+    app.updatePrefs((p) => p.setLook(look));
+    _syncHex(app.prefs);
+  }
+
   void _pickSwatch(bool primary, int hex) {
     final app = AppScope.of(context);
     app.updatePrefs((p) => primary ? p.primary = hex : p.secondary = hex);
@@ -147,7 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
     Widget swatchGroup(String title, bool primary) => _Block(children: [
           Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: t.text)),
           const SizedBox(height: 12),
-          _Swatches(selected: primary ? p.primary : p.secondary, onPick: (hex) => _pickSwatch(primary, hex)),
+          _Swatches(colors: p.look.swatches, selected: primary ? p.primary : p.secondary, onPick: (hex) => _pickSwatch(primary, hex)),
           const SizedBox(height: 12),
           SizedBox(width: 240, child: field(primary ? _primaryHex : _secondaryHex, '#RRGGBB', () => _applyHex(primary), label: 'Apply')),
         ]);
@@ -169,11 +175,11 @@ class _SettingsPageState extends State<SettingsPage> {
           labelPadding: const EdgeInsets.symmetric(horizontal: 4),
           dividerColor: Colors.transparent,
           indicatorSize: TabBarIndicatorSize.tab,
-          indicator: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(999)),
+          indicator: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(t.ctl)),
           labelColor: t.onSecondaryContainer,
           unselectedLabelColor: t.muted,
           labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          splashBorderRadius: BorderRadius.circular(999),
+          splashBorderRadius: BorderRadius.circular(t.ctl),
           tabs: [
             const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('General'))),
             const Tab(height: 40, child: Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('Reading'))),
@@ -195,6 +201,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   ]),
                 ]),
                 _Section('Appearance', Ic.palette, [
+                  _Block(children: [
+                    const _RowText('Style', 'Shapes, type and colors. Each style has its own colors and remembers the ones you pick for it.'),
+                    const SizedBox(height: 10),
+                    LookPicker(prefs: p, onPick: _pickLook),
+                  ]),
                   _Block(children: [
                     const _RowText('Theme', "System follows your phone's light or dark mode."),
                     const SizedBox(height: 10),
@@ -305,7 +316,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     Text(
                       'Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. '
                       'Downloads: AO3 directly, other sites through FicHub.\n'
-                      'Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
+                      'Fonts: Figtree, Inter, Space Grotesk, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).',
                       style: TextStyle(fontSize: 13, height: 1.5, color: t.muted),
                     ),
                     const SizedBox(height: 12),
@@ -341,12 +352,12 @@ class _Section extends StatelessWidget {
           child: Row(children: [
             AppIcon(icon, size: 20, color: t.primary),
             const SizedBox(width: 8),
-            Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: t.text)),
+            Text(title, style: t.sectionStyle),
           ]),
         ),
       Container(
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+        decoration: t.card(),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final (i, row) in rows.indexed) ...[if (i > 0) const Divider(height: 1), row],
         ]),
@@ -382,7 +393,8 @@ class _RowText extends StatelessWidget {
 }
 
 class _Swatches extends StatelessWidget {
-  const _Swatches({required this.selected, required this.onPick});
+  const _Swatches({required this.colors, required this.selected, required this.onPick});
+  final List<(int, String)> colors;
   final int selected;
   final ValueChanged<int> onPick;
 
@@ -390,7 +402,7 @@ class _Swatches extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     return Wrap(spacing: 10, runSpacing: 10, children: [
-      for (final (hex, name) in swatches)
+      for (final (hex, name) in colors)
         Semantics(
           label: name,
           selected: hex == selected,
@@ -404,9 +416,9 @@ class _Swatches extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Color(0xFF000000 | hex),
                 shape: BoxShape.circle,
-                border: Border.all(color: hex == selected ? t.text : Colors.transparent, width: 3),
+                border: Border.all(color: hex == selected ? t.text : t.border, width: hex == selected ? 3 : 1),
               ),
-              child: hex == selected ? const Center(child: AppIcon(Ic.check, size: 18, color: Color(0xFF1B194D))) : null,
+              child: hex == selected ? Center(child: AppIcon(Ic.check, size: 18, color: inkOn(Color(0xFF000000 | hex)))) : null,
             ),
           ),
         ),

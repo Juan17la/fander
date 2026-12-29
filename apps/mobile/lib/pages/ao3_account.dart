@@ -96,7 +96,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
         );
     Widget card(List<Widget> children) => Container(
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(24)),
+          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(t.r(24))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
         );
     final muted = TextStyle(fontSize: 14, height: 1.5, color: t.muted);
@@ -167,7 +167,7 @@ class _Ao3AccountPageState extends State<Ao3AccountPage> {
                 Container(
                   margin: const EdgeInsets.only(top: 12),
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(t.r(12))),
                   child: Text(error, style: TextStyle(fontSize: 13, color: t.onDangerContainer)),
                 ),
               const SizedBox(height: 20),

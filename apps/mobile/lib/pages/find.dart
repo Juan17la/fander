@@ -661,7 +661,7 @@ class FindPageState extends State<FindPage> {
         Container(
           margin: const EdgeInsets.only(top: 6),
           padding: const EdgeInsets.symmetric(vertical: 4),
-          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: t.outline)),
+          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(t.r(16)), border: Border.all(color: t.outline)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final name in b.suggestions.take(8)) ListTile(dense: true, title: Text(name), onTap: () => _pick(b, name)),
             // AO3's list can leave out a real tag even when typed exactly ("Naruto"), so offer the text itself last.
@@ -1117,7 +1117,7 @@ class FindPageState extends State<FindPage> {
           Container(
             margin: const EdgeInsets.only(top: 12),
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(t.r(20))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 AppIcon(Ic.warning, size: 22, color: t.onDangerContainer),

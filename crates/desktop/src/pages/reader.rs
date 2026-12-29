@@ -4,7 +4,7 @@
 use crate::Fander;
 use crate::assets::icon;
 use crate::input::TextInput;
-use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
+use crate::theme::{FONTS, Looks, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
 use crate::pages::lists_page::Ao3Act;
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
@@ -938,7 +938,7 @@ impl Fander {
                         .items_center()
                         .justify_center()
                         .size(px(40.))
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .cursor_pointer()
                         .bg(alpha(t.primary, 0.16))
                         .child(icon(icon::HEADPHONES_FILL, 20., t.primary))
@@ -1000,7 +1000,7 @@ impl Fander {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().font_family("PT Serif").text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
+                            .child(div().font_family(t.title_font()).text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
                             .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(chapter_label)),
                     )
                     .children(ao3_actions),
@@ -1116,7 +1116,7 @@ impl Fander {
         let play = div()
             .id("r-play")
             .size(px(44.))
-            .rounded_full()
+            .rounded(t.ctl())
             .flex()
             .items_center()
             .justify_center()
@@ -1137,15 +1137,15 @@ impl Fander {
                 .items_center()
                 .gap_1()
                 .p_1()
-                .rounded_full()
+                .rounded(t.ctl())
                 .bg(t.surface_hi)
-                .shadow_lg()
+                .raised(&t)
                 .occlude()
                 .child(
                     div()
                         .id("r-voice")
                         .size(px(44.))
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1154,7 +1154,7 @@ impl Fander {
                         .child(
                             div()
                                 .size(px(32.))
-                                .rounded_full()
+                                .rounded(t.full())
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1175,7 +1175,7 @@ impl Fander {
                         .id("r-speed")
                         .h(px(44.))
                         .px_3()
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .flex()
                         .items_center()
                         .cursor_pointer()
@@ -1219,7 +1219,7 @@ impl Fander {
                         div()
                             .id("ra-play")
                             .size(px(64.))
-                            .rounded(px(20.))
+                            .rounded(t.r(20.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1259,12 +1259,12 @@ impl Fander {
                     .id("speed-pop")
                     .w(px(340.))
                     .p_5()
-                    .rounded(px(24.))
+                    .rounded(t.r(24.))
                     .bg(t.surface_hi)
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .shadow_lg()
+                    .raised(&t)
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_panel(Panel::None, cx)))
                     .child(
@@ -1315,9 +1315,9 @@ impl Fander {
             .w(px(390.))
             .flex()
             .flex_col()
-            .rounded(px(28.))
+            .rounded(t.r(28.))
             .bg(t.surface_hi)
-            .shadow_lg()
+            .raised(&t)
             .occlude()
             .overflow_hidden()
             .child(
@@ -1576,7 +1576,7 @@ impl Fander {
                 .items_center()
                 .gap_1()
                 .py_3()
-                .rounded(px(12.))
+                .rounded(t.r(12.))
                 .border_1()
                 .border_color(if selected { t.primary } else { t.border })
                 .when(selected, |d| d.bg(alpha(t.primary, 0.1)))
@@ -1600,7 +1600,7 @@ impl Fander {
                 .child(
                     div()
                         .size(px(48.))
-                        .rounded_full()
+                        .rounded(t.full())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1730,9 +1730,9 @@ impl Fander {
                 div()
                     .w(px(460.))
                     .p_6()
-                    .rounded(px(28.))
+                    .rounded(t.r(28.))
                     .bg(t.surface_hi)
-                    .shadow_lg()
+                    .raised(&t)
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -1848,7 +1848,7 @@ impl Fander {
                     div()
                         .size(px(34.))
                         .flex_none()
-                        .rounded_full()
+                        .rounded(t.full())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1868,7 +1868,7 @@ impl Fander {
                                 .items_center()
                                 .gap_2()
                                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
-                                .when(tts::RECOMMENDED.contains(&v), |d| d.child(badge("Top pick", t.secondary_container, t.on_secondary_container))),
+                                .when(tts::RECOMMENDED.contains(&v), |d| d.child(badge("Top pick", t.secondary_container, t.on_secondary_container, &t))),
                         )
                         .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
                 )
