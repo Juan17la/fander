@@ -661,7 +661,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
               child: Material(
                 color: Color.lerp(t.pageBg, t.pageText, 0.08),
                 elevation: 8,
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(t.r(28)),
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1078,7 +1078,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
           child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 16, fontWeight: FontWeight.bold, color: t.pageText)),
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 16, fontWeight: FontWeight.bold, color: t.pageText)),
                 // One-chapter books often repeat the story title as the chapter's.
                 Text(chapter.isEmpty || chapter == title ? 'Chapter ${_chapter + 1}' : chapter,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.pageMuted)),
@@ -1147,7 +1147,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
       color: Color.lerp(t.pageBg, t.pageText, 0.1),
       elevation: 3,
       shadowColor: const Color(0x55000000),
-      shape: const StadiumBorder(),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.ctl)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1198,7 +1198,7 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
           btn(Ic.skipForward, 'Next sentence', n == null ? null : () => _step(1)),
           btn(Ic.stop, 'Stop', active ? _stop : null),
           TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 10), shape: const StadiumBorder()),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 10), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.ctl))),
             onPressed: () => _openSheet((_) => SpeedSheet(onChanged: _setSpeed)),
             child: Text(
               '${speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×',
@@ -1251,9 +1251,9 @@ class _ReaderPageState extends State<_Reader> with SingleTickerProviderStateMixi
                     label: speaking ? 'Pause' : 'Play',
                     child: Material(
                       color: t.primaryContainer,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(t.r(20)),
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.circular(t.r(20)),
                         onTap: installing != null ? null : _togglePlay,
                         child: SizedBox.square(dimension: 64, child: Center(child: AppIcon(speaking ? Ic.pause : Ic.play, size: 28, color: t.onPrimaryContainer))),
                       ),
@@ -1324,7 +1324,7 @@ class _OpeningSkeleton extends StatelessWidget {
                     width: c.maxWidth * w,
                     height: i == 0 ? 30 : 16,
                     margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(color: w == 0 ? null : bar, borderRadius: BorderRadius.circular(6)),
+                    decoration: BoxDecoration(color: w == 0 ? null : bar, borderRadius: BorderRadius.circular(t.r(6))),
                   ),
               ]),
             ),

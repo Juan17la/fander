@@ -82,7 +82,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           'Pick the languages you read. Their voices come with the voice pack; translating into one is an optional ${translationModelMb()} MB download.',
           Container(
             clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+            decoration: t.card(),
             child: const LanguageList(),
           ),
           'Continue',
@@ -210,7 +210,7 @@ class _WelcomeState extends State<_Welcome> {
     final voice = voices()[AppScope.of(context).prefs.voice];
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: page.bg, borderRadius: BorderRadius.circular(24), border: Border.all(color: page.border)),
+      decoration: BoxDecoration(color: page.bg, borderRadius: BorderRadius.circular(t.r(24)), border: Border.all(color: page.border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text.rich(
           TextSpan(children: [
@@ -222,7 +222,7 @@ class _WelcomeState extends State<_Welcome> {
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
-          decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(999)),
+          decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(t.ctl)),
           child: Row(children: [
             CircleAvatar(radius: 16, backgroundColor: t.primary, child: AppIcon(Ic.pause, size: 14, color: t.onPrimary)),
             const SizedBox(width: 10),
@@ -252,7 +252,7 @@ class _Colors extends StatelessWidget {
           child: Text(s.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.6, color: t.muted)),
         );
     Widget swatchRow(int current, void Function(int) pick) => Wrap(spacing: 10, runSpacing: 10, children: [
-          for (final (hex, name) in swatches)
+          for (final (hex, name) in p.look.swatches)
             Semantics(
               label: name,
               selected: hex == current,
@@ -262,16 +262,19 @@ class _Colors extends StatelessWidget {
                 child: Container(
                   width: 40,
                   height: 40,
-                  decoration: BoxDecoration(color: Color(0xFF000000 | hex), shape: BoxShape.circle, border: Border.all(color: hex == current ? t.text : Colors.transparent, width: 3)),
-                  child: hex == current ? const Center(child: AppIcon(Ic.check, size: 18, color: Color(0xFF1B194D))) : null,
+                  decoration: BoxDecoration(color: Color(0xFF000000 | hex), shape: BoxShape.circle, border: Border.all(color: hex == current ? t.text : t.border, width: hex == current ? 3 : 1)),
+                  child: hex == current ? Center(child: AppIcon(Ic.check, size: 18, color: inkOn(Color(0xFF000000 | hex)))) : null,
                 ),
               ),
             ),
         ]);
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+      decoration: t.card(),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        label('Style'),
+        LookPicker(prefs: p, onPick: (l) => app.updatePrefs((p) => p.setLook(l))),
+        const SizedBox(height: 20),
         label('Primary color'),
         swatchRow(p.primary, (hex) => app.updatePrefs((p) => p.primary = hex)),
         const SizedBox(height: 20),
@@ -314,7 +317,7 @@ class _Reading extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
         padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(color: page.bg, borderRadius: BorderRadius.circular(16), border: Border.all(color: page.border)),
+        decoration: BoxDecoration(color: page.bg, borderRadius: BorderRadius.circular(t.r(16)), border: Border.all(color: page.border)),
         child: Text(_demo.take(2).join(' '), style: TextStyle(fontFamily: p.fontFamily, fontSize: 18, height: p.lineHeight, color: page.text)),
       ),
       const SizedBox(height: 8),
@@ -334,7 +337,7 @@ class _Voices extends StatelessWidget {
     final voice = voices()[app.prefs.voice];
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+      decoration: t.card(),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           AppIcon(Ic.headphones, size: 26, color: t.primary),

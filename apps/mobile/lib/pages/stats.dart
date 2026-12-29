@@ -84,7 +84,7 @@ class _StatsPageState extends State<StatsPage> {
           Container(
             margin: const EdgeInsets.only(top: 12),
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+            decoration: t.card(),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _SlideHead(c, sc: (big: 28, text: 14), color: t.text),
               if (c.list.isNotEmpty || c.bars.isNotEmpty) ...[const SizedBox(height: 16), _SlideDetail(c, sc: (big: 28, text: 14), color: t.text)],
@@ -153,7 +153,7 @@ class _RewindState extends State<_Rewind> {
     Widget head = _SlideHead(slide, sc: sc, color: fg, center: intro);
     Widget detail = Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: fg.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(28)),
+      decoration: BoxDecoration(color: fg.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(t.r(28))),
       child: _SlideDetail(slide, sc: sc, color: fg),
     );
     final body = intro

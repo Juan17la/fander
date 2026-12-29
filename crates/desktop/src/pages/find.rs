@@ -2,6 +2,7 @@
 //! to add it (see download.rs). Results from every site go into one mixed list as they arrive,
 //! each card saying where it came from; they are added through the usual background download (Activity).
 
+use crate::theme::Looks;
 use crate::assets::icon;
 use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
@@ -906,7 +907,7 @@ impl Fander {
             .gap_2()
             .h(px(36.))
             .px_4()
-            .rounded_full()
+            .rounded(t.ctl())
             .text_size(px(13.))
             .font_weight(FontWeight::BOLD)
             .cursor_pointer()
@@ -932,7 +933,7 @@ impl Fander {
                 .h(px(32.))
                 .pl_3()
                 .pr_2()
-                .rounded(px(8.))
+                .rounded(t.r(8.))
                 .bg(t.secondary_container)
                 .text_color(t.on_secondary_container)
                 .text_size(px(13.))
@@ -1136,7 +1137,7 @@ impl Fander {
                 .items_center()
                 .gap_3()
                 .p_4()
-                .rounded(px(16.))
+                .rounded(t.r(16.))
                 .bg(t.surface)
                 .child(div().flex_1().text_size(px(14.)).child("Search only AO3 to use all of its filters."))
                 .child(tonal_button("find-only-ao3", None, "Only AO3", &t).on_click(cx.listener(|this, _, _, cx| this.toggle_site(SearchSite::Wattpad, cx))));
@@ -1196,9 +1197,9 @@ impl Fander {
                 .w(px(460.))
                 .flex()
                 .flex_col()
-                .rounded(px(28.))
+                .rounded(t.r(28.))
                 .bg(t.surface_hi)
-                .shadow_lg()
+                .raised(&t)
                 .occlude()
                 .overflow_hidden()
                 .child(
@@ -1295,7 +1296,7 @@ impl Fander {
                 .h(px(32.))
                 .pl_3()
                 .pr_2()
-                .rounded(px(8.))
+                .rounded(t.r(8.))
                 .bg(t.secondary_container)
                 .text_color(t.on_secondary_container)
                 .text_size(px(13.))
@@ -1429,7 +1430,7 @@ impl Fander {
                     .items_center()
                     .gap_4()
                     .p_5()
-                    .rounded(px(20.))
+                    .rounded(t.r(20.))
                     .bg(t.danger_container)
                     .text_color(t.on_danger_container)
                     .child(icon(icon::WARNING, 22., t.on_danger_container))
@@ -1594,7 +1595,7 @@ impl Fander {
     /// readers judge by.
     pub(crate) fn result_card(&self, w: &StoryInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let hover = t.outline;
+        let hover = t.edge_hover();
         let open = w.clone();
         let m = meta_of(w);
         let (rels, tags) = split_tags(&w.tags);
@@ -1611,8 +1612,8 @@ impl Fander {
             .flex_col()
             .gap_3()
             .cursor_pointer()
-            .border_2()
-            .border_color(gpui::transparent_black())
+            .border(t.edge().0)
+            .border_color(t.edge().1)
             .hover(move |s| s.border_color(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.find.open = Some(open.clone());
@@ -1631,7 +1632,7 @@ impl Fander {
                                 .flex()
                                 .items_start()
                                 .gap_3()
-                                .child(div().flex_1().min_w_0().font_family("PT Serif").text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(w.title.clone()))
+                                .child(div().flex_1().min_w_0().font_family(t.title_font()).text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(w.title.clone()))
                                 .child(self.add_button(w, cx)),
                         )
                         .child(author)
@@ -1654,7 +1655,7 @@ impl Fander {
                         .min_w_0()
                         .children(rels.iter().take(2).map(|r| {
                             let (bg, on) = if r.contains('/') { (t.primary_container, t.on_primary_container) } else { (t.secondary_container, t.on_secondary_container) };
-                            badge((*r).clone(), bg, on).flex_shrink().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
+                            badge((*r).clone(), bg, on, &t).flex_shrink().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
                         }))
                         .when(rels.len() > 2, |d| d.child(div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child(format!("+{}", rels.len() - 2)))),
                 )
@@ -1702,7 +1703,7 @@ impl Fander {
                 Some(s) => row.child(
                     div()
                         .id((id, i))
-                        .rounded(px(6.))
+                        .rounded(t.r(6.))
                         .text_color(t.primary)
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
@@ -1812,7 +1813,7 @@ impl Fander {
             .flex()
             .items_center()
             .gap_5()
-            .child(div().size(px(72.)).flex_none().rounded_full().flex().items_center().justify_center().bg(light).text_color(deep).text_size(px(30.)).font_weight(FontWeight::BOLD).child(initial))
+            .child(div().size(px(72.)).flex_none().rounded(t.full()).flex().items_center().justify_center().bg(light).text_color(deep).text_size(px(30.)).font_weight(FontWeight::BOLD).child(initial))
             .child(
                 div()
                     .flex()
@@ -1918,7 +1919,7 @@ impl Fander {
                                     .items_center()
                                     .gap_4()
                                     .p_5()
-                                    .rounded(px(20.))
+                                    .rounded(t.r(20.))
                                     .bg(t.danger_container)
                                     .text_color(t.on_danger_container)
                                     .child(icon(icon::WARNING, 22., t.on_danger_container))

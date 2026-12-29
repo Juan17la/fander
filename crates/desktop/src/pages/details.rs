@@ -35,7 +35,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
                     .gap_2()
                     .children(badges(m, &t)),
             )
-            .child(div().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(m.title.clone()))
+            .child(div().font_family(t.title_font()).text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(m.title.clone()))
             .child(author.unwrap_or_else(|| div().text_size(px(15.)).text_color(t.muted).child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }).into_any_element()))
             .child(
                 div()

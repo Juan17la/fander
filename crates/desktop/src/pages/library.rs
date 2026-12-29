@@ -2,7 +2,7 @@
 //! generated covers. A group opened from Lists is the same shelf with only its stories.
 
 use crate::assets::icon;
-use crate::theme::{Theme, alpha};
+use crate::theme::{Look, Looks, Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
 use crate::pages::groups::GroupDialog;
@@ -64,7 +64,7 @@ pub fn day_label(ymd: &str) -> String {
 pub fn badges(m: &Meta, t: &Theme) -> Vec<Div> {
     let mut out = vec![];
     if !m.site.is_empty() {
-        out.push(badge(short_site(&m.site).to_string(), t.primary_container, t.on_primary_container));
+        out.push(badge(short_site(&m.site).to_string(), t.primary_container, t.on_primary_container, &t));
     }
     out.extend(status_badge(&m.status, t));
     if !m.rating.is_empty() {
@@ -75,7 +75,7 @@ pub fn badges(m: &Meta, t: &Theme) -> Vec<Div> {
             "Explicit" => (t.danger_container, t.on_danger_container),
             _ => (t.surface_hi, t.muted),
         };
-        out.push(badge(short_rating(&m.rating).to_string(), bg, fg));
+        out.push(badge(short_rating(&m.rating).to_string(), bg, fg, &t));
     }
     out
 }
@@ -83,8 +83,8 @@ pub fn badges(m: &Meta, t: &Theme) -> Vec<Div> {
 pub fn status_badge(status: &str, t: &Theme) -> Option<Div> {
     match status {
         "" => None,
-        "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container)),
-        _ => Some(badge("In progress", t.secondary_container, t.on_secondary_container)),
+        "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container, &t)),
+        _ => Some(badge("In progress", t.secondary_container, t.on_secondary_container, &t)),
     }
 }
 
@@ -124,7 +124,7 @@ pub fn story_card(m: &Meta, progress: Option<f32>, more: Vec<String>, actions: A
                         )
                         .child(actions),
                 )
-                .child(div().font_family("PT Serif").text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(m.title.clone()))
+                .child(div().font_family(t.title_font()).text_size(px(20.)).font_weight(FontWeight::BOLD).line_height(relative(1.2)).line_clamp(2).child(m.title.clone()))
                 .child(div().text_size(px(14.)).text_color(t.muted).truncate().child(if m.author.is_empty() { "Unknown author".to_string() } else { format!("by {}", m.author) }))
                 .when(!m.fandoms.is_empty(), |d| d.child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).truncate().child(m.fandoms.join(", "))))
                 .child(div().text_size(px(13.)).text_color(t.muted).child(facts.join(" · ")))
@@ -152,7 +152,7 @@ fn select_mark(picked: bool, t: &Theme) -> Div {
     div()
         .flex_none()
         .size(px(28.))
-        .rounded_full()
+        .rounded(t.full())
         .flex()
         .items_center()
         .justify_center()
@@ -309,14 +309,16 @@ impl Fander {
     fn hero(&self, b: &Entry, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let id = b.id;
-        let on = t.on_primary_container;
+        // Brutalist's primary container is the button's own color, so its hero takes the secondary one.
+        let (bg, on, bar) = if t.look == Look::Brutalist { (t.secondary_container, t.on_secondary_container, t.on_secondary_container) } else { (t.primary_container, t.on_primary_container, t.primary) };
         div()
             .flex()
             .items_center()
             .gap_8()
             .p_6()
-            .rounded(px(28.))
-            .bg(t.primary_container)
+            .rounded(t.r(28.))
+            .outlined(&t)
+            .bg(bg)
             .text_color(on)
             .child(cover(&b.meta, 118., Some(b.progress as f32), &t))
             .child(
@@ -326,7 +328,7 @@ impl Fander {
                     .gap_2()
                     .flex_1()
                     .min_w_0()
-                    .child(div().font_family("PT Serif").text_size(px(28.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).line_clamp(2).child(b.meta.title.clone()))
+                    .child(div().font_family(t.title_font()).text_size(px(28.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).line_clamp(2).child(b.meta.title.clone()))
                     .child(div().text_size(px(15.)).text_color(alpha(on, 0.75)).child(b.meta.author.clone()))
                     .child(
                         div()
@@ -334,7 +336,7 @@ impl Fander {
                             .flex()
                             .items_center()
                             .gap_4()
-                            .child(div().w(px(260.)).child(progress_bar(b.progress as f32, t.primary, alpha(on, 0.14), 6.)))
+                            .child(div().w(px(260.)).child(progress_bar(b.progress as f32, bar, alpha(on, 0.14), 6.)))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!(
                                 "Chapter {} of {} · {}",
                                 b.chapter + 1,
@@ -361,7 +363,7 @@ impl Fander {
             div()
                 .id(id)
                 .size(px(32.))
-                .rounded_full()
+                .rounded(t.ctl())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -372,8 +374,8 @@ impl Fander {
                 .child(icon(ic, 16., t.text))
         };
         let status = match b.meta.status.as_str() {
-            "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container)),
-            "In progress" => Some(badge("WIP", t.secondary_container, t.on_secondary_container)),
+            "Complete" => Some(badge("Complete", t.tertiary_container, t.on_tertiary_container, &t)),
+            "In progress" => Some(badge("WIP", t.secondary_container, t.on_secondary_container, &t)),
             _ => None,
         };
         div()
@@ -389,15 +391,15 @@ impl Fander {
                 div()
                     .relative()
                     .mb_1()
-                    .rounded(px(12.))
-                    .group_hover("card", |s| s.shadow_lg())
+                    .rounded(t.r(12.))
+                    .group_hover("card", |s| if t.look == Look::Brutalist { s.shadow(t.hard_shadow(4.)) } else { s.shadow_lg() })
                     .child(cover(&b.meta, w, Some(b.progress as f32), &t))
                     .when(updating, |d| {
                         d.child(
                             div()
                                 .absolute()
                                 .inset_0()
-                                .rounded(px(12.))
+                                .rounded(t.r(12.))
                                 .bg(alpha(t.bg, 0.72))
                                 .flex()
                                 .flex_col()
@@ -409,7 +411,7 @@ impl Fander {
                         )
                     })
                     .when(selecting, |d| {
-                        d.when(picked, |d| d.child(div().absolute().inset_0().rounded(px(12.)).border_4().border_color(t.primary).bg(alpha(t.primary, 0.16))))
+                        d.when(picked, |d| d.child(div().absolute().inset_0().rounded(t.r(12.)).border_4().border_color(t.primary).bg(alpha(t.primary, 0.16))))
                             .child(select_mark(picked, &t).absolute().top_2().left_2())
                     })
                     .when(!updating && !selecting, |d| {
@@ -513,12 +515,12 @@ impl Fander {
                 })))
                 .into_any_element()
         };
-        let hover = t.outline;
+        let hover = t.edge_hover();
         story_card(&b.meta, Some(b.progress as f32), vec![], actions, &t)
             .id(("row", ix))
             .cursor_pointer()
-            .border_2()
-            .border_color(gpui::transparent_black())
+            .border(t.edge().0)
+            .border_color(t.edge().1)
             .hover(move |s| s.border_color(hover))
             .when(picked, |d| d.border_2().border_color(t.primary))
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.pick_or_open(id, e.modifiers().control || e.modifiers().shift, cx)))
@@ -538,7 +540,7 @@ impl Fander {
             .gap_3()
             .h(px(72.))
             .px_4()
-            .rounded(px(20.))
+            .rounded(t.r(20.))
             .bg(t.secondary_container)
             .text_color(t.on_secondary_container)
             .child(icon_button("sel-close", icon::CLOSE, &t).on_click(cx.listener(|this, _, _, cx| {
@@ -617,7 +619,7 @@ pub struct Tip(pub &'static str);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<crate::theme::Theme>();
-        div().px_2().py_1().rounded(px(6.)).bg(t.text).text_color(t.bg).text_size(px(12.)).font_family(crate::theme::UI_FONT).child(self.0)
+        div().px_2().py_1().rounded(t.r(6.)).bg(t.text).text_color(t.bg).text_size(px(12.)).font_family(t.ui_font()).child(self.0)
     }
 }
 
