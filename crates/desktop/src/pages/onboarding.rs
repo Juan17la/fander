@@ -3,7 +3,7 @@
 
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
-use crate::theme::{AppTheme, SWATCHES, Theme, alpha};
+use crate::theme::{AppTheme, Theme, alpha, swatches};
 use crate::widgets::*;
 use crate::{Fander, Page};
 use fander_core::tts;
@@ -95,7 +95,7 @@ impl Fander {
 
         // Step indicator: one segment per step, filled up to here.
         let steps = div().flex().gap_1().w(px(180.)).children((0..STEPS).map(|i| {
-            div().flex_1().h(px(4.)).rounded_full().bg(if i <= step { t.primary } else { t.surface_top })
+            div().flex_1().h(px(4.)).rounded(t.full()).bg(if i <= step { t.primary } else { t.surface_top })
         }));
 
         let page = div()
@@ -103,7 +103,7 @@ impl Fander {
             .flex()
             .flex_col()
             .gap_6()
-            .child(div().flex().flex_col().gap_3().child(div().text_size(px(36.)).font_weight(FontWeight::BOLD).line_height(relative(1.1)).child(title)).child(
+            .child(div().flex().flex_col().gap_3().child(div().font_family(t.head_font()).text_size(px(36.)).font_weight(FontWeight::BOLD).line_height(relative(1.1)).child(title)).child(
                 div().text_size(px(16.)).line_height(relative(1.5)).text_color(t.muted).child(subtitle),
             ))
             .child(content);
@@ -120,7 +120,7 @@ impl Fander {
                     .justify_between()
                     .px_10()
                     .pt_8()
-                    .child(div().flex().items_center().gap_3().child(icon(icon::MARK, 28., t.primary)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Fander")))
+                    .child(div().flex().items_center().gap_3().child(icon(icon::MARK, 28., t.primary)).child(div().font_family(t.head_font()).text_size(px(20.)).font_weight(FontWeight::BOLD).child("Fander")))
                     .child(steps),
             )
             .child(
@@ -185,7 +185,7 @@ impl Fander {
             .flex_col()
             .gap_4()
             .p_6()
-            .rounded(px(24.))
+            .rounded(t.r(24.))
             .bg(page.bg)
             .border_1()
             .border_color(page.border)
@@ -197,10 +197,10 @@ impl Fander {
                     .gap_3()
                     .p_2()
                     .pr_4()
-                    .rounded_full()
+                    .rounded(t.ctl())
                     .bg(t.secondary_container)
                     .text_color(t.on_secondary_container)
-                    .child(div().size(px(32.)).rounded_full().flex().items_center().justify_center().bg(t.primary).child(icon(icon::PAUSE, 14., t.on_primary)))
+                    .child(div().size(px(32.)).rounded(t.ctl()).flex().items_center().justify_center().bg(t.primary).child(icon(icon::PAUSE, 14., t.on_primary)))
                     .child(waveform("ob-wave", true, t.on_secondary_container, t))
                     .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{name} · {desc}")))
                     .child(div().flex_1())
@@ -210,8 +210,8 @@ impl Fander {
 
     fn ob_colors(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let p = &self.prefs;
-        let swatches = |which: u8, current: u32, cx: &mut Context<Self>| {
-            div().flex().flex_wrap().gap_2().children(SWATCHES.iter().map(|(hex, _)| {
+        let swatch_row = |which: u8, current: u32, cx: &mut Context<Self>| {
+            div().flex().flex_wrap().gap_2().children(swatches(p.look).iter().map(|(hex, _)| {
                 let hex = *hex;
                 swatch(SharedString::from(format!("ob-sw-{which}-{hex:06X}")), rgb(hex).into(), current == hex, t).on_click(cx.listener(move |this, _, _, cx| {
                     this.update_prefs(cx, |p| if which == 0 { p.primary = hex } else { p.secondary = hex });
@@ -235,8 +235,9 @@ impl Fander {
             .flex()
             .flex_col()
             .gap_5()
-            .child(div().flex().flex_col().gap_3().child(group_label("Primary color", t)).child(swatches(0, p.primary, cx)))
-            .child(div().flex().flex_col().gap_3().child(group_label("Secondary color", t)).child(swatches(1, p.secondary, cx)))
+            .child(div().flex().flex_col().gap_3().child(group_label("Style", t)).child(self.look_picker(t, cx)))
+            .child(div().flex().flex_col().gap_3().child(group_label("Primary color", t)).child(swatch_row(0, p.primary, cx)))
+            .child(div().flex().flex_col().gap_3().child(group_label("Secondary color", t)).child(swatch_row(1, p.secondary, cx)))
             .child(
                 div().flex().items_center().justify_between().child(group_label("Theme", t)).child(segmented(
                     "ob-theme",
@@ -252,7 +253,7 @@ impl Fander {
                     .gap_3()
                     .child(filled_button("ob-demo1", Some(icon::PLAY), "Resume", t))
                     .child(tonal_button("ob-demo2", None, "Tonal", t))
-                    .child(badge("Complete", t.tertiary_container, t.on_tertiary_container))
+                    .child(badge("Complete", t.tertiary_container, t.on_tertiary_container, t))
                     .child(div().flex_1())
                     .child(switch("ob-demo3", true, t)),
             )
@@ -264,7 +265,7 @@ impl Fander {
         let page = t.for_page();
         let preview = div()
             .p_5()
-            .rounded(px(16.))
+            .rounded(t.r(16.))
             .bg(page.bg)
             .border_1()
             .border_color(page.border)

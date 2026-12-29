@@ -2,6 +2,7 @@
 //! in several groups and is only ever stored once. Lists shows and opens them; the details page
 //! and the selection bar put stories in them through one dialog.
 
+use crate::theme::Looks;
 use crate::assets::icon;
 use crate::widgets::*;
 use crate::{Fander, alpha};
@@ -116,7 +117,7 @@ impl Fander {
                         .gap_3()
                         .px_3()
                         .py_2()
-                        .rounded(px(12.))
+                        .rounded(t.r(12.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .child(check_box(on, &t))
@@ -157,7 +158,7 @@ impl Fander {
                         .gap_3()
                         .px_3()
                         .py_2()
-                        .rounded(px(12.))
+                        .rounded(t.r(12.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .child(check_box(on, &t))
@@ -217,9 +218,9 @@ impl Fander {
                         .id("grp-dialog")
                         .w(px(440.))
                         .p_6()
-                        .rounded(px(28.))
+                        .rounded(t.r(28.))
                         .bg(t.surface_hi)
-                        .shadow_lg()
+                        .raised(&t)
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(body)
                         .with_animation("grp-in", Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out), move |d, p| {
@@ -235,7 +236,7 @@ fn check_box(on: bool, t: &crate::theme::Theme) -> Div {
     div()
         .size(px(22.))
         .flex_none()
-        .rounded(px(6.))
+        .rounded(t.r(6.))
         .flex()
         .items_center()
         .justify_center()

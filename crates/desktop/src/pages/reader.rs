@@ -4,7 +4,7 @@
 use crate::Fander;
 use crate::assets::icon;
 use crate::input::TextInput;
-use crate::theme::{FONTS, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
+use crate::theme::{FONTS, Looks, PAGE_THEMES, ReadMode, Theme, alpha, cover_colors};
 use crate::pages::lists_page::Ao3Act;
 use crate::widgets::*;
 use fander_core::book::{self, BlockKind, Document};
@@ -823,13 +823,14 @@ impl Fander {
         }
     }
 
-    fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_block(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.reader.as_ref() else { return div().into_any_element() };
         // Scrolling through chapters, the list holds the whole book.
         let (chapter, block) = if r.continuous() { (r.chapter_of(ix), ix - r.offsets[r.chapter_of(ix)].min(ix)) } else { (r.chapter, ix) };
         let Some(b) = r.doc.chapters[chapter].blocks.get(block) else {
-            // Two pages: the blank page after the last block.
-            return div().id(("end", ix)).w_full().h(r.list.viewport_bounds().size.height).into_any_element();
+            // Two pages: the blank page after the last block. Not `r.list`'s height: the list is
+            // borrowed while it lays out its rows, so asking it anything here panics.
+            return div().id(("end", ix)).w_full().h(window.viewport_size().height).into_any_element();
         };
         let t = self.theme.for_page();
         let mark = match &r.narration {
@@ -884,7 +885,7 @@ impl Fander {
     }
 
     /// `wide`: the window has room for two pages.
-    pub(crate) fn render_reader(&mut self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_reader(&mut self, wide: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.for_page();
         let pages = self.prefs.mode.paged();
         let line = px(self.prefs.font_size * self.prefs.line_height);
@@ -896,8 +897,9 @@ impl Fander {
                 r.set_two_up(want_two);
             }
             // The right page follows the left one; it takes one more frame to settle.
+            // (`cx.notify()` is ignored while drawing.)
             if r.two_up && r.sync_mirror(line) {
-                cx.notify();
+                window.request_animation_frame();
             }
             // After a jump back: a page that begins mid-line moves down to the next whole line.
             if r.snap {
@@ -906,7 +908,7 @@ impl Fander {
                 if let Some((at, y)) = locate(&r.list, view.top(), line, &r.pad()) {
                     if y < view.top() - px(0.5) && r.doc.chapters[r.chapter].blocks.get(at.item_ix).is_some_and(|b| b.kind != BlockKind::Heading) {
                         r.list.scroll_to(ListOffset { item_ix: at.item_ix, offset_in_item: at.offset_in_item + line });
-                        cx.notify();
+                        window.request_animation_frame();
                     }
                 }
             }
@@ -938,7 +940,7 @@ impl Fander {
                         .items_center()
                         .justify_center()
                         .size(px(40.))
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .cursor_pointer()
                         .bg(alpha(t.primary, 0.16))
                         .child(icon(icon::HEADPHONES_FILL, 20., t.primary))
@@ -1000,7 +1002,7 @@ impl Fander {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().font_family("PT Serif").text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
+                            .child(div().font_family(t.title_font()).text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child(r.title.clone()))
                             .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(chapter_label)),
                     )
                     .children(ao3_actions),
@@ -1020,7 +1022,7 @@ impl Fander {
             div()
                 .relative()
                 .size_full()
-                .child(list(state.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full())
+                .child(list(state.clone(), cx.processor(|this, ix, window, cx| this.render_block(ix, window, cx))).size_full())
                 .when_some(cut, |d, y| d.child(div().absolute().left_0().right_0().top(y - view.top()).bottom_0().bg(t.bg)))
                 // The list's view starts 16 px (pt_4) below the bars' top.
                 .when(!pages && shown, |d| d.child(list_scrollbar(state, BARS_H - 16., &t)))
@@ -1116,7 +1118,7 @@ impl Fander {
         let play = div()
             .id("r-play")
             .size(px(44.))
-            .rounded_full()
+            .rounded(t.ctl())
             .flex()
             .items_center()
             .justify_center()
@@ -1137,15 +1139,15 @@ impl Fander {
                 .items_center()
                 .gap_1()
                 .p_1()
-                .rounded_full()
+                .rounded(t.ctl())
                 .bg(t.surface_hi)
-                .shadow_lg()
+                .raised(&t)
                 .occlude()
                 .child(
                     div()
                         .id("r-voice")
                         .size(px(44.))
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1154,7 +1156,7 @@ impl Fander {
                         .child(
                             div()
                                 .size(px(32.))
-                                .rounded_full()
+                                .rounded(t.full())
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1175,7 +1177,7 @@ impl Fander {
                         .id("r-speed")
                         .h(px(44.))
                         .px_3()
-                        .rounded_full()
+                        .rounded(t.ctl())
                         .flex()
                         .items_center()
                         .cursor_pointer()
@@ -1219,7 +1221,7 @@ impl Fander {
                         div()
                             .id("ra-play")
                             .size(px(64.))
-                            .rounded(px(20.))
+                            .rounded(t.r(20.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1259,12 +1261,12 @@ impl Fander {
                     .id("speed-pop")
                     .w(px(340.))
                     .p_5()
-                    .rounded(px(24.))
+                    .rounded(t.r(24.))
                     .bg(t.surface_hi)
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .shadow_lg()
+                    .raised(&t)
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_panel(Panel::None, cx)))
                     .child(
@@ -1315,9 +1317,9 @@ impl Fander {
             .w(px(390.))
             .flex()
             .flex_col()
-            .rounded(px(28.))
+            .rounded(t.r(28.))
             .bg(t.surface_hi)
-            .shadow_lg()
+            .raised(&t)
             .occlude()
             .overflow_hidden()
             .child(
@@ -1576,7 +1578,7 @@ impl Fander {
                 .items_center()
                 .gap_1()
                 .py_3()
-                .rounded(px(12.))
+                .rounded(t.r(12.))
                 .border_1()
                 .border_color(if selected { t.primary } else { t.border })
                 .when(selected, |d| d.bg(alpha(t.primary, 0.1)))
@@ -1600,7 +1602,7 @@ impl Fander {
                 .child(
                     div()
                         .size(px(48.))
-                        .rounded_full()
+                        .rounded(t.full())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1730,9 +1732,9 @@ impl Fander {
                 div()
                     .w(px(460.))
                     .p_6()
-                    .rounded(px(28.))
+                    .rounded(t.r(28.))
                     .bg(t.surface_hi)
-                    .shadow_lg()
+                    .raised(&t)
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -1848,7 +1850,7 @@ impl Fander {
                     div()
                         .size(px(34.))
                         .flex_none()
-                        .rounded_full()
+                        .rounded(t.full())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1868,7 +1870,7 @@ impl Fander {
                                 .items_center()
                                 .gap_2()
                                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
-                                .when(tts::RECOMMENDED.contains(&v), |d| d.child(badge("Top pick", t.secondary_container, t.on_secondary_container))),
+                                .when(tts::RECOMMENDED.contains(&v), |d| d.child(badge("Top pick", t.secondary_container, t.on_secondary_container, &t))),
                         )
                         .child(div().text_size(px(12.)).text_color(t.muted).child(desc)),
                 )

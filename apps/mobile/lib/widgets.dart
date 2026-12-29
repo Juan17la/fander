@@ -114,6 +114,8 @@ class Cover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    final flat = t.look == Look.minimal || t.look == Look.brutalist;
     final (light, deep) = fandomCoverColors(label, title);
     final s = width / 170, h = width * 1.5, band = 34 * s;
     final p = progress;
@@ -154,9 +156,10 @@ class Cover extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: light,
-        borderRadius: BorderRadius.circular(12 * (s < 0.6 ? 0.6 : s)),
-        boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 3))],
+        borderRadius: BorderRadius.circular(t.r(12 * (s < 0.6 ? 0.6 : s))),
+        boxShadow: flat ? null : const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 3))],
       ),
+      foregroundDecoration: BoxDecoration(border: t.outlined),
       child: Stack(clipBehavior: Clip.hardEdge, children: [
         Positioned(left: 0, top: 0, right: 0, bottom: band, child: CoverArt(fandom: label, title: title, ink: deep.withValues(alpha: 0.2))),
         ...figures,
@@ -173,7 +176,7 @@ class Cover extends StatelessWidget {
                     Container(
                       margin: EdgeInsets.only(left: 6 * s),
                       padding: EdgeInsets.symmetric(horizontal: 5 * s),
-                      decoration: BoxDecoration(color: deep.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(5 * s)),
+                      decoration: BoxDecoration(color: deep.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(t.r(5 * s))),
                       child: Text(letter, style: TextStyle(fontSize: 9.5 * s, fontWeight: FontWeight.bold, color: light)),
                     ),
                 ]),
@@ -208,11 +211,99 @@ class Cover extends StatelessWidget {
             height: 4,
             child: ColoredBox(
               color: const Color(0x40000000),
-              child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: p.clamp(0, 1), child: ColoredBox(color: Palette.of(context).primary)),
+              child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: p.clamp(0, 1), child: ColoredBox(color: t.primary)),
             ),
           ),
       ]),
     );
+  }
+}
+
+/// A tappable card in the current look; `side` replaces its edge (a selected card).
+class LookCard extends StatelessWidget {
+  const LookCard({super.key, required this.child, this.side});
+  final Widget child;
+  final BorderSide? side;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    return DecoratedBox(
+      decoration: t.card(side: side),
+      child: Material(type: MaterialType.transparency, borderRadius: BorderRadius.circular(t.r(20)), clipBehavior: Clip.antiAlias, child: child),
+    );
+  }
+}
+
+/// The looks as small previews, each drawn in its own shapes, type and colors.
+class LookPicker extends StatelessWidget {
+  const LookPicker({super.key, required this.prefs, required this.onPick});
+  final Prefs prefs;
+  final ValueChanged<Look> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Palette.of(context);
+    Widget tile(Look look) {
+      final selected = prefs.look == look;
+      final (primary, secondary) = prefs.colorsOf(look);
+      final p = Prefs()
+        ..look = look
+        ..primary = primary
+        ..secondary = secondary
+        ..appTheme = t.dark ? AppTheme.dark : AppTheme.light;
+      final l = Palette.from(p, systemDark: t.dark);
+      TextStyle style(double size, Color color, [FontWeight? weight, String? font]) => TextStyle(fontFamily: font ?? l.uiFont, fontSize: size, fontWeight: weight, color: color);
+      Widget pill(String s, Color bg, Color fg) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(l.ctl), border: l.outlined),
+            child: Text(s, style: style(11, fg, FontWeight.w600)),
+          );
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: look.label,
+        excludeSemantics: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(t.r(16)),
+          onTap: () => onPick(look),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r(16)), border: Border.all(color: selected ? t.primary : Colors.transparent, width: 2)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: l.bg, borderRadius: BorderRadius.circular(t.r(12)), border: Border.all(color: t.border)),
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: l.card(),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('A story', maxLines: 1, overflow: TextOverflow.ellipsis, style: style(15, l.text, FontWeight.bold, l.titleFont)),
+                    Text('Chapter 3', maxLines: 1, style: style(11, l.muted)),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 4, runSpacing: 4, children: [pill('Read', l.primary, l.onPrimary), pill('New', l.secondaryContainer, l.onSecondaryContainer)]),
+                  ]),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                if (selected) ...[AppIcon(Ic.check, size: 14, color: t.primary), const SizedBox(width: 4)],
+                Text(look.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.text)),
+              ]),
+              const SizedBox(height: 2),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    return Column(children: [
+      for (var i = 0; i < Look.values.length; i += 2)
+        Padding(
+          padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: tile(Look.values[i])), const SizedBox(width: 8), Expanded(child: tile(Look.values[i + 1]))]),
+        ),
+    ]);
   }
 }
 
@@ -227,7 +318,7 @@ class TagChip extends StatelessWidget {
     final t = Palette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: t.surfaceHi, borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: t.surfaceHi, borderRadius: BorderRadius.circular(t.r(8))),
       child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: strong ? t.text : t.muted)),
     );
   }
@@ -244,7 +335,7 @@ class RelationshipChip extends StatelessWidget {
     final romance = text.contains('/');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: romance ? t.primaryContainer : t.secondaryContainer, borderRadius: BorderRadius.circular(999)),
+      decoration: BoxDecoration(color: romance ? t.primaryContainer : t.secondaryContainer, borderRadius: BorderRadius.circular(t.ctl)),
       child: Text(text,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -262,7 +353,7 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(color: container, borderRadius: BorderRadius.circular(999)),
+        decoration: BoxDecoration(color: container, borderRadius: BorderRadius.circular(Palette.of(context).ctl)),
         child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on)),
       );
 }
@@ -274,7 +365,7 @@ class SectionHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 24, bottom: 12),
-        child: Text(text, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Palette.of(context).text)),
+        child: Text(text, style: Palette.of(context).sectionStyle),
       );
 }
 
@@ -287,7 +378,17 @@ class LargeTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(text, style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: t.text)),
+      Text(
+        t.look == Look.brutalist ? text.toUpperCase() : text,
+        style: switch (t.look) {
+          Look.material || Look.apple => const TextStyle(fontSize: 34, fontWeight: FontWeight.bold),
+          Look.samsung => const TextStyle(fontSize: 38, fontWeight: FontWeight.w600),
+          Look.minimal => const TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
+          Look.brutalist => const TextStyle(fontSize: 40, fontWeight: FontWeight.bold, height: 1.1),
+          Look.romantic => const TextStyle(fontSize: 42, fontWeight: FontWeight.bold, height: 1.1),
+        }
+            .copyWith(fontFamily: t.headFont, color: t.text),
+      ),
       if (subtitle != null) Text(subtitle!, style: TextStyle(fontSize: 14, color: t.muted)),
     ]);
   }
@@ -357,10 +458,12 @@ class Fic {
   String get coverLabel => fandoms.isNotEmpty ? fandoms.first : site;
 
   /// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
-  /// "A & B", so they are the leading run of tags shaped like that.
+  /// "A & B", so they are the leading run of tags shaped like that, up to a trope with a slash.
   /// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+  /// `split_tags` in crates/core/src/library.rs does the same: change both.
   (List<String>, List<String>) get splitTags {
-    final n = tags.takeWhile((t) => t.contains('/') || t.contains(' & ')).length;
+    const tropes = ['hurt/comfort', 'action/adventure', 'alpha/beta/omega', 'dom/sub', 'implied/referenced', 'rape/non-con'];
+    final n = tags.takeWhile((t) => (t.contains('/') || t.contains(' & ')) && !tropes.any(t.toLowerCase().contains)).length;
     return (tags.sublist(0, n), tags.sublist(n));
   }
 
@@ -398,13 +501,8 @@ class StoryCard extends StatelessWidget {
     final (rels, tags) = f.splitTags;
     final p = f.progress;
     final facts = ['${compact(f.words)} words', '${f.chapters} ${f.chapters == '1' ? 'chapter' : 'chapters'}', if (p != null) percentLabel(p), ...f.more].join(' · ');
-    return Material(
-      color: t.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: selected ? BorderSide(color: t.primary, width: 2) : BorderSide.none,
-      ),
-      clipBehavior: Clip.antiAlias,
+    return LookCard(
+      side: selected ? BorderSide(color: t.primary, width: 2) : null,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
@@ -421,7 +519,7 @@ class StoryCard extends StatelessWidget {
                     ?trailing,
                   ]),
                   const SizedBox(height: 8),
-                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
+                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                   const SizedBox(height: 2),
                   Text(f.author.isEmpty ? 'Unknown author' : 'by ${f.author}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
                   if (f.fandoms.isNotEmpty)
@@ -483,10 +581,7 @@ class ResultCard extends StatelessWidget {
           ]),
         );
     final chapters = w.chapters == '1' ? '1 chapter' : '${w.chapters} chapters';
-    return Material(
-      color: t.surface,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
+    return LookCard(
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -497,7 +592,7 @@ class ResultCard extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
+                  Text(f.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 18, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                   const SizedBox(height: 2),
                   _AuthorLine(author: f.author, onTap: onAuthor),
                   if (f.fandoms.isNotEmpty) ...[
@@ -562,7 +657,7 @@ class _AuthorLine extends StatelessWidget {
       button: true,
       label: 'More by $author',
       excludeSemantics: true,
-      child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: text)),
+      child: InkWell(borderRadius: BorderRadius.circular(t.r(8)), onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: text)),
     );
   }
 }

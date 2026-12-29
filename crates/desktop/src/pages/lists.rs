@@ -271,7 +271,7 @@ impl Fander {
                 .flex_col()
                 .gap_3()
                 .p_5()
-                .rounded(px(20.))
+                .rounded(t.r(20.))
                 .bg(t.secondary_container)
                 .text_color(t.on_secondary_container)
                 .child(
@@ -292,7 +292,7 @@ impl Fander {
     /// A list found by a search or on an author page; opens its page.
     pub(crate) fn list_card(&self, l: &ListSummary, id: impl Into<ElementId>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let hover = t.outline;
+        let hover = t.edge_hover();
         let noun = match (l.list.site() == SearchSite::Wattpad, l.works == 1) {
             (true, true) => "story",
             (true, false) => "stories",
@@ -312,10 +312,10 @@ impl Fander {
             .items_center()
             .gap_4()
             .cursor_pointer()
-            .border_2()
-            .border_color(gpui::transparent_black())
+            .border(t.edge().0)
+            .border_color(t.edge().1)
             .hover(move |s| s.border_color(hover))
-            .child(div().size(px(48.)).flex_none().rounded(px(14.)).flex().items_center().justify_center().bg(t.secondary_container).child(icon(if author { icon::USER } else { icon::FOLDER }, 24., t.on_secondary_container)))
+            .child(div().size(px(48.)).flex_none().rounded(t.r(14.)).flex().items_center().justify_center().bg(t.secondary_container).child(icon(if author { icon::USER } else { icon::FOLDER }, 24., t.on_secondary_container)))
             .child(
                 div()
                     .flex_1()
@@ -323,7 +323,7 @@ impl Fander {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().font_family("PT Serif").text_size(px(18.)).font_weight(FontWeight::BOLD).line_clamp(2).child(l.name.clone()))
+                    .child(div().font_family(t.title_font()).text_size(px(18.)).font_weight(FontWeight::BOLD).line_clamp(2).child(l.name.clone()))
                     .child(div().text_size(px(13.)).text_color(t.muted).truncate().child(meta.join(" · "))),
             )
             // AO3 doesn't count the works of subscribed series and authors (0).
@@ -406,7 +406,7 @@ impl Fander {
                         .w_full()
                         .max_w(px(840.))
                         .child(div().flex().ml(px(-12.)).child(back))
-                        .child(div().flex().gap_2().child(badge(kind, t.secondary_container, t.on_secondary_container)).child(badge(short_site(site.name()).to_string(), t.primary_container, t.on_primary_container)))
+                        .child(div().flex().gap_2().child(badge(kind, t.secondary_container, t.on_secondary_container, &t)).child(badge(short_site(site.name()).to_string(), t.primary_container, t.on_primary_container, &t)))
                         .child(
                             div()
                                 .flex()
@@ -414,7 +414,7 @@ impl Fander {
                                 .items_center()
                                 .justify_between()
                                 .gap_4()
-                                .child(div().min_w_0().font_family("PT Serif").text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(title))
+                                .child(div().min_w_0().font_family(t.title_font()).text_size(px(30.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).child(title))
                                 .child(div().flex().flex_wrap().gap_3().children(refresh).child(web)),
                         )
                         .child(

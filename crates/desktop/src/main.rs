@@ -24,7 +24,7 @@ use pages::reader::Reader;
 use pages::settings::SettingsState;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use theme::{Prefs, Theme, alpha};
+use theme::{Looks, Prefs, Theme, alpha};
 use widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -619,7 +619,7 @@ impl Fander {
                     .gap_3()
                     .when(!rail, |d| d.px_4())
                     .child(icon(icon::MARK, 30., t.primary))
-                    .when(!rail, |d| d.child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("Fander"))),
+                    .when(!rail, |d| d.child(div().font_family(t.head_font()).text_size(px(22.)).font_weight(FontWeight::BOLD).child("Fander"))),
             )
             .map(|d| if rail { d.child(div().mb_8()) } else { d.child(div().px_4().mt_1().mb_8().text_size(px(13.)).text_color(t.muted).child(greeting)) })
             .child(
@@ -632,9 +632,9 @@ impl Fander {
                     .child(nav("nav-lists", icon::LISTS, icon::LISTS_FILL, "Lists", Page::Lists, self, cx))
                     .child(nav("nav-act", icon::ACTIVITY, icon::ACTIVITY, "Activity", Page::Activity, self, cx).when(running > 0, |d| {
                         if rail {
-                            d.relative().child(div().absolute().top_1().right_1().child(badge(running.to_string(), t.primary, t.on_primary)))
+                            d.relative().child(div().absolute().top_1().right_1().child(badge(running.to_string(), t.primary, t.on_primary, &t)))
                         } else {
-                            d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary))
+                            d.child(div().flex_1()).child(badge(running.to_string(), t.primary, t.on_primary, &t))
                         }
                     }))
                     .child(nav("nav-stats", icon::SPARKLE, icon::SPARKLE, "Your reading", Page::Stats, self, cx))
@@ -646,7 +646,7 @@ impl Fander {
                     div()
                         .mx_1()
                         .p_4()
-                        .rounded(px(16.))
+                        .rounded(t.r(16.))
                         .bg(t.tertiary_container)
                         .text_color(t.on_tertiary_container)
                         .flex()
@@ -699,9 +699,9 @@ impl Fander {
                         .id("confirm")
                         .w(px(420.))
                         .p_6()
-                        .rounded(px(28.))
+                        .rounded(t.r(28.))
                         .bg(t.surface_hi)
-                        .shadow_lg()
+                        .raised(&t)
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -741,11 +741,11 @@ impl Fander {
                     .cursor_pointer()
                     .px_4()
                     .py_2()
-                    .rounded_full()
+                    .rounded(t.ctl())
                     .bg(t.primary)
                     .text_color(t.on_primary)
                     .text_size(px(13.))
-                    .shadow_lg()
+                    .raised(&t)
                     .child(format!("Fander {version} is out. Update"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.open_url(&url);
@@ -770,10 +770,10 @@ impl Fander {
                     .max_w(px(640.))
                     .px_5()
                     .py_3()
-                    .rounded(px(12.))
+                    .rounded(t.r(12.))
                     .bg(bg)
                     .text_color(fg)
-                    .shadow_lg()
+                    .raised(&t)
                     .text_size(px(14.))
                     .child(icon(ic, 18., fg))
                     .child(msg)
@@ -795,7 +795,7 @@ impl Render for Fander {
         self.scrolls.get_mut().retain(|_, (_, drawn)| std::mem::take(drawn));
         let t = self.theme;
         let body = if self.reader.is_some() {
-            self.render_reader(window.viewport_size().width >= px(1000.), cx).into_any_element()
+            self.render_reader(window.viewport_size().width >= px(1000.), window, cx).into_any_element()
         } else if let Some(title) = self.opening.clone() {
             self.render_reader_skeleton(&title, cx).into_any_element()
         } else if self.page == Page::Onboarding {
@@ -857,7 +857,7 @@ impl Render for Fander {
             .size_full()
             .bg(t.bg)
             .text_color(t.text)
-            .font_family(theme::UI_FONT)
+            .font_family(t.ui_font())
             .flex()
             .flex_col()
             .children(csd.map(|_| self.render_titlebar(window, cx)))
@@ -893,7 +893,7 @@ impl Fander {
                 .items_center()
                 .justify_center()
                 .size(px(26.))
-                .rounded_full()
+                .rounded(t.full())
                 .cursor_pointer()
                 .bg(alpha(t.text, 0.07))
                 .hover(move |s| s.bg(hover))

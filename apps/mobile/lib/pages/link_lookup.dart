@@ -43,7 +43,7 @@ class LinkLookupView extends StatelessWidget {
           LinkLoading() => const _PreviewSkeleton(),
           LinkFailed(:final message) => Container(
               padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(t.r(20))),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 AppIcon(Ic.warning, size: 22, color: t.onDangerContainer),
                 const SizedBox(width: 14),
@@ -89,7 +89,7 @@ class _Preview extends StatelessWidget {
         ]);
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+      decoration: t.card(),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Cover.fic(Fic.preview(info), width: 104),
@@ -106,7 +106,7 @@ class _Preview extends StatelessWidget {
                 if (existing) StatusBadge('In your library', container: t.secondaryContainer, on: t.onSecondaryContainer),
               ]),
               const SizedBox(height: 10),
-              Text(info.title, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 22, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
+              Text(info.title, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 22, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
               const SizedBox(height: 4),
               Text('by ${info.author}', style: TextStyle(fontSize: 14, color: t.muted)),
             ]),
@@ -159,12 +159,12 @@ class _PreviewSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Palette.of(context);
     Widget box(double w, double h, [double r = 6]) =>
-        Container(width: w, height: h, decoration: BoxDecoration(color: t.surfaceTop, borderRadius: BorderRadius.circular(r)));
+        Container(width: w, height: h, decoration: BoxDecoration(color: t.surfaceTop, borderRadius: BorderRadius.circular(t.r(r))));
     return Semantics(
       label: 'Looking up the story',
       child: Container(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+        decoration: t.card(),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           box(104, 156, 12),
           const SizedBox(width: 16),

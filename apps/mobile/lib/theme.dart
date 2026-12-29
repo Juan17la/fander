@@ -10,6 +10,33 @@ import 'src/rust/api/fander.dart' as rust;
 
 enum AppTheme { system, light, dark }
 
+/// The visual style of the whole interface (desktop `Look`): label and its own primary and secondary colors.
+enum Look {
+  material('Material', 0xA8A4FF, 0xF7A8C4),
+  apple('Cupertino', 0x007AFF, 0x007AFF),
+  samsung('One', 0x0381FE, 0x387AFF),
+  minimal('Minimal', 0x1A1A1A, 0x1A1A1A),
+  brutalist('Brutalist', 0x2B3BFF, 0xFFD60A),
+  romantic('Romantic', 0xD94F7A, 0xE8B4A0);
+
+  const Look(this.label, this.primary, this.secondary);
+  final String label;
+  final int primary, secondary;
+
+  /// The colors this look offers; its own two are among them.
+  List<(int, String)> get swatches => switch (this) {
+      Look.material => _pastels,
+      Look.apple => const [(0x007AFF, 'Blue'), (0x5856D6, 'Indigo'), (0xAF52DE, 'Purple'), (0xFF2D55, 'Pink'), (0xFF3B30, 'Red'), (0xFF9500, 'Orange'), (0xFFCC00, 'Yellow'), (0x34C759, 'Green'), (0x30B0C7, 'Teal'), (0x8E8E93, 'Graphite')],
+      Look.samsung => const [(0x0381FE, 'Blue'), (0x387AFF, 'Cobalt'), (0x6C5CE7, 'Violet'), (0xB15CD6, 'Orchid'), (0xE5548B, 'Pink'), (0xF0563D, 'Coral'), (0xF59B23, 'Amber'), (0x3DB46D, 'Green'), (0x17A9A6, 'Teal'), (0x6B7A90, 'Slate')],
+      Look.minimal => const [(0x1A1A1A, 'Ink'), (0x5B6472, 'Slate'), (0x4A5D7E, 'Navy'), (0x3E7180, 'Petrol'), (0x3F6B5C, 'Pine'), (0x6E7350, 'Olive'), (0x8A6A4A, 'Clay'), (0x9A5B4F, 'Brick'), (0x8A4B64, 'Plum'), (0x6A5A8C, 'Iris')],
+      Look.brutalist => const [(0x2B3BFF, 'Blue'), (0xFFD60A, 'Yellow'), (0xFF3B1F, 'Red'), (0xFF6AC1, 'Pink'), (0x00C853, 'Green'), (0xFF8A00, 'Orange'), (0x8F3BFF, 'Violet'), (0x00C2FF, 'Cyan'), (0xC6FF00, 'Lime'), (0x111111, 'Black')],
+      Look.romantic => const [(0xD94F7A, 'Rose'), (0xE8B4A0, 'Rose gold'), (0xC2185B, 'Raspberry'), (0xE88FA8, 'Blush'), (0xB565A7, 'Orchid'), (0x9B6FC0, 'Wisteria'), (0xC98A3D, 'Antique gold'), (0xD9735B, 'Apricot'), (0x8FA67A, 'Sage'), (0x6F8FBF, 'Dusk')],
+    };
+
+  /// Where this look's color is stored: Material's under the plain name, as before there were looks.
+  String colorKey(String name) => this == material ? name : '${name}_${this.name}';
+}
+
 enum PageTheme { auto, night, black, sepia, paper }
 
 /// Scroll one chapter at a time, scroll straight through every chapter, turn pages, or two pages side by side.
@@ -29,10 +56,9 @@ const fonts = [
   ('Atkinson Hyperlegible', 'Atkinson'),
   ('Figtree', 'Figtree'),
 ];
-const uiFont = 'Figtree';
 
 /// Pastel seed colors (same list as desktop).
-const swatches = [
+const _pastels = [
   (0xA8A4FF, 'Periwinkle'),
   (0xC9A7F5, 'Lavender'),
   (0xF7A8C4, 'Blush'),
@@ -50,9 +76,13 @@ const defaultVoice = 3; // af_heart, as tts::DEFAULT_VOICE
 class Prefs {
   String name = '';
   bool onboarded = false;
+  Look look = Look.material;
   AppTheme appTheme = AppTheme.system;
-  int primary = 0xA8A4FF;
+  int primary = 0xA8A4FF; // the current look's colors
   int secondary = 0xF7A8C4;
+
+  /// (primary, secondary) last used in each look; the current look's are the two above.
+  final _lookColors = {for (final l in Look.values) l: (l.primary, l.secondary)};
   int font = 0;
   double fontSize = 20;
   double lineHeight = 1.65;
@@ -67,10 +97,21 @@ class Prefs {
   List<String> languages = ['en']; // codes from rust.languages(); never empty
   int translateAhead = 3; // chapters translated in the background, one of aheadChoices
 
+  (int, int) colorsOf(Look l) => l == look ? (primary, secondary) : _lookColors[l]!;
+
+  /// Switches to [l] and the colors last picked in it, keeping the current look's for later.
+  void setLook(Look l) {
+    _lookColors[look] = (primary, secondary);
+    final (p, s) = _lookColors[l]!;
+    look = l;
+    primary = p;
+    secondary = s;
+  }
+
   String get fontFamily => fonts[font].$1;
 
   static const _keys = [
-    'name', 'onboarded', 'app_theme', 'primary', 'secondary', 'font', 'font_size', 'line_height', 'width', //
+    'name', 'onboarded', 'look', 'app_theme', 'font', 'font_size', 'line_height', 'width', //
     'page_theme', 'mode', 'read_aloud', 'voice', 'speed', 'auto_continue', 'reduce_motion', 'languages', 'translate_ahead',
   ];
 
@@ -78,19 +119,28 @@ class Prefs {
   static const aheadChoices = [(0, 'Off'), (1, 'Next'), (3, 'Next 3'), (10, 'Next 10')];
 
   static Future<Prefs> load() async {
-    final v = <String, String?>{for (final k in _keys) k: await rust.getSetting(key: k)};
+    final v = <String, String?>{
+      for (final k in [..._keys, for (final l in Look.values) ...[l.colorKey('primary'), l.colorKey('secondary')]]) k: await rust.getSetting(key: k),
+    };
     double num(String k, double d) => double.tryParse(v[k] ?? '') ?? d;
     int hex(String k, int d) => int.tryParse(v[k] ?? '', radix: 16) ?? d;
-    return Prefs()
+    final look = Look.values.firstWhere((l) => l.name == v['look'], orElse: () => Look.material);
+    final prefs = Prefs();
+    for (final l in Look.values) {
+      prefs._lookColors[l] = (hex(l.colorKey('primary'), l.primary), hex(l.colorKey('secondary'), l.secondary));
+    }
+    final (primary, secondary) = prefs._lookColors[look]!;
+    return prefs
       ..name = v['name'] ?? ''
       ..onboarded = v['onboarded'] != null
+      ..look = look
       ..appTheme = switch (v['app_theme']) {
         'light' => AppTheme.light,
         'dark' || 'black' => AppTheme.dark,
         _ => AppTheme.system,
       }
-      ..primary = hex('primary', 0xA8A4FF)
-      ..secondary = hex('secondary', 0xF7A8C4)
+      ..primary = primary
+      ..secondary = secondary
       ..font = num('font', 0).toInt().clamp(0, fonts.length - 1)
       ..fontSize = num('font_size', 20).clamp(14, 34)
       ..lineHeight = num('line_height', 1.65)
@@ -114,11 +164,12 @@ class Prefs {
 
   Future<void> save() async {
     String hex6(int c) => c.toRadixString(16).toUpperCase().padLeft(6, '0');
+    _lookColors[look] = (primary, secondary);
     final pairs = {
+      for (final MapEntry(key: l, value: (p, s)) in _lookColors.entries) ...{l.colorKey('primary'): hex6(p), l.colorKey('secondary'): hex6(s)},
       'name': name,
+      'look': look.name,
       'app_theme': appTheme.name,
-      'primary': hex6(primary),
-      'secondary': hex6(secondary),
       'font': '$font',
       'font_size': '$fontSize',
       'line_height': '$lineHeight',
@@ -146,6 +197,7 @@ class Prefs {
 @immutable
 class Palette extends ThemeExtension<Palette> {
   const Palette({
+    required this.look,
     required this.dark,
     required this.bg,
     required this.surface,
@@ -179,6 +231,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.reduceMotion,
   });
 
+  final Look look;
   final bool dark, pageDark, reduceMotion;
   final Color bg, surface, surfaceHi, surfaceTop, border, outline, text, muted, subtle;
   final Color primary, onPrimary, primaryContainer, onPrimaryContainer;
@@ -197,18 +250,60 @@ class Palette extends ThemeExtension<Palette> {
       AppTheme.dark => true,
       AppTheme.light => false,
     };
+    final look = p.look;
     final h = _hsl(p.primary).hue;
-    // Neutrals carry a whisper of the primary hue.
-    Color n(double l, double s) => _tone(h, s, l);
-    final neutrals = dark
-        ? [n(0.07, 0.18), n(0.105, 0.17), n(0.145, 0.15), n(0.185, 0.13), n(0.24, 0.11), n(0.47, 0.08), n(0.93, 0.18), n(0.76, 0.10), n(0.56, 0.07)]
-        : [n(0.98, 0.55), n(0.95, 0.42), n(0.925, 0.34), n(0.90, 0.28), n(0.84, 0.18), n(0.52, 0.07), n(0.12, 0.2), n(0.35, 0.1), n(0.55, 0.07)];
-    final pri = _family(p.primary, dark);
-    final sec = _family(p.secondary, dark);
-    final ter = _family(0x9FD9C2, dark); // fixed mint tertiary
-    final dan = _family(0xE5484D, dark);
-    final suc = _family(0x30A46C, dark);
-    final war = _family(0xE09B13, dark);
+    // How much of the primary hue the neutrals carry: a whisper, more in Romantic, none in the plain looks.
+    final tint = switch (look) {
+      Look.material => 1.0,
+      Look.romantic => 1.6,
+      _ => 0.0,
+    };
+    Color n(double l, double s) => _tone(h, s * tint, l);
+    List<Color> hex(List<int> c) => [for (final v in c) Color(0xFF000000 | v)];
+    final neutrals = switch ((look, dark)) {
+      (Look.material, true) => [n(0.07, 0.18), n(0.105, 0.17), n(0.145, 0.15), n(0.185, 0.13), n(0.24, 0.11), n(0.47, 0.08), n(0.93, 0.18), n(0.76, 0.10), n(0.56, 0.07)],
+      (Look.material, false) => [n(0.98, 0.55), n(0.95, 0.42), n(0.925, 0.34), n(0.90, 0.28), n(0.84, 0.18), n(0.52, 0.07), n(0.12, 0.2), n(0.35, 0.1), n(0.55, 0.07)],
+      (Look.apple, true) => hex([0x000000, 0x1C1C1E, 0x2C2C2E, 0x3A3A3C, 0x38383A, 0x7C7C80, 0xF5F5F7, 0xAEAEB2, 0x8E8E93]),
+      (Look.apple, false) => hex([0xF2F2F7, 0xFFFFFF, 0xE9E9EF, 0xDCDCE2, 0xDEDEE3, 0x8E8E93, 0x1C1C1E, 0x5F5F66, 0x8A8A8F]),
+      (Look.samsung, true) => hex([0x000000, 0x17171A, 0x252529, 0x34343A, 0x2E2E33, 0x77777D, 0xFAFAFA, 0xB0B0B6, 0x85858B]),
+      (Look.samsung, false) => hex([0xF1F1F3, 0xFCFCFD, 0xEBEBEF, 0xDFDFE4, 0xE3E3E7, 0x8B8B90, 0x101012, 0x5C5C61, 0x8C8C91]),
+      (Look.minimal, true) => hex([0x0C0C0C, 0x0C0C0C, 0x1A1A1A, 0x262626, 0x2A2A2A, 0x707070, 0xF2F2F2, 0xA6A6A6, 0x757575]),
+      (Look.minimal, false) => hex([0xFFFFFF, 0xFFFFFF, 0xF4F4F4, 0xEAEAEA, 0xE4E4E4, 0x8F8F8F, 0x111111, 0x5C5C5C, 0x8C8C8C]),
+      (Look.brutalist, true) => hex([0x0A0A0A, 0x161616, 0x262626, 0x3A3A3A, 0xF2F2F2, 0xF2F2F2, 0xFFFFFF, 0xC4C4C4, 0x8C8C8C]),
+      (Look.brutalist, false) => hex([0xEFEFEF, 0xFFFFFF, 0xE4E4E4, 0xD0D0D0, 0x111111, 0x111111, 0x000000, 0x3D3D3D, 0x6B6B6B]),
+      (Look.romantic, true) => [n(0.075, 0.24), n(0.115, 0.21), n(0.155, 0.19), n(0.20, 0.16), n(0.27, 0.15), n(0.50, 0.10), n(0.93, 0.19), n(0.77, 0.12), n(0.57, 0.09)],
+      (Look.romantic, false) => [n(0.955, 0.40), n(0.99, 0.44), n(0.925, 0.31), n(0.89, 0.26), n(0.86, 0.26), n(0.55, 0.12), n(0.15, 0.22), n(0.34, 0.12), n(0.52, 0.09)],
+    };
+    final surface = neutrals[1], surfaceHi = neutrals[2], text = neutrals[6];
+    // Accent families: soft tonal pairs, or each look's own way with a full-strength color.
+    (Color, Color, Color, Color) family(int hex) {
+      final seed = Color(0xFF000000 | hex);
+      switch (look) {
+        case Look.material:
+          return _family(hex, dark);
+        case Look.romantic:
+          final accent = _legible(seed, surfaceHi);
+          final (_, _, container, on) = _family(hex, dark);
+          return (accent, inkOn(accent), container, on);
+        case Look.brutalist when _hsl(hex).saturation < 0.08: // black turns white in dark mode, like the outlines
+          return (text, inkOn(text), text, inkOn(text));
+        case Look.brutalist:
+          final accent = _legible(seed, surfaceHi);
+          return (accent, inkOn(accent), seed, inkOn(seed));
+        case Look.apple || Look.samsung || Look.minimal:
+          // A grey seed means "no color": the text's own black or white.
+          final accent = _hsl(hex).saturation < 0.08 ? text : _legible(seed, surfaceHi);
+          final container = Color.lerp(surface, accent, dark ? 0.22 : 0.12)!;
+          return (accent, inkOn(accent), container, _legible(accent, container));
+      }
+    }
+
+    final pri = family(p.primary);
+    final sec = family(p.secondary);
+    final ter = family(0x9FD9C2); // fixed mint tertiary
+    final dan = family(0xE5484D);
+    final suc = family(0x30A46C);
+    final war = family(0xE09B13);
     final page = switch ((p.pageTheme, dark)) {
       (PageTheme.auto, true) || (PageTheme.night, _) => (n(0.085, 0.10), n(0.86, 0.06), n(0.62, 0.05), true),
       (PageTheme.black, _) => (const Color(0xFF000000), const Color(0xFFD9D6D0), const Color(0xFF85858A), true),
@@ -216,6 +311,7 @@ class Palette extends ThemeExtension<Palette> {
       _ => (n(0.99, 0.2), n(0.14, 0.1), n(0.45, 0.05), false),
     };
     return Palette(
+      look: look,
       dark: dark,
       bg: neutrals[0],
       surface: neutrals[1],
@@ -230,7 +326,8 @@ class Palette extends ThemeExtension<Palette> {
       onPrimary: pri.$2,
       primaryContainer: pri.$3,
       onPrimaryContainer: pri.$4,
-      secondary: sec.$1,
+      // The highlighted sentence uses it over the page, so in Brutalist it stays the pure color.
+      secondary: look == Look.brutalist ? Color(0xFF000000 | p.secondary) : sec.$1,
       secondaryContainer: sec.$3,
       onSecondaryContainer: sec.$4,
       tertiaryContainer: ter.$3,
@@ -249,6 +346,64 @@ class Palette extends ThemeExtension<Palette> {
       reduceMotion: p.reduceMotion,
     );
   }
+
+  /// Corner radius of a container that is [r] in Material.
+  double r(double r) => switch (look) {
+        Look.material => r,
+        Look.apple => r * 0.75,
+        Look.samsung => r * (r >= 16 ? 1.3 : 1),
+        Look.minimal => math.min(r * 0.4, 8),
+        Look.brutalist => 0,
+        Look.romantic => r * 1.2,
+      };
+
+  /// Corner radius of controls: buttons, chips, text fields, navigation.
+  double get ctl => switch (look) {
+        Look.material || Look.samsung || Look.romantic => 999,
+        Look.apple => 10,
+        Look.minimal => 6,
+        Look.brutalist => 0,
+      };
+
+  String get uiFont => switch (look) {
+        Look.apple => 'Inter',
+        Look.brutalist => 'Space Grotesk',
+        _ => 'Figtree',
+      };
+
+  /// Page titles and section headings.
+  String get headFont => look == Look.romantic ? 'Crimson Text' : uiFont;
+
+  TextStyle get sectionStyle => TextStyle(fontFamily: headFont, fontSize: look == Look.romantic ? 22 : 18, fontWeight: FontWeight.bold, color: text);
+
+  /// Story titles.
+  String get titleFont => switch (look) {
+        Look.minimal || Look.brutalist => uiFont,
+        Look.romantic => 'Crimson Text',
+        _ => 'PT Serif',
+      };
+
+  /// A card's border at rest.
+  BorderSide get edge => switch (look) {
+        Look.material || Look.samsung => BorderSide.none,
+        Look.brutalist => BorderSide(color: outline, width: 2),
+        _ => BorderSide(color: border),
+      };
+
+  /// Brutalist outlines every filled block; the other looks leave it alone.
+  Border? get outlined => look == Look.brutalist ? Border.fromBorderSide(edge) : null;
+
+  /// A card: surface, corners, edge and depth of the look. [side] replaces the edge (a selected card).
+  BoxDecoration card({BorderSide? side}) => BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(r(20)),
+        border: Border.fromBorderSide(side ?? edge),
+        boxShadow: switch (look) {
+          Look.brutalist => [BoxShadow(color: outline, offset: const Offset(4, 4))],
+          Look.romantic => [BoxShadow(color: primary.withValues(alpha: dark ? 0.10 : 0.14), offset: const Offset(0, 6), blurRadius: 18, spreadRadius: -4)],
+          _ => null,
+        },
+      );
 
   ThemeData toThemeData() {
     final scheme = ColorScheme(
@@ -277,8 +432,13 @@ class Palette extends ThemeExtension<Palette> {
       outline: outline,
       outlineVariant: border,
     );
-    const pill = StadiumBorder();
-    const label = TextStyle(fontFamily: uiFont, fontSize: 14, fontWeight: FontWeight.w600);
+    final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(ctl));
+    // Apple and Samsung: a raised segment on a grey track, plain switches.
+    final track = look == Look.apple || look == Look.samsung;
+    final plainSwitch = track || look == Look.minimal || look == Look.brutalist;
+    final brutal = look == Look.brutalist;
+    final panelSide = brutal ? edge : BorderSide.none;
+    final label = TextStyle(fontFamily: uiFont, fontSize: 14, fontWeight: FontWeight.w600);
     final buttonSize = WidgetStatePropertyAll(const Size(0, 40));
     return ThemeData(
       colorScheme: scheme,
@@ -289,24 +449,29 @@ class Palette extends ThemeExtension<Palette> {
           ? const PageTransitionsTheme(builders: {TargetPlatform.android: _NoTransition()})
           : null,
       filledButtonTheme: FilledButtonThemeData(
-        style: ButtonStyle(shape: const WidgetStatePropertyAll(pill), textStyle: const WidgetStatePropertyAll(label), minimumSize: buttonSize),
+        style: ButtonStyle(shape: WidgetStatePropertyAll(pill),
+          textStyle: WidgetStatePropertyAll(label),
+          minimumSize: buttonSize,
+          side: brutal ? WidgetStatePropertyAll(edge) : null,
+        ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: ButtonStyle(
-          shape: const WidgetStatePropertyAll(pill),
-          textStyle: const WidgetStatePropertyAll(label),
+          shape: WidgetStatePropertyAll(pill),
+          textStyle: WidgetStatePropertyAll(label),
           minimumSize: buttonSize,
           side: WidgetStatePropertyAll(BorderSide(color: outline)),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: ButtonStyle(shape: const WidgetStatePropertyAll(pill), textStyle: const WidgetStatePropertyAll(label)),
+        style: ButtonStyle(shape: WidgetStatePropertyAll(pill), textStyle: WidgetStatePropertyAll(label)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surfaceHi,
         hintStyle: TextStyle(color: subtle),
-        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(999)), borderSide: BorderSide.none),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(ctl), borderSide: BorderSide.none),
+        enabledBorder: brutal ? OutlineInputBorder(borderRadius: BorderRadius.zero, borderSide: edge) : null,
         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       ),
       // Phones are narrow: tighter segments so labels like "Comfortable" stay on one line.
@@ -315,30 +480,56 @@ class Palette extends ThemeExtension<Palette> {
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
           textStyle: WidgetStatePropertyAll(label.copyWith(fontSize: 13)),
           visualDensity: VisualDensity.compact,
+          shape: WidgetStatePropertyAll(pill),
+          side: brutal ? WidgetStatePropertyAll(edge) : (track ? const WidgetStatePropertyAll(BorderSide.none) : null),
+          foregroundColor: track ? WidgetStatePropertyAll(text) : null,
+          backgroundColor: track
+              ? WidgetStateProperty.resolveWith((s) => !s.contains(WidgetState.selected) ? text.withValues(alpha: 0.08) : (dark ? text.withValues(alpha: 0.28) : const Color(0xFFFFFFFF)))
+              : null,
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
-        indicatorColor: secondaryContainer,
+        // iOS and Minimal mark the tab with the icon alone.
+        indicatorColor: look == Look.apple || look == Look.minimal ? Colors.transparent : secondaryContainer,
+        indicatorShape: look == Look.material ? null : pill,
         labelTextStyle: WidgetStatePropertyAll(label.copyWith(fontSize: 12, color: text)),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: surface,
-        indicatorColor: secondaryContainer,
+        // iOS and Minimal mark the tab with the icon alone.
+        indicatorColor: look == Look.apple || look == Look.minimal ? Colors.transparent : secondaryContainer,
+        indicatorShape: look == Look.material ? null : pill,
         selectedLabelTextStyle: label.copyWith(fontSize: 12, color: text),
         unselectedLabelTextStyle: label.copyWith(fontSize: 12, color: muted),
       ),
-      cardTheme: CardThemeData(color: surface, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+      cardTheme: CardThemeData(color: surface, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(20)), side: edge)),
+      iconButtonTheme: look == Look.material ? null : IconButtonThemeData(style: ButtonStyle(shape: WidgetStatePropertyAll(pill))),
+      switchTheme: plainSwitch
+          ? SwitchThemeData(
+              // An invisible icon keeps the thumb its full size when off.
+              thumbIcon: const WidgetStatePropertyAll(Icon(Icons.circle, color: Colors.transparent)),
+              thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? onPrimary : (brutal ? outline : const Color(0xFFFFFFFF))),
+              trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? primary : (brutal ? surface : outline.withValues(alpha: 0.6))),
+              trackOutlineColor: WidgetStatePropertyAll(brutal ? outline : Colors.transparent),
+            )
+          : null,
+      chipTheme: look == Look.material ? null : ChipThemeData(shape: pill, side: brutal ? edge : null),
+      floatingActionButtonTheme: look == Look.material
+          ? null
+          : FloatingActionButtonThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(16)), side: panelSide)),
+      dialogTheme: look == Look.material ? null : DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(28)), side: panelSide)),
+      popupMenuTheme: look == Look.material ? null : PopupMenuThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(12)), side: panelSide)),
       dividerTheme: DividerThemeData(color: border, space: 1),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surfaceHi,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(r(28))), side: panelSide),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: text,
         contentTextStyle: TextStyle(fontFamily: uiFont, color: bg),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(12)), side: panelSide),
       ),
     );
   }
@@ -348,6 +539,7 @@ class Palette extends ThemeExtension<Palette> {
   Palette forPage() {
     Color mix(double f) => Color.lerp(pageBg, pageText, f)!;
     return Palette(
+      look: look,
       dark: pageDark,
       bg: pageBg,
       surface: mix(0.06),
@@ -413,6 +605,20 @@ Color _tone(double hue, double s, double l) => HSLColor.fromAHSL(1, hue % 360, s
   final on = contrast(white, accent) >= contrast(deep, accent) ? white : deep;
   return (accent, on, _tone(h, s, 0.90), _tone(h, s * 0.6, 0.20));
 }
+
+/// [seed] made darker (on light) or lighter (on dark) until it reads as text on [bg].
+Color _legible(Color seed, Color bg) {
+  final step = contrast(bg, const Color(0xFF000000)) > contrast(bg, const Color(0xFFFFFFFF)) ? -0.01 : 0.01;
+  final c = HSLColor.fromColor(seed);
+  var l = c.lightness;
+  while (contrast(c.withLightness(l).toColor(), bg) < 4.6 && l > 0 && l < 1) {
+    l = (l + step).clamp(0, 1);
+  }
+  return c.withLightness(l).toColor();
+}
+
+/// Black or white, whichever reads better on [bg].
+Color inkOn(Color bg) => contrast(const Color(0xFFFFFFFF), bg) >= 4.5 ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
 
 /// WCAG contrast ratio.
 double contrast(Color a, Color b) {

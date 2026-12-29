@@ -24,10 +24,7 @@ class ListHitCard extends StatelessWidget {
     final h = hit;
     final noun = h.site == 'Wattpad' ? (h.works == 1 ? 'story' : 'stories') : (h.works == 1 ? 'work' : 'works');
     final author = h.kind == 'Author'; // a subscribed author: opens their page
-    return Material(
-      color: t.surface,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
+    return LookCard(
       child: InkWell(
         onTap: () => author ? openAuthor(context, h.site, h.name) : openList(context, h.url, h.kind, h.site, name: h.name, owner: h.owner),
         child: Padding(
@@ -36,13 +33,13 @@ class ListHitCard extends StatelessWidget {
             Container(
               width: 48,
               height: 48,
-              decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(t.r(14))),
               child: Center(child: AppIcon(author ? Ic.user : Ic.folder, size: 24, color: t.onSecondaryContainer)),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(h.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 17, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
+                Text(h.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 17, fontWeight: FontWeight.bold, height: 1.2, color: t.text)),
                 const SizedBox(height: 2),
                 Text([h.kind, shortSite(h.site), if (h.owner.isNotEmpty && h.owner != h.name) 'by ${h.owner}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: t.muted)),
               ]),
@@ -159,14 +156,14 @@ class _ListPageState extends State<ListPage> {
             StatusBadge(shortSite(widget.site), container: t.primaryContainer, on: t.onPrimaryContainer),
           ]),
           const SizedBox(height: 10),
-          Text(_name.isEmpty ? widget.kind : _name, style: TextStyle(fontFamily: 'PT Serif', fontSize: 26, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
+          Text(_name.isEmpty ? widget.kind : _name, style: TextStyle(fontFamily: t.titleFont, fontSize: 26, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
           const SizedBox(height: 4),
           Row(children: [
             if (_owner.isNotEmpty)
               Flexible(
                 child: hasAuthorPage(widget.site, _owner.split(', ').first)
                     ? InkWell(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(t.r(8)),
                         onTap: () => openAuthor(context, widget.site, _owner),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -182,7 +179,7 @@ class _ListPageState extends State<ListPage> {
           if (running)
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+              decoration: t.card(),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
                   Expanded(

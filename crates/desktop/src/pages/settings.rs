@@ -4,7 +4,7 @@
 use crate::Fander;
 use crate::assets::icon;
 use crate::input::{Submit, TextInput};
-use crate::theme::{AppTheme, Prefs, SWATCHES, Theme, alpha, parse_hex};
+use crate::theme::{AppTheme, LOOKS, Looks, Prefs, Theme, alpha, parse_hex, swatches};
 use crate::widgets::*;
 use fander_core::tts;
 use gpui::prelude::FluentBuilder;
@@ -169,6 +169,64 @@ impl Fander {
         );
     }
 
+    /// The looks as small previews, each drawn in its own shapes, type and colors.
+    pub(crate) fn look_picker(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        div().grid().grid_cols(3).gap_3().children(LOOKS.iter().map(|&(look, key, label, ..)| {
+            let selected = self.prefs.look == look;
+            let mut p = self.prefs.clone();
+            p.set_look(look);
+            let l = Theme::from_prefs(&p, self.system_dark);
+            div()
+                .id(SharedString::from(format!("look-{key}")))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_1()
+                .rounded(t.r(16.))
+                .border_2()
+                .border_color(if selected { t.primary } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .hover(|s| s.bg(alpha(t.text, 0.06)))
+                .child(
+                    div().p_3().rounded(t.r(12.)).border_1().border_color(t.border).bg(l.bg).text_color(l.text).font_family(l.ui_font()).child(
+                        card(&l)
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().font_family(l.title_font()).text_size(px(17.)).font_weight(FontWeight::BOLD).truncate().child("Once upon a time"))
+                            .child(div().text_size(px(12.)).text_color(l.muted).child("Chapter 3 of 12"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().px_3().py_1().rounded(l.ctl()).outlined(&l).bg(l.primary).text_color(l.on_primary).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child("Read"))
+                                    .child(badge("New", l.secondary_container, l.on_secondary_container, &l)),
+                            ),
+                    ),
+                )
+                .child(
+                    div()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(selected, |d| d.child(icon(icon::CHECK, 14., t.primary)))
+                        .child(label),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.prefs.look != look {
+                        this.update_prefs(cx, |p| p.set_look(look));
+                        this.settings.sync_colors(&this.prefs, cx);
+                    }
+                }))
+        }))
+    }
+
     pub(crate) fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let voices = self.scroll("set-voices");
@@ -203,7 +261,7 @@ impl Fander {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().flex().flex_wrap().gap_2().children(SWATCHES.iter().map(|(hex, _)| {
+                .child(div().flex().flex_wrap().gap_2().children(swatches(p.look).iter().map(|(hex, _)| {
                     let hex = *hex;
                     swatch(SharedString::from(format!("set-sw-{primary}-{hex:06X}")), rgb(hex).into(), current == hex, &t).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -259,6 +317,19 @@ impl Fander {
                     Some("Appearance"),
                     icon::PALETTE,
                     vec![
+                        div()
+                            .px_6()
+                            .py_4()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Style"))
+                                    .child(div().mt_1().text_size(px(13.)).text_color(t.muted).child("Shapes, type and colors. Each style has its own colors and remembers the ones you pick for it.")),
+                            )
+                            .child(self.look_picker(&t, cx))
+                            .into_any_element(),
                         setting_row(
                             "Theme",
                             Some("System follows your computer's light or dark mode."),
@@ -385,7 +456,7 @@ impl Fander {
                         .text_color(t.muted)
                         .child(div().text_color(t.text).font_weight(FontWeight::SEMIBOLD).child(format!("Fander {}", env!("CARGO_PKG_VERSION"))))
                         .child("Voices: Kokoro-82M (Apache 2.0) via sherpa-onnx. Translation: Opus-MT (CC-BY 4.0, Helsinki-NLP) via candle. Downloads: AO3 directly, other sites through FicHub.")
-                        .child("Fonts: Figtree, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).")
+                        .child("Fonts: Figtree, Inter, Space Grotesk, PT Serif, Crimson Text, Atkinson Hyperlegible (SIL OFL). Icons: Phosphor (MIT).")
                         .child(div().mt_3().flex().child(outlined_button("about-update", Some(icon::REFRESH), "Check for updates", &t).on_click(cx.listener(|this, _, _, cx| this.check_for_update(true, cx)))))
                         .into_any_element()],
                 )
@@ -401,7 +472,7 @@ impl Fander {
                 .px_4()
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(t.ctl())
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
@@ -462,7 +533,7 @@ impl Fander {
                         server.address
                     ))),
             )
-            .child(div().font_family("PT Serif").text_size(px(34.)).font_weight(FontWeight::BOLD).text_color(t.primary).child(code))
+            .child(div().font_family(t.title_font()).text_size(px(34.)).font_weight(FontWeight::BOLD).text_color(t.primary).child(code))
             .child(outlined_button("sync-stop", None, "Stop", t).on_click(cx.listener(|this, _, _, cx| {
                 this.sync = None;
                 cx.notify();
@@ -526,7 +597,7 @@ impl Fander {
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(div().size(px(48.)).flex_none().rounded_full().flex().items_center().justify_center().bg(t.primary_container).child(icon(icon::USER, 24., t.on_primary_container)))
+                .child(div().size(px(48.)).flex_none().rounded(t.full()).flex().items_center().justify_center().bg(t.primary_container).child(icon(icon::USER, 24., t.on_primary_container)))
                 .child(
                     div()
                         .flex_1()
@@ -561,7 +632,7 @@ impl Fander {
                                 .id("ao3-show")
                                 .size(px(40.))
                                 .flex_none()
-                                .rounded_full()
+                                .rounded(t.ctl())
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -573,7 +644,7 @@ impl Fander {
                         ),
                 )
                 .when_some(self.settings.ao3_error.clone(), |d, e| {
-                    d.child(div().mt_2().p_3().rounded(px(12.)).bg(t.danger_container).text_color(t.on_danger_container).text_size(px(13.)).child(e))
+                    d.child(div().mt_2().p_3().rounded(t.r(12.)).bg(t.danger_container).text_color(t.on_danger_container).text_size(px(13.)).child(e))
                 })
                 .child(
                     filled_button("ao3-login", None, if busy { "Logging in…" } else { "Log in" }, &t)

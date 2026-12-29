@@ -221,7 +221,7 @@ class _AuthorPageState extends State<AuthorPage> {
             Container(
               margin: const EdgeInsets.only(top: 12),
               padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(t.r(20))),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(msg, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
                 const SizedBox(height: 10),

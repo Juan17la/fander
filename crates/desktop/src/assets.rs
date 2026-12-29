@@ -107,7 +107,9 @@ pub fn load_fonts(cx: &App) {
         "Figtree-BoldItalic.ttf", "PT_Serif-Web-Regular.ttf", "PT_Serif-Web-Italic.ttf", "PT_Serif-Web-Bold.ttf",
         "PT_Serif-Web-BoldItalic.ttf", "CrimsonText-Regular.ttf", "CrimsonText-Italic.ttf", "CrimsonText-Bold.ttf",
         "CrimsonText-BoldItalic.ttf", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf",
-        "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf"
+        "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", "Inter-Regular.ttf", "Inter-Medium.ttf",
+        "Inter-SemiBold.ttf", "Inter-Bold.ttf", "SpaceGrotesk-Regular.ttf", "SpaceGrotesk-Medium.ttf",
+        "SpaceGrotesk-SemiBold.ttf", "SpaceGrotesk-Bold.ttf"
     );
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("could not load bundled fonts: {e:#}");

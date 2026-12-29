@@ -96,7 +96,7 @@ class LoadError extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(color: t.dangerContainer, borderRadius: BorderRadius.circular(t.r(20))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(message, style: TextStyle(fontSize: 14, color: t.onDangerContainer)),
         const SizedBox(height: 10),
@@ -117,10 +117,7 @@ class _Rows extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    return Material(
-      color: t.surface,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
+    return LookCard(
       child: Column(children: [
         for (final (i, r) in rows.indexed) ...[
           if (i > 0) Divider(height: 1, indent: 56, color: t.border),
@@ -184,7 +181,7 @@ class ListsPage extends StatelessWidget {
         if (mine.isEmpty)
           Container(
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+            decoration: t.card(),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Log in to AO3 to see your bookmarks, history and subscriptions here.', style: TextStyle(fontSize: 15, color: t.text)),
               const SizedBox(height: 12),

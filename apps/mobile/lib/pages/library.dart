@@ -144,7 +144,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final on = t.onSecondaryContainer;
     return Container(
       padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
-      decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(t.r(20))),
       child: Row(children: [
         IconButton(tooltip: 'Done selecting', onPressed: () => setState(() => _selected = null), icon: AppIcon(Ic.x, size: 20, color: on)),
         Expanded(
@@ -416,22 +416,24 @@ class _HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Palette.of(context);
-    final on = t.onPrimaryContainer;
+    // Brutalist's primary container is the button's own color, so its hero takes the secondary one.
+    final brutal = t.look == Look.brutalist;
+    final on = brutal ? t.onSecondaryContainer : t.onPrimaryContainer;
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: t.primaryContainer, borderRadius: BorderRadius.circular(28)),
+      decoration: BoxDecoration(color: brutal ? t.secondaryContainer : t.primaryContainer, borderRadius: BorderRadius.circular(t.r(28)), border: t.outlined),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Cover.fic(Fic.book(book), width: 92, progress: book.progress),
         const SizedBox(width: 18),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(book.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'PT Serif', fontSize: 20, fontWeight: FontWeight.bold, height: 1.15, color: on)),
+            Text(book.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: t.titleFont, fontSize: 20, fontWeight: FontWeight.bold, height: 1.15, color: on)),
             const SizedBox(height: 4),
             Text(book.author, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: on.withValues(alpha: 0.75))),
             const SizedBox(height: 12),
             ClipRRect(
               borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(value: book.progress, minHeight: 6, color: t.primary, backgroundColor: on.withValues(alpha: 0.14)),
+              child: LinearProgressIndicator(value: book.progress, minHeight: 6, color: brutal ? on : t.primary, backgroundColor: on.withValues(alpha: 0.14)),
             ),
             const SizedBox(height: 6),
             Text(
@@ -478,7 +480,7 @@ class _BookTile extends StatelessWidget {
               if (updating)
                 Positioned.fill(
                   child: Container(
-                    decoration: BoxDecoration(color: t.bg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(12)),
+                    decoration: BoxDecoration(color: t.bg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(t.r(12))),
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                       SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3, color: t.primary)),
                       const SizedBox(height: 8),
@@ -492,7 +494,7 @@ class _BookTile extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: t.primary.withValues(alpha: 0.16),
                       border: Border.all(color: t.primary, width: 4),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(t.r(12)),
                     ),
                   ),
                 ),
@@ -564,7 +566,7 @@ class _VoicesCard extends StatelessWidget {
     final pct = app.installing;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
-      decoration: BoxDecoration(color: t.tertiaryContainer, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: t.tertiaryContainer, borderRadius: BorderRadius.circular(t.r(16))),
       child: Row(children: [
         AppIcon(Ic.headphones, size: 22, color: on),
         const SizedBox(width: 12),
