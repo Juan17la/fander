@@ -3,7 +3,7 @@
 //! counting anything twice. Stories deleted later still count: their title and tags are
 //! kept in `read_meta`.
 
-use crate::library::{Library, sync_key};
+use crate::library::{Library, split_tags, sync_key};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,8 @@ pub struct YearStats {
     pub finished: i64,
     /// (name, seconds), most read first.
     pub fandoms: Vec<(String, i64)>,
+    /// Relationship tags, and all the others.
+    pub ships: Vec<(String, i64)>,
     pub tags: Vec<(String, i64)>,
     pub authors: Vec<(String, i64)>,
     /// Seconds per month (12) and per hour of the day (24).
@@ -182,14 +184,17 @@ impl Library {
             .map(|(key, &secs)| (meta.get(key).cloned().unwrap_or_else(|| (key.clone(), String::new(), vec![], vec![])), secs))
             .collect();
         read.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.0.cmp(&b.0.0)));
-        let (mut fandoms, mut tags, mut authors) = (vec![], vec![], vec![]);
+        let (mut fandoms, mut ships, mut tags, mut authors) = (vec![], vec![], vec![], vec![]);
         for ((title, author, f, t), secs) in read {
             f.iter().for_each(|x| add(&mut fandoms, x, secs));
-            t.iter().for_each(|x| add(&mut tags, x, secs));
+            // Story by story: only the order of a story's own tags tells its ships apart.
+            let (rels, rest) = split_tags(&t);
+            rels.iter().for_each(|x| add(&mut ships, x, secs));
+            rest.iter().for_each(|x| add(&mut tags, x, secs));
             add(&mut authors, &author, secs);
             st.stories.push(StoryTime { title, author, fandom: f.first().cloned().unwrap_or_default(), seconds: secs });
         }
-        (st.fandoms, st.tags, st.authors) = (ranked(fandoms), ranked(tags), ranked(authors));
+        (st.fandoms, st.ships, st.tags, st.authors) = (ranked(fandoms), ranked(ships), ranked(tags), ranked(authors));
         st.days = per_day.len() as i64;
         st.best_day = per_day.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(d, s)| (d.clone(), *s)).unwrap_or_default();
         let days: BTreeSet<i64> = per_day.keys().filter_map(|d| day_number(d)).collect();
@@ -335,25 +340,24 @@ pub fn slides(st: &YearStats, rewind: bool) -> Vec<Slide> {
         });
     }
     // AO3 relationship tags ("A/B" romance, "A & B" friendship) get their own card.
-    let (ships, tropes): (Vec<_>, Vec<_>) = st.tags.iter().cloned().partition(|(t, _)| t.contains('/') || t.contains(" & "));
-    if let Some((ship, secs)) = ships.first() {
+    if let Some((ship, secs)) = st.ships.first() {
         out.push(Slide {
             kicker: "Your ship of the year".into(),
             big: ship.clone(),
             caption: format!("{} with them.", long_duration(*secs)),
-            list: top(&ships, 5),
+            list: top(&st.ships, 5),
             ..Default::default()
         });
     }
-    if !tropes.is_empty() {
-        let names: Vec<&str> = tropes.iter().take(3).map(|t| t.0.as_str()).collect();
+    if !st.tags.is_empty() {
+        let names: Vec<&str> = st.tags.iter().take(3).map(|t| t.0.as_str()).collect();
         let big = match names.as_slice() {
             [a] => a.to_string(),
             [a, b] => format!("{a} & {b}"),
             [a, b, c, ..] => format!("{a}, {b} & {c}"),
             [] => String::new(),
         };
-        out.push(Slide { kicker: "Your year was all about".into(), big, caption: "The tags you spent the most time in.".into(), list: top(&tropes, 8), ..Default::default() });
+        out.push(Slide { kicker: "Your year was all about".into(), big, caption: "The tags you spent the most time in.".into(), list: top(&st.tags, 8), ..Default::default() });
     }
     if let Some((a, secs)) = st.authors.first() {
         out.push(Slide {
@@ -425,7 +429,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let open = |n: &str| Library::open(&dir.join(format!("{n}.db")), dir.join(n)).unwrap();
         let (a, b) = (open("a"), open("b"));
-        let meta = |t: &str, f: &str| Meta { title: t.into(), author: "Rifat".into(), fandoms: vec![f.into(), "Highschool DxD".into()], tags: vec!["Fluff".into()], ..Default::default() };
+        let meta = |t: &str, f: &str| Meta { title: t.into(), author: "Rifat".into(), fandoms: vec![f.into(), "Highschool DxD".into()], tags: ["A/B", "Hurt/Comfort", "Fluff", "Action/Adventure"].map(String::from).to_vec(), ..Default::default() };
         let x = a.add(Incoming::from_parts(b"x".to_vec(), "txt", Some("https://x/1".into()), meta("X", "Naruto"))).unwrap();
         a.log_reading(x, 30).unwrap();
         a.log_reading(x, 30).unwrap();
@@ -451,7 +455,9 @@ mod tests {
         add(&mut tie, "Naruto", 5);
         add(&mut tie, "Highschool DxD", 5);
         assert_eq!(ranked(tie)[0].0, "Naruto");
-        assert_eq!(s.tags, [("Fluff".to_string(), 150)]);
+        // A slash alone doesn't make a ship.
+        assert_eq!(s.ships, [("A/B".to_string(), 150)]);
+        assert_eq!(s.tags, ["Hurt/Comfort", "Fluff", "Action/Adventure"].map(|t| (t.to_string(), 150)));
         assert_eq!((s.days, s.streak, s.finished), (1, 1, 1));
         assert_eq!(s.months.iter().sum::<i64>(), 150);
         assert!(a.year_stats(year - 1).unwrap().stories.is_empty());
@@ -459,8 +465,8 @@ mod tests {
         let cards = slides(&s, true);
         assert_eq!(cards[1].big, "3 minutes");
         assert_eq!(cards[2].big, "X");
-        assert_eq!(cards[4].big, "Fluff");
-        let ships = YearStats { seconds: 600, tags: vec![("A/B".into(), 600), ("Fluff".into(), 600), ("C & D".into(), 60)], ..Default::default() };
+        assert_eq!((cards[4].big.as_str(), cards[5].big.as_str()), ("A/B", "Hurt/Comfort, Fluff & Action/Adventure"));
+        let ships = YearStats { seconds: 600, ships: vec![("A/B".into(), 600), ("C & D".into(), 60)], tags: vec![("Fluff".into(), 600)], ..Default::default() };
         let mut hours = vec![0; 24];
         (hours[13], hours[14]) = (59, 18);
         let when = slides(&YearStats { seconds: 77, hours, months: vec![0; 12], ..Default::default() }, false);

@@ -3,11 +3,11 @@
 //! add Mark for later and Subscribe.
 
 use crate::assets::icon;
-use crate::pages::library::{badges, split_tags};
+use crate::pages::library::badges;
 use crate::theme::Theme;
 use crate::widgets::*;
 use crate::{Fander, Page};
-use fander_core::library::Meta;
+use fander_core::library::{Meta, split_tags};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -18,7 +18,7 @@ pub fn details_view(m: &Meta, reading: Option<(i64, f64)>, source: Option<AnyEle
     let t = *t;
     let stat = |ic: &'static str, text: String| div().flex().items_center().gap_2().text_size(px(14.)).text_color(t.muted).child(icon(ic, 18., t.muted)).child(text);
     let section = |title: &'static str, body: Div| div().flex().flex_col().gap_3().child(section_heading(title, &t)).child(body);
-    let chips = |items: Vec<&String>| div().flex().flex_wrap().gap_2().children(items.into_iter().map(|s| chip(s.clone(), &t)));
+    let chips = |items: &[String]| div().flex().flex_wrap().gap_2().children(items.into_iter().map(|s| chip(s.clone(), &t)));
     let (rels, tags) = split_tags(&m.tags);
 
     let top = card(&t).p_6().flex().gap_8().child(cover(m, 200., reading.map(|r| r.1 as f32), &t)).child(
