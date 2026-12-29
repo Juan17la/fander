@@ -216,9 +216,9 @@ class _Action extends StatelessWidget {
     return Expanded(
       child: Material(
         color: danger ? t.dangerContainer.withValues(alpha: 0.5) : t.primary.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(t.r(16)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(t.r(16)),
           onTap: onTap,
           child: SizedBox(
             height: 64,
@@ -269,7 +269,7 @@ class _FicDetails extends StatelessWidget {
         ]);
     Widget card(Widget child) => Container(
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+          decoration: t.card(),
           child: child,
         );
     // Tablets: a readable column instead of edge-to-edge lines.
@@ -285,7 +285,7 @@ class _FicDetails extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Wrap(spacing: 6, runSpacing: 6, children: f.badges(t)),
                 const SizedBox(height: 10),
-                Text(f.title, style: TextStyle(fontFamily: 'PT Serif', fontSize: 22, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
+                Text(f.title, style: TextStyle(fontFamily: t.titleFont, fontSize: 22, fontWeight: FontWeight.bold, height: 1.15, color: t.text)),
                 const SizedBox(height: 4),
                 if (hasAuthorPage(f.site, f.author))
                   Semantics(
@@ -293,7 +293,7 @@ class _FicDetails extends StatelessWidget {
                     label: 'More by ${f.author}',
                     excludeSemantics: true,
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(t.r(8)),
                       onTap: () => openAuthor(context, f.site, f.author),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -413,7 +413,7 @@ class _CommentsState extends State<_Comments> {
     Widget card(Widget child) => Container(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+          decoration: t.card(),
           child: child,
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

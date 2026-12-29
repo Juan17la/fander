@@ -149,7 +149,7 @@ impl Fander {
                 .items_center()
                 .justify_center()
                 .size(px(48.))
-                .rounded_full()
+                .rounded(t.full())
                 .bg(alpha(fg, 0.1))
                 .hover(move |s| s.bg(alpha(fg, 0.18)))
                 .child(icon(ic, 22., fg))
@@ -162,7 +162,7 @@ impl Fander {
         let body = if intro {
             div().w_full().max_w(px(900.)).child(head)
         } else {
-            let detail = div().p_6().rounded(px(28.)).bg(alpha(fg, 0.08)).child(slide_detail(slide, sc, fg));
+            let detail = div().p_6().rounded(t.r(28.)).bg(alpha(fg, 0.08)).child(slide_detail(slide, sc, fg));
             if wide {
                 div().w_full().max_w(px(1180.)).flex().items_center().gap_16().child(div().flex_1().min_w_0().child(head)).child(div().w(relative(0.46)).flex_none().child(detail))
             } else {
@@ -187,7 +187,7 @@ impl Fander {
                 }))
                 .child(
                     div().flex().gap(px(6.)).px_8().pt_6().children((0..n).map(|i| {
-                        div().flex_1().h(px(3.)).rounded_full().bg(if i <= r.at { fg } else { alpha(fg, 0.22) })
+                        div().flex_1().h(px(3.)).rounded(t.full()).bg(if i <= r.at { fg } else { alpha(fg, 0.22) })
                     })),
                 )
                 .child(
@@ -212,7 +212,7 @@ impl Fander {
                                 .items_center()
                                 .justify_center()
                                 .size(px(40.))
-                                .rounded_full()
+                                .rounded(t.full())
                                 .hover(move |s| s.bg(alpha(fg, 0.12)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();

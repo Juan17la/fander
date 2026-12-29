@@ -37,7 +37,7 @@ class ActivityPage extends StatelessWidget {
           Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(color: t.secondaryContainer, borderRadius: BorderRadius.circular(t.r(20))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 AppIcon(Ic.folder, size: 22, color: t.onSecondaryContainer),
@@ -155,7 +155,7 @@ class JobList extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(20)),
+      decoration: t.card(),
       child: Column(children: [for (final j in jobs) row(j)]),
     );
   }

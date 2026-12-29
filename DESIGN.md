@@ -232,6 +232,16 @@ The one signature is the page being voiced: the sentence being spoken carries a 
 - Phosphor regular icons, filled variant for selected or active.
 - Short emphasized-decelerate arrivals, honoring a reduce-motion preference.
 
+## Looks
+
+Everything below describes **Material**, the default look. Settings > Appearance > Style switches the whole interface to one of five others: Apple, Samsung, Minimal, Brutalist or Romantic. A look decides corners, edges, shadows, type, neutrals and how the two seeds become accents; each look offers its own ten seeds (`swatches`) and remembers the pair picked in it. Take these from the theme, never from literals:
+
+- Corners: `t.r(20.)` for a container that is 20 px in Material, `t.ctl()` for controls, `t.full()` for round things.
+- Edges and depth: `card(t)`, `t.edge()`, `.raised(&t)`, `.outlined(&t)`.
+- Type: `t.ui_font()`, `t.head_font()`, `t.title_font()`.
+
+`Look` in `theme.rs` and in the phone's `theme.dart` must stay in step. Every look passes the same contrast test.
+
 ## Colors
 
 A pastel tonal palette: every accent is a pair of container and on-container tones generated from a seed hue, over hue-tinted neutrals.

@@ -1,6 +1,6 @@
 //! Single-line text input (adapted from GPUI's input example). Emits `Submit` on Enter.
 
-use crate::theme::{Theme, alpha};
+use crate::theme::{Looks, Theme, alpha};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::ops::Range;
@@ -612,9 +612,9 @@ impl Render for TextInput {
             .gap_3()
             .map(|d| {
                 if self.pill {
-                    d.rounded_full().bg(theme.surface_hi).when(focused, |d| d.border_2().border_color(theme.primary))
+                    d.rounded(theme.ctl()).outlined(&theme).bg(theme.surface_hi).when(focused, |d| d.border_2().border_color(theme.primary))
                 } else {
-                    d.rounded(px(12.)).border_1().border_color(theme.outline).when(focused, |d| d.border_2().border_color(theme.primary))
+                    d.rounded(theme.r(12.)).border_1().border_color(theme.outline).when(focused, |d| d.border_2().border_color(theme.primary))
                 }
             })
             .text_color(theme.text)

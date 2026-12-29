@@ -157,6 +157,52 @@ file. Bring your own EPUB, HTML and TXT files too.
 <td align="center"><sub>Low-glare dark mode for reading in bed</sub></td>
 <td align="center"><sub>A short first-launch setup, then you are reading</sub></td>
 </tr>
+<tr>
+<td><img src="website/assets/screenshots/l-sepia.webp" alt="A chapter on a sepia page, one page at a time" /></td>
+<td><img src="website/assets/screenshots/l-stats.webp" alt="Your reading: hours, most read stories, fandoms and ships" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Sepia paper, turning pages instead of scrolling</sub></td>
+<td align="center"><sub>Your hours, stories, fandoms and ships of the year</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="website/assets/screenshots/l-rewind.webp" alt="A Rewind card with the most read story of the year" width="50%" /></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><sub>Rewind plays your reading year back, card by card</sub></td>
+</tr>
+</table>
+
+### On your phone
+
+The same library, reader and voices, on Android.
+
+<table>
+<tr>
+<td width="33%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/assets/screenshots/m-d-library.webp" />
+  <img src="website/assets/screenshots/m-l-library.webp" alt="The library on a phone" />
+</picture>
+</td>
+<td width="33%"><img src="website/assets/screenshots/m-narrating.webp" alt="A chapter read aloud on a phone, with the current sentence highlighted" /></td>
+<td width="33%"><img src="website/assets/screenshots/m-typography.webp" alt="Text and layout settings on a phone, in dark mode" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Pick up where you left off</sub></td>
+<td align="center"><sub>Read aloud, sentence by sentence</sub></td>
+<td align="center"><sub>Fonts, spacing and page colors</sub></td>
+</tr>
+<tr>
+<td><img src="website/assets/screenshots/m-filters.webp" alt="AO3 search filters on a phone" /></td>
+<td><img src="website/assets/screenshots/m-lists.webp" alt="AO3 lists and your groups on a phone" /></td>
+<td><img src="website/assets/screenshots/m-stats.webp" alt="Your reading on a phone" /></td>
+</tr>
+<tr>
+<td align="center"><sub>AO3's own filters</sub></td>
+<td align="center"><sub>Your AO3 lists and your groups</sub></td>
+<td align="center"><sub>Your reading year</sub></td>
+</tr>
 </table>
 
 <br />

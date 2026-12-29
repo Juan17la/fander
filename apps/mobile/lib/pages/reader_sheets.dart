@@ -213,8 +213,8 @@ class _Choice extends StatelessWidget {
       button: true,
       child: Material(
         color: selected ? t.primary.withValues(alpha: 0.1) : Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: selected ? t.primary : t.border)),
-        child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: child),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.r(12)), side: BorderSide(color: selected ? t.primary : t.border)),
+        child: InkWell(borderRadius: BorderRadius.circular(t.r(12)), onTap: onTap, child: child),
       ),
     );
   }
@@ -233,6 +233,7 @@ class _PageSwatch extends StatelessWidget {
     // Resolve this page color against the current app theme, as desktop's page_swatch does.
     final sw = Palette.from(
       Prefs()
+        ..look = p.look
         ..primary = p.primary
         ..secondary = p.secondary
         ..pageTheme = theme

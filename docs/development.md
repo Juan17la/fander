@@ -85,8 +85,8 @@ are only looked up by name, which release resource shrinking would otherwise str
 
 ## Design
 
-Material-leaning tonal system in pastel, light and dark (`crates/desktop/src/theme.rs`); product context in [`PRODUCT.md`](../PRODUCT.md), design tokens in [`DESIGN.md`](../DESIGN.md).
-UI font Figtree; reading fonts PT Serif, Crimson Text, Atkinson Hyperlegible (all SIL OFL, `crates/desktop/assets/fonts`).
+Six looks, light and dark, with a Material-leaning pastel tonal system as the default (`Look` in `crates/desktop/src/theme.rs` and `apps/mobile/lib/theme.dart`, kept in step); product context in [`PRODUCT.md`](../PRODUCT.md), design tokens in [`DESIGN.md`](../DESIGN.md).
+UI font Figtree (Inter in Apple, Space Grotesk in Brutalist); reading fonts PT Serif, Crimson Text, Atkinson Hyperlegible (all SIL OFL, `crates/desktop/assets/fonts`).
 Icons: Phosphor (MIT, `crates/desktop/assets/icons/LICENSE-phosphor.txt`) plus the authored Fander mark (`fander-mark.svg`).
 
 ## Dev

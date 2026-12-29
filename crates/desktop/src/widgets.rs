@@ -1,8 +1,8 @@
-//! Reusable Material-style building blocks with their motion: buttons, FAB, nav items,
+//! Reusable building blocks, drawn in the current look, with their motion: buttons, FAB, nav items,
 //! chips, segmented buttons, slider, switch, progress, skeletons, spinner, waveform, covers, scrollbars.
 
 use crate::assets::icon as ic;
-use crate::theme::{Theme, alpha, fandom_cover, mix, seed_hash};
+use crate::theme::{Look, Looks, Theme, alpha, fandom_cover, ink_on, mix, seed_hash};
 use fander_core::book::Style;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -31,7 +31,7 @@ pub fn arrive<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>
     })
 }
 
-fn base_button(id: impl Into<ElementId>) -> Stateful<Div> {
+fn base_button(id: impl Into<ElementId>, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -41,7 +41,7 @@ fn base_button(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap_2()
         .h(px(40.))
         .px_5()
-        .rounded_full()
+        .rounded(t.ctl())
         .text_size(px(14.))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
@@ -50,7 +50,8 @@ fn base_button(id: impl Into<ElementId>) -> Stateful<Div> {
 /// The screen's main action.
 pub fn filled_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     let hover = mix(t.primary, t.on_primary, 0.1);
-    base_button(id)
+    base_button(id, t)
+        .outlined(t)
         .bg(t.primary)
         .text_color(t.on_primary)
         .hover(move |s| s.bg(hover))
@@ -61,7 +62,8 @@ pub fn filled_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: 
 /// Secondary emphasis, in the secondary container tone.
 pub fn tonal_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     let hover = mix(t.secondary_container, t.on_secondary_container, 0.08);
-    base_button(id)
+    base_button(id, t)
+        .outlined(t)
         .bg(t.secondary_container)
         .text_color(t.on_secondary_container)
         .hover(move |s| s.bg(hover))
@@ -71,7 +73,7 @@ pub fn tonal_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: i
 
 pub fn outlined_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     let hover = alpha(t.primary, 0.08);
-    base_button(id)
+    base_button(id, t)
         .border_1()
         .border_color(t.outline)
         .text_color(t.primary)
@@ -82,7 +84,7 @@ pub fn outlined_button(id: impl Into<ElementId>, ic: Option<&'static str>, label
 
 pub fn text_button(id: impl Into<ElementId>, ic: Option<&'static str>, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     let hover = alpha(t.primary, 0.08);
-    base_button(id)
+    base_button(id, t)
         .px_3()
         .text_color(t.primary)
         .hover(move |s| s.bg(hover))
@@ -100,7 +102,7 @@ pub fn icon_button(id: impl Into<ElementId>, ic: &'static str, t: &Theme) -> Sta
         .items_center()
         .justify_center()
         .size(px(40.))
-        .rounded_full()
+        .rounded(t.ctl())
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(icon(ic, 20., t.muted))
@@ -116,7 +118,7 @@ pub fn nav_item(id: &'static str, ic: &'static str, ic_selected: &'static str, l
         .gap_3()
         .h(px(48.))
         .px_4()
-        .rounded_full()
+        .rounded(t.ctl())
         .cursor_pointer()
         .text_size(px(14.))
         .font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
@@ -139,7 +141,7 @@ pub fn chip(text: impl Into<SharedString>, t: &Theme) -> Div {
         .h(px(24.))
         .flex()
         .items_center()
-        .rounded(px(8.))
+        .rounded(t.r(8.))
         .bg(t.surface_hi)
         .text_color(t.muted)
         .text_size(px(12.))
@@ -158,7 +160,7 @@ pub fn toggle_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on:
         .gap_1()
         .h(px(36.))
         .px_4()
-        .rounded_full()
+        .rounded(t.ctl())
         .border_1()
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -178,14 +180,14 @@ pub fn toggle_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on:
 }
 
 /// Status label in a tonal container pair.
-pub fn badge(text: impl Into<SharedString>, container: Hsla, on: Hsla) -> Div {
+pub fn badge(text: impl Into<SharedString>, container: Hsla, on: Hsla, t: &Theme) -> Div {
     div()
         .flex_none()
         .px(px(10.))
         .h(px(24.))
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(t.ctl())
         .bg(container)
         .text_color(on)
         .text_size(px(12.))
@@ -240,7 +242,7 @@ pub fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla, t: &Theme) -> A
 
 /// Placeholder block that breathes while content loads (static with reduce-motion).
 pub fn skeleton(id: impl Into<ElementId>, w: Length, h: f32, radius: f32, t: &Theme) -> AnyElement {
-    let block = div().w(w).h(px(h)).flex_none().rounded(px(radius)).bg(t.surface_top);
+    let block = div().w(w).h(px(h)).flex_none().rounded(t.r(radius)).bg(t.surface_top);
     if t.reduce_motion {
         return block.into_any_element();
     }
@@ -268,11 +270,25 @@ pub fn waveform(id: &'static str, active: bool, color: Hsla, t: &Theme) -> impl 
 }
 
 pub fn card(t: &Theme) -> Div {
-    div().bg(t.surface).rounded(px(20.))
+    let (width, color) = t.edge();
+    let d = div().bg(t.surface).rounded(t.r(20.));
+    match t.look {
+        Look::Material | Look::Samsung => d,
+        Look::Apple | Look::Minimal => d.border(width).border_color(color),
+        Look::Brutalist => d.border(width).border_color(color).shadow(t.hard_shadow(4.)),
+        // A soft glow in the accent color.
+        Look::Romantic => d.border(width).border_color(color).shadow(vec![BoxShadow {
+            color: alpha(t.primary, if t.dark { 0.10 } else { 0.14 }),
+            offset: point(px(0.), px(6.)),
+            blur_radius: px(18.),
+            spread_radius: px(-4.),
+        }]),
+    }
 }
 
 pub fn section_heading(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(t.text).child(text.into())
+    let size = if t.look == Look::Romantic { 22. } else { 18. };
+    div().font_family(t.head_font()).text_size(px(size)).font_weight(FontWeight::BOLD).text_color(t.text).child(text.into())
 }
 
 /// Small group label inside panels and settings cards.
@@ -281,7 +297,16 @@ pub fn group_label(text: impl Into<SharedString>, t: &Theme) -> Div {
 }
 
 pub fn large_title(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div().text_size(px(34.)).font_weight(FontWeight::BOLD).text_color(t.text).child(text.into())
+    let (size, weight) = match t.look {
+        Look::Material | Look::Apple => (34., FontWeight::BOLD),
+        Look::Samsung => (38., FontWeight::SEMIBOLD),
+        Look::Minimal => (28., FontWeight::MEDIUM),
+        Look::Brutalist => (46., FontWeight::BOLD),
+        Look::Romantic => (44., FontWeight::BOLD),
+    };
+    let text: SharedString = text.into();
+    let text = if t.look == Look::Brutalist { text.to_uppercase().into() } else { text };
+    div().font_family(t.head_font()).text_size(px(size)).when(size > 40., |d| d.line_height(relative(1.15))).font_weight(weight).text_color(t.text).child(text)
 }
 
 /// A settings row: title + optional description on the left, a control on the right.
@@ -306,43 +331,41 @@ pub fn divider(t: &Theme) -> Div {
     div().h(px(1.)).mx_6().bg(t.border)
 }
 
-/// Outlined segmented buttons sharing the row equally; the selected segment fills with the
-/// secondary container and a check (end segments keep the pill's rounding).
+/// Segmented buttons sharing the row equally. Outlined, the selected segment filled with the
+/// secondary container; Apple and Samsung slide a raised thumb on a grey track instead.
 pub fn segmented(id: &'static str, items: Vec<(SharedString, bool, Handler)>, t: &Theme) -> Div {
+    let t = *t;
     let n = items.len();
     let hover = alpha(t.text, 0.06);
-    div().flex().flex_none().h(px(40.)).rounded_full().border_1().border_color(t.outline).overflow_hidden().children(
-        items.into_iter().enumerate().map(move |(i, (label, selected, on))| {
-            div()
-                .id((id, i))
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .px_4()
-                .h_full()
-                .when(i == 0, |d| d.rounded_l_full())
-                .when(i + 1 == n, |d| d.rounded_r_full())
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .when(i + 1 < n, |d| d.border_r_1().border_color(t.outline))
-                .map(|d| {
-                    if selected {
-                        d.bg(t.secondary_container).text_color(t.on_secondary_container).child(icon(
-                            crate::assets::icon::CHECK,
-                            16.,
-                            t.on_secondary_container,
-                        ))
-                    } else {
-                        d.text_color(t.text).hover(move |s| s.bg(hover))
-                    }
-                })
-                .on_click(move |_, w, cx| on(w, cx))
-                .child(label)
-        }),
-    )
+    let track = matches!(t.look, Look::Apple | Look::Samsung);
+    let check = matches!(t.look, Look::Material | Look::Romantic);
+    let row = div().flex().flex_none().h(px(40.)).rounded(t.ctl());
+    let row = if track { row.p(px(3.)).bg(alpha(t.text, 0.08)) } else { row.border_1().outlined(&t).when(t.look != Look::Brutalist, |d| d.border_color(t.outline)).overflow_hidden() };
+    row.children(items.into_iter().enumerate().map(move |(i, (label, selected, on))| {
+        div()
+            .id((id, i))
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .px_4()
+            .h_full()
+            .when(track, |d| d.rounded(t.ctl() - px(2.)))
+            .when(!track && i == 0, |d| d.rounded_l(t.ctl()))
+            .when(!track && i + 1 == n, |d| d.rounded_r(t.ctl()))
+            .when(!track && i + 1 < n, |d| d.border_r_1().border_color(t.outline))
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .map(|d| match selected {
+                true if track => d.bg(if t.dark { alpha(t.text, 0.22) } else { gpui::white() }).text_color(t.text).shadow_sm(),
+                true => d.bg(t.secondary_container).text_color(t.on_secondary_container).when(check, |d| d.child(icon(ic::CHECK, 16., t.on_secondary_container))),
+                false => d.text_color(t.text).hover(move |s| s.bg(hover)),
+            })
+            .on_click(move |_, w, cx| on(w, cx))
+            .child(label)
+    }))
 }
 
 /// Horizontal slider. Hit-testing uses one invisible cell per step, so it needs no
@@ -356,9 +379,9 @@ pub fn slider(id: &'static str, value: f32, range: Range<f32>, step: f32, width:
         .w(px(width))
         .h(px(32.))
         .flex_none()
-        .child(div().absolute().left_0().right_0().top(px(13.)).h(px(6.)).rounded_full().bg(t.secondary_container))
-        .child(div().absolute().left_0().top(px(13.)).h(px(6.)).rounded_full().bg(t.primary).w(px(width * frac)))
-        .child(div().absolute().top(px(6.)).left(px((width - knob) * frac)).size(px(knob)).rounded_full().bg(t.primary).shadow_sm())
+        .child(div().absolute().left_0().right_0().top(px(13.)).h(px(6.)).rounded(t.full()).bg(t.secondary_container))
+        .child(div().absolute().left_0().top(px(13.)).h(px(6.)).rounded(t.full()).bg(t.primary).w(px(width * frac)))
+        .child(div().absolute().top(px(6.)).left(px((width - knob) * frac)).size(px(knob)).rounded(t.full()).bg(t.primary).shadow_sm())
         .child(div().absolute().inset_0().flex().children((0..=steps).map(move |i| {
             let v = range.start + i as f32 * step;
             let (a, b) = (on_change.clone(), on_change.clone());
@@ -377,29 +400,34 @@ pub fn slider(id: &'static str, value: f32, range: Range<f32>, step: f32, width:
         })))
 }
 
-/// Material switch: outlined track with a small thumb when off, filled with a check when on.
+/// On/off switch. Material and Romantic: outlined with a small thumb when off, a check when on.
+/// The other looks: one plain thumb that changes sides.
 pub fn switch(id: impl Into<ElementId>, on: bool, t: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .items_center()
-        .w(px(52.))
-        .h(px(32.))
-        .px(px(if on { 4. } else { 7. }))
-        .rounded_full()
-        .cursor_pointer()
-        .map(|d| if on { d.bg(t.primary).justify_end() } else { d.bg(t.surface_top).border_2().border_color(t.outline) })
-        .child(
-            div()
-                .size(px(if on { 24. } else { 16. }))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(if on { t.on_primary } else { t.outline })
-                .when(on, |d| d.child(icon(crate::assets::icon::CHECK, 14., t.primary))),
-        )
+    let plain = !matches!(t.look, Look::Material | Look::Romantic);
+    let thumb = if on || plain { 24. } else { 16. };
+    let track = div().id(id).flex_none().flex().items_center().w(px(52.)).h(px(32.)).rounded(t.full()).cursor_pointer().when(on, |d| d.justify_end());
+    let track = match (on, plain) {
+        (true, _) => track.px(px(4.)).bg(t.primary),
+        (false, true) => track.px(px(4.)).bg(if t.look == Look::Brutalist { t.surface } else { alpha(t.outline, 0.6) }),
+        (false, false) => track.px(px(7.)).bg(t.surface_top).border_2().border_color(t.outline),
+    };
+    // The border takes room from the padding, so the thumb keeps its distance.
+    let track = if t.look == Look::Brutalist { track.outlined(t).px(px(2.)) } else { track };
+    let thumb_color = match (on, t.look) {
+        (true, _) => t.on_primary,
+        (false, Look::Apple | Look::Samsung | Look::Minimal) => gpui::white(),
+        _ => t.outline,
+    };
+    track.child(
+        div()
+            .size(px(thumb))
+            .rounded(t.full())
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(thumb_color)
+            .when(on && !plain, |d| d.child(icon(ic::CHECK, 14., t.primary))),
+    )
 }
 
 pub fn swatch(id: impl Into<ElementId>, color: Hsla, selected: bool, t: &Theme) -> Stateful<Div> {
@@ -407,7 +435,7 @@ pub fn swatch(id: impl Into<ElementId>, color: Hsla, selected: bool, t: &Theme) 
         .id(id)
         .flex_none()
         .size(px(36.))
-        .rounded_full()
+        .rounded(t.full())
         .p(px(3.))
         .border_2()
         .border_color(if selected { t.text } else { gpui::transparent_black() })
@@ -415,12 +443,15 @@ pub fn swatch(id: impl Into<ElementId>, color: Hsla, selected: bool, t: &Theme) 
         .child(
             div()
                 .size_full()
-                .rounded_full()
+                .rounded(t.full())
                 .bg(color)
+                // Keeps black and white swatches visible on a card of the same color.
+                .border_1()
+                .border_color(t.border)
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(selected, |d| d.child(icon(crate::assets::icon::CHECK, 16., gpui::black()))),
+                .when(selected, |d| d.child(icon(crate::assets::icon::CHECK, 16., ink_on(color)))),
         )
 }
 
@@ -485,10 +516,11 @@ pub fn cover(m: &fander_core::library::Meta, w: f32, progress: Option<f32>, t: &
         .flex_none()
         .w(px(w))
         .h(px(h))
-        .rounded(px(12. * s.max(0.6)))
+        .rounded(t.r(12. * s.max(0.6)))
         .overflow_hidden()
+        .outlined(t)
         .bg(light)
-        .shadow_md()
+        .when(!matches!(t.look, Look::Minimal | Look::Brutalist), |d| d.shadow_md())
         .flex()
         .flex_col()
         .when(!art.is_empty(), |d| {
@@ -818,9 +850,9 @@ pub fn back_to_top(id: &'static str, scroll: &ScrollHandle, t: &Theme) -> Option
         .items_center()
         .justify_center()
         .size(px(48.))
-        .rounded_full()
+        .rounded(t.ctl())
         .bg(t.primary_container)
-        .shadow_md()
+        .raised(t)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(icon(ic::UP, 22., t.on_primary_container))

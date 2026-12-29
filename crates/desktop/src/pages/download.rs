@@ -89,7 +89,7 @@ impl Fander {
                 .flex()
                 .gap_4()
                 .p_6()
-                .rounded(px(20.))
+                .rounded(t.r(20.))
                 .bg(t.danger_container)
                 .text_color(t.on_danger_container)
                 .child(icon(icon::WARNING, 22., t.on_danger_container))
@@ -127,18 +127,18 @@ impl Fander {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(badge(info.site.clone(), t.primary_container, t.on_primary_container))
+                        .child(badge(info.site.clone(), t.primary_container, t.on_primary_container, &t))
                         .when(!info.status.is_empty(), |d| {
                             d.child(if info.status == "Complete" {
-                                badge("Complete", t.tertiary_container, t.on_tertiary_container)
+                                badge("Complete", t.tertiary_container, t.on_tertiary_container, &t)
                             } else {
-                                badge("In progress", t.secondary_container, t.on_secondary_container)
+                                badge("In progress", t.secondary_container, t.on_secondary_container, &t)
                             })
                         })
                         .when(!info.rating.is_empty(), |d| d.child(chip(info.rating.clone(), &t)))
-                        .when(existing, |d| d.child(badge("In your library", t.secondary_container, t.on_secondary_container))),
+                        .when(existing, |d| d.child(badge("In your library", t.secondary_container, t.on_secondary_container, &t))),
                 )
-                .child(div().font_family("PT Serif").text_size(px(28.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).line_clamp(3).child(info.title.clone()))
+                .child(div().font_family(t.title_font()).text_size(px(28.)).font_weight(FontWeight::BOLD).line_height(relative(1.15)).line_clamp(3).child(info.title.clone()))
                 .child(div().text_size(px(15.)).text_color(t.muted).child(format!("by {}", info.author)))
                 .child(
                     div()
