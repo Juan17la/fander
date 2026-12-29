@@ -7,10 +7,10 @@ use crate::assets::icon;
 use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
 use crate::pages::details::details_view;
-use crate::pages::library::{badges, day_label, short_site, split_tags};
+use crate::pages::library::{badges, day_label, short_site};
 use crate::pages::lists_page::{Ao3Act, fetch_author_lists, fetch_author_works, fetch_profile, sample};
 use crate::{Fander, alpha};
-use fander_core::library::{Library, Meta};
+use fander_core::library::{Library, Meta, split_tags};
 use fander_core::source::{
     self, AO3_LANGUAGES, AO3_RATINGS, AO3_SORTS, CATEGORIES, COMPLETION, CROSSOVERS, LANGUAGES, LENGTHS, RATINGS, SORT_DIRECTIONS, SORTS, Search, SearchSite, StoryInfo, TagKind,
     WARNINGS, date_range, number_range,
@@ -1944,14 +1944,6 @@ impl Fander {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[::core::prelude::v1::test]
-    fn relationships_are_the_leading_run() {
-        let tags: Vec<String> = ["A/B", "C & D", "Naruto", "Alpha/Beta/Omega Dynamics"].map(String::from).to_vec();
-        let (rels, rest) = crate::pages::library::split_tags(&tags);
-        assert_eq!(rels, [&tags[0], &tags[1]]);
-        assert_eq!(rest.len(), 2);
-    }
 
     #[::core::prelude::v1::test]
     fn card_labels() {

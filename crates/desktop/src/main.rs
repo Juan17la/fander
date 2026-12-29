@@ -795,7 +795,7 @@ impl Render for Fander {
         self.scrolls.get_mut().retain(|_, (_, drawn)| std::mem::take(drawn));
         let t = self.theme;
         let body = if self.reader.is_some() {
-            self.render_reader(window.viewport_size().width >= px(1000.), cx).into_any_element()
+            self.render_reader(window.viewport_size().width >= px(1000.), window, cx).into_any_element()
         } else if let Some(title) = self.opening.clone() {
             self.render_reader_skeleton(&title, cx).into_any_element()
         } else if self.page == Page::Onboarding {

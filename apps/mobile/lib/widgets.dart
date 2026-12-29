@@ -458,10 +458,12 @@ class Fic {
   String get coverLabel => fandoms.isNotEmpty ? fandoms.first : site;
 
   /// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
-  /// "A & B", so they are the leading run of tags shaped like that.
+  /// "A & B", so they are the leading run of tags shaped like that, up to a trope with a slash.
   /// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+  /// `split_tags` in crates/core/src/library.rs does the same: change both.
   (List<String>, List<String>) get splitTags {
-    final n = tags.takeWhile((t) => t.contains('/') || t.contains(' & ')).length;
+    const tropes = ['hurt/comfort', 'action/adventure', 'alpha/beta/omega', 'dom/sub', 'implied/referenced', 'rape/non-con'];
+    final n = tags.takeWhile((t) => (t.contains('/') || t.contains(' & ')) && !tropes.any(t.toLowerCase().contains)).length;
     return (tags.sublist(0, n), tags.sublist(n));
   }
 

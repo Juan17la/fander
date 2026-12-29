@@ -823,13 +823,14 @@ impl Fander {
         }
     }
 
-    fn render_block(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_block(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(r) = self.reader.as_ref() else { return div().into_any_element() };
         // Scrolling through chapters, the list holds the whole book.
         let (chapter, block) = if r.continuous() { (r.chapter_of(ix), ix - r.offsets[r.chapter_of(ix)].min(ix)) } else { (r.chapter, ix) };
         let Some(b) = r.doc.chapters[chapter].blocks.get(block) else {
-            // Two pages: the blank page after the last block.
-            return div().id(("end", ix)).w_full().h(r.list.viewport_bounds().size.height).into_any_element();
+            // Two pages: the blank page after the last block. Not `r.list`'s height: the list is
+            // borrowed while it lays out its rows, so asking it anything here panics.
+            return div().id(("end", ix)).w_full().h(window.viewport_size().height).into_any_element();
         };
         let t = self.theme.for_page();
         let mark = match &r.narration {
@@ -884,7 +885,7 @@ impl Fander {
     }
 
     /// `wide`: the window has room for two pages.
-    pub(crate) fn render_reader(&mut self, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_reader(&mut self, wide: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.for_page();
         let pages = self.prefs.mode.paged();
         let line = px(self.prefs.font_size * self.prefs.line_height);
@@ -896,8 +897,9 @@ impl Fander {
                 r.set_two_up(want_two);
             }
             // The right page follows the left one; it takes one more frame to settle.
+            // (`cx.notify()` is ignored while drawing.)
             if r.two_up && r.sync_mirror(line) {
-                cx.notify();
+                window.request_animation_frame();
             }
             // After a jump back: a page that begins mid-line moves down to the next whole line.
             if r.snap {
@@ -906,7 +908,7 @@ impl Fander {
                 if let Some((at, y)) = locate(&r.list, view.top(), line, &r.pad()) {
                     if y < view.top() - px(0.5) && r.doc.chapters[r.chapter].blocks.get(at.item_ix).is_some_and(|b| b.kind != BlockKind::Heading) {
                         r.list.scroll_to(ListOffset { item_ix: at.item_ix, offset_in_item: at.offset_in_item + line });
-                        cx.notify();
+                        window.request_animation_frame();
                     }
                 }
             }
@@ -1020,7 +1022,7 @@ impl Fander {
             div()
                 .relative()
                 .size_full()
-                .child(list(state.clone(), cx.processor(|this, ix, _, cx| this.render_block(ix, cx))).size_full())
+                .child(list(state.clone(), cx.processor(|this, ix, window, cx| this.render_block(ix, window, cx))).size_full())
                 .when_some(cut, |d, y| d.child(div().absolute().left_0().right_0().top(y - view.top()).bottom_0().bg(t.bg)))
                 // The list's view starts 16 px (pt_4) below the bars' top.
                 .when(!pages && shown, |d| d.child(list_scrollbar(state, BARS_H - 16., &t)))

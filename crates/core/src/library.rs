@@ -5,6 +5,16 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
+/// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
+/// "A & B", so they are the leading run of tags shaped like that, up to a trope with a slash.
+/// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
+/// `splitTags` in apps/mobile/lib/widgets.dart does the same: change both.
+pub fn split_tags(tags: &[String]) -> (&[String], &[String]) {
+    const TROPES: [&str; 6] = ["hurt/comfort", "action/adventure", "alpha/beta/omega", "dom/sub", "implied/referenced", "rape/non-con"];
+    let ship = |t: &&String| (t.contains('/') || t.contains(" & ")) && !TROPES.iter().any(|x| t.to_lowercase().contains(x));
+    tags.split_at(tags.iter().take_while(ship).count())
+}
+
 /// Descriptive metadata shown on covers, cards and previews.
 #[derive(Debug, Clone, Default)]
 pub struct Meta {
@@ -466,6 +476,18 @@ fn unique_stem(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relationships_are_the_leading_run() {
+        let split = |tags: &[&str]| {
+            let tags: Vec<String> = tags.iter().map(|t| t.to_string()).collect();
+            split_tags(&tags).0.len()
+        };
+        assert_eq!(split(&["A/B", "C & D", "Naruto", "Alpha/Beta/Omega Dynamics"]), 2);
+        // No characters in between: the trope still isn't a ship, nor when it is the first tag.
+        assert_eq!(split(&["A/B", "Emotional Hurt/Comfort", "Fluff"]), 1);
+        assert_eq!(split(&["Hurt/Comfort", "Fluff"]), 0);
+    }
 
     #[test]
     fn updates_keep_new_chapters_unread_and_dont_revive_deleted_stories() {

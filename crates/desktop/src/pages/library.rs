@@ -6,7 +6,7 @@ use crate::theme::{Look, Looks, Theme, alpha};
 use crate::widgets::*;
 use crate::{Fander, Page};
 use crate::pages::groups::GroupDialog;
-use fander_core::library::{Entry, Group, Meta};
+use fander_core::library::{Entry, Group, Meta, split_tags};
 use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -22,14 +22,6 @@ pub(crate) fn matches(b: &Entry, q: &str) -> bool {
 /// Label printed at the top of a cover: first fandom, else the site.
 pub fn cover_label(b: &fander_core::library::Meta) -> String {
     b.fandoms.first().cloned().unwrap_or_else(|| b.site.clone())
-}
-
-/// Relationship tags and the rest. Sites list relationships first and write them "A/B" or
-/// "A & B", so they are the leading run of tags shaped like that.
-/// shortcut: guessed from the tag text since sites don't label them; store the kind if this misfires.
-pub fn split_tags(tags: &[String]) -> (Vec<&String>, Vec<&String>) {
-    let n = tags.iter().take_while(|t| t.contains('/') || t.contains(" & ")).count();
-    (tags[..n].iter().collect(), tags[n..].iter().collect())
 }
 
 /// "AO3" is what readers call it; other site names are short already.

@@ -2,6 +2,15 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.7.1 (2026-12-29)
+
+### Fixed
+- **Two pages on the computer no longer crashes**: opening a story, or reaching the end of a chapter, with two pages side by side could close the app. The right page also no longer starts out blank.
+- **Your ship of the year is a ship**: tags like Hurt/Comfort, Action/Adventure and Action & Romance no longer count as one in Your reading and Rewind. They no longer look like one on story cards either.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.7.0 (2026-12-24)
 
 ### New
