@@ -13,8 +13,8 @@ enum AppTheme { system, light, dark }
 /// The visual style of the whole interface (desktop `Look`): label and its own primary and secondary colors.
 enum Look {
   material('Material', 0xA8A4FF, 0xF7A8C4),
-  apple('Apple', 0x007AFF, 0x007AFF),
-  samsung('Samsung', 0x0381FE, 0x387AFF),
+  apple('Cupertino', 0x007AFF, 0x007AFF),
+  samsung('One', 0x0381FE, 0x387AFF),
   minimal('Minimal', 0x1A1A1A, 0x1A1A1A),
   brutalist('Brutalist', 0x2B3BFF, 0xFFD60A),
   romantic('Romantic', 0xD94F7A, 0xE8B4A0);

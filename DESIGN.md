@@ -234,7 +234,7 @@ The one signature is the page being voiced: the sentence being spoken carries a 
 
 ## Looks
 
-Everything below describes **Material**, the default look. Settings > Appearance > Style switches the whole interface to one of five others: Apple, Samsung, Minimal, Brutalist or Romantic. A look decides corners, edges, shadows, type, neutrals and how the two seeds become accents; each look offers its own ten seeds (`swatches`) and remembers the pair picked in it. Take these from the theme, never from literals:
+Everything below describes **Material**, the default look. Settings > Appearance > Style switches the whole interface to one of five others: Cupertino (`apple` in code), One (`samsung` in code), Minimal, Brutalist or Romantic. A look decides corners, edges, shadows, type, neutrals and how the two seeds become accents; each look offers its own ten seeds (`swatches`) and remembers the pair picked in it. Take these from the theme, never from literals:
 
 - Corners: `t.r(20.)` for a container that is 20 px in Material, `t.ctl()` for controls, `t.full()` for round things.
 - Edges and depth: `card(t)`, `t.edge()`, `.raised(&t)`, `.outlined(&t)`.
