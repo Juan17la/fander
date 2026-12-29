@@ -26,8 +26,8 @@ pub enum Look {
 /// (look, stored key, label, its own primary and secondary colors), in the picker's order.
 pub const LOOKS: [(Look, &str, &str, u32, u32); 6] = [
     (Look::Material, "material", "Material", 0xA8A4FF, 0xF7A8C4),
-    (Look::Apple, "apple", "Apple", 0x007AFF, 0x007AFF),
-    (Look::Samsung, "samsung", "Samsung", 0x0381FE, 0x387AFF),
+    (Look::Apple, "apple", "Cupertino", 0x007AFF, 0x007AFF),
+    (Look::Samsung, "samsung", "One", 0x0381FE, 0x387AFF),
     (Look::Minimal, "minimal", "Minimal", 0x1A1A1A, 0x1A1A1A),
     (Look::Brutalist, "brutalist", "Brutalist", 0x2B3BFF, 0xFFD60A),
     (Look::Romantic, "romantic", "Romantic", 0xD94F7A, 0xE8B4A0),
