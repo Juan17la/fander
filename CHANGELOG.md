@@ -2,7 +2,10 @@
 
 Each release's notes on GitHub are its section below.
 
-## 0.7.1 (2026-12-29)
+## 0.8.0 (2026-12-29)
+
+### New
+- **Six styles for the whole app**: Material, Apple, Samsung, Minimal, Brutalist and Romantic, in Settings > Appearance on the computer and the phone, and on first launch. Each one changes the corners, borders, shadows, fonts and colors, in light and dark. Each has ten colors of its own and remembers the ones you pick for it. Material is still the default, so nothing changes until you choose.
 
 ### Fixed
 - **Two pages on the computer no longer crashes**: opening a story, or reaching the end of a chapter, with two pages side by side could close the app. The right page also no longer starts out blank.

@@ -32,6 +32,6 @@ body:
     attributes:
       label: Fander version
       description: It's in Settings.
-      placeholder: 0.7.1
+      placeholder: 0.8.0
     validations:
       required: true
