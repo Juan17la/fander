@@ -2,6 +2,14 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.8.1 (2026-12-29)
+
+### Fixed
+- **Fander starts on more Linux systems**: the AppImage now includes the keyboard library (libxkbcommon-x11) that some systems don't have, where the app closed right away. Its file name no longer says "linux": it is `fander-v0.8.1-x86_64.AppImage`.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.8.0 (2026-12-29)
 
 ### New
