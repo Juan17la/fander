@@ -1179,6 +1179,22 @@ fn plain_tag(name: &str) -> String {
 
 /// `plain_tag` for each person in a ship ("A/B", "A & B") on their own.
 fn plain_parts(name: &str) -> Vec<String> {
+    without_parens(name).split(['/', '&']).map(last_name).filter(|part| !part.is_empty()).collect()
+}
+
+/// A fandom as readers say it, the same for every site: AO3's "Naruto (Anime & Manga)" and
+/// FanFiction.net's "Naruto" are both "Naruto". `fandomName` in library.dart does the same: change both.
+pub fn fandom_name(name: &str) -> String {
+    Some(last_name(&without_parens(name))).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string())
+}
+
+/// The last of "a | b" names, without the author after " - ".
+fn last_name(name: &str) -> String {
+    let last = name.rsplit(" | ").next().unwrap_or(name);
+    last.split(" - ").next().unwrap_or(last).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn without_parens(name: &str) -> String {
     let mut bare = String::new();
     let mut depth = 0;
     for c in name.chars() {
@@ -1189,12 +1205,7 @@ fn plain_parts(name: &str) -> Vec<String> {
             _ => {}
         }
     }
-    bare.split(['/', '&'])
-        .map(|part| part.rsplit(" | ").next().unwrap_or(part))
-        .map(|part| part.split(" - ").next().unwrap_or(part))
-        .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|part| !part.is_empty())
-        .collect()
+    bare
 }
 
 /// The kinds of AO3 tag a search can pick from.
@@ -2467,6 +2478,15 @@ mod tests {
         assert_eq!(plain_tag("Hatake Kakashi/Maito Gai | Might Guy"), "Hatake Kakashi Might Guy");
         assert_eq!(plain_tag("Dai-nana-han | Team 7 & Hatake Kakashi"), "Team 7 Hatake Kakashi");
         assert_eq!(plain_tag("Spider-Man - All Media Types"), "Spider-Man");
+        for (tag, name) in [
+            ("Naruto", "Naruto"),
+            ("Naruto (Anime & Manga)", "Naruto"),
+            ("ハイスクール DxD - 石踏 一榮 | High School DxD - Ishibumi Ichiei", "High School DxD"),
+            ("Fate/stay night & Related Fandoms", "Fate/stay night & Related Fandoms"),
+            ("(untitled)", "(untitled)"),
+        ] {
+            assert_eq!(fandom_name(tag), name);
+        }
         let q = Search {
             words: "time - travel".into(),
             fandom: "Harry Potter - J. K. Rowling".into(),

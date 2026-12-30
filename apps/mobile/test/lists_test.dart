@@ -171,6 +171,39 @@ void main() {
     expect(find.text('Log in'), findsOneWidget);
   });
 
+  testWidgets('the Library filters its stories, and shows and clears what is on', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400); // the whole sheet at once
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    BookEntry b(int id, String title, List<String> fandoms, double progress) => BookEntry(
+          id: id, title: title, author: 'A', site: ao3Site, fandoms: fandoms, tags: const [], summary: '', rating: 'Mature',
+          status: 'Complete', chapters: 1, words: id, sourceUrl: null, path: '', chapter: 0, block: 0, progress: progress, likes: 0, reads: 0, cover: '',
+        );
+    final s = state(books: [b(1, 'One', ['Naruto (Anime & Manga)'], 0), b(2, 'Two', ['Naruto'], 1), b(3, 'Three', ['Bleach'], 0)]);
+    await pump(tester, s, const LibraryPage());
+    await tester.tap(find.byTooltip('Filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Longest'));
+    await tester.tap(find.text('Not started · 2'));
+    await tester.pump();
+    expect(find.text('Show 2 stories'), findsOneWidget);
+    await tester.tap(find.text('Naruto · 2'));
+    await tester.pump();
+    await tester.tap(find.text('Show 1 story'));
+    await tester.pumpAndSettle();
+    expect(s.librarySort, 'longest');
+    expect(find.text('1 found'), findsOneWidget);
+    expect(find.text('Two'), findsNothing);
+
+    await tester.tap(find.byTooltip('Remove Naruto'));
+    await tester.pump();
+    expect(find.text('2 found'), findsOneWidget);
+    await tester.tap(find.text('Clear all'));
+    await tester.pump();
+    expect(find.text('All stories'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a group opens with its stories, and Back returns to Lists', (tester) async {
     final s = state(
       books: [book(1), book(2), book(3)],

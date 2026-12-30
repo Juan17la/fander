@@ -237,6 +237,7 @@ impl Fander {
     pub(crate) fn open_group(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
         self.lists.group = id;
         self.search.update(cx, |i, cx| i.set_text("", cx));
+        self.shelf.picked.clear();
         self.library_scroll.set_offset(point(px(0.), px(0.)));
         self.go(Page::Lists, cx);
     }
