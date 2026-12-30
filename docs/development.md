@@ -23,7 +23,7 @@ Debian/Ubuntu: `libasound2-dev libxkbcommon-x11-dev libwayland-dev libfontconfig
 CI (`.github/workflows/`): `desktop.yml` runs the Rust tests on Linux for every pull request;
 `android.yml` runs `flutter analyze` and `flutter test` when the mobile app or the Rust it uses changes, and builds the arm64 APK on manual runs.
 `release.yml` builds every platform on a `v*` tag and publishes a GitHub release with
-`fander-<tag>-windows-x64.exe`, `-linux-x86_64.AppImage`, `-macos-universal.dmg` and `-android-arm64.apk`
+`fander-<tag>-windows-x64.exe`, `-x86_64.AppImage`, `-macos-universal.dmg` and `-android-arm64.apk`
 (the website's download buttons pick these names). Release APKs are signed in CI from the repository secrets
 `ANDROID_KEYSTORE_BASE64` (`base64 -w0 fander-release.jks`), `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 

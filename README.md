@@ -215,7 +215,7 @@ or the [website](https://juan17la.github.io/fander/#download).
 | System | File to pick |
 |--------|--------------|
 | Windows 10 and 11 | `fander-...-windows-x64.exe` |
-| Linux (x86-64) | `fander-...-linux-x86_64.AppImage` |
+| Linux (x86-64) | `fander-...-x86_64.AppImage` |
 | macOS (Apple Silicon and Intel) | `fander-...-macos-universal.dmg` |
 | Android 8.0 and newer | `fander-...-android-arm64.apk` |
 
