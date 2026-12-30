@@ -4,6 +4,10 @@ Each release's notes on GitHub are its section below.
 
 ## 0.8.2 (2026-12-29)
 
+### New
+- **Filter your Library**: a **Filters** button in the Library and in your groups, on the computer and the phone. Show only the stories you haven't started, are reading or finished, complete or in progress, by rating, fandom or website, with how many you have of each. Pick as many as you like and remove them one by one.
+- **Sort your Library**: by recent, title, author, longest or shortest. Fander remembers the order.
+
 ### Fixed
 - **No more black window on Linux without a graphics card**: on systems like Ubuntu 22.04 in a virtual machine, Fander opened but its window stayed completely black. It could also stay black until you moved or resized it.
 

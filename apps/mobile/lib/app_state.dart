@@ -44,6 +44,7 @@ class AppState extends ChangeNotifier {
     s.ao3 = ((await rust.getSetting(key: 'ao3_cookie')) ?? '').trim().isNotEmpty;
     s.ao3User = (await rust.getSetting(key: 'ao3_user')) ?? '';
     s.libraryList = await rust.getSetting(key: 'library_view') == 'list';
+    s.librarySort = (await rust.getSetting(key: 'library_sort')) ?? '';
     return s;
   }
 
@@ -54,6 +55,15 @@ class AppState extends ChangeNotifier {
     libraryList = list;
     notifyListeners();
     rust.setSetting(key: 'library_view', value: list ? 'list' : 'gallery');
+  }
+
+  /// The order of the Library and its groups, a value of `shelfSorts` (remembered).
+  String librarySort = '';
+
+  void setLibrarySort(String sort) {
+    librarySort = sort;
+    notifyListeners();
+    rust.setSetting(key: 'library_sort', value: sort);
   }
 
   /// An AO3 session is kept, and whose ('' for a session pasted by hand).

@@ -7,6 +7,9 @@ use crate::widgets::*;
 use crate::{Fander, Page};
 use crate::pages::groups::GroupDialog;
 use fander_core::library::{Entry, Group, Meta, split_tags};
+use fander_core::source::fandom_name;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -17,6 +20,99 @@ pub(crate) fn matches(b: &Entry, q: &str) -> bool {
     let m = &b.meta;
     let hay: Vec<String> = [&m.title, &m.author, &m.site, &m.summary].into_iter().chain(&m.tags).chain(&m.fandoms).map(|s| s.to_lowercase()).collect();
     q.split_whitespace().all(|w| hay.iter().any(|h| h.contains(w)))
+}
+
+/// What the Library and its groups show, and in what order. `library.dart` does the same: change both.
+#[derive(Default)]
+pub(crate) struct Shelf {
+    /// The filters sheet is open.
+    pub open: bool,
+    /// Several of one kind widen the list, different kinds narrow it.
+    pub picked: Vec<(Facet, String)>,
+    /// A value of `SORTS` (remembered).
+    pub sort: String,
+}
+
+/// (label, stored value). Recent is the core's own order: last opened or added first.
+const SORTS: [(&str, &str); 5] = [("Recent", ""), ("Title", "title"), ("Author", "author"), ("Longest", "longest"), ("Shortest", "shortest")];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Facet {
+    Reading,
+    Status,
+    Rating,
+    Fandom,
+    Site,
+}
+
+impl Facet {
+    const ALL: [(Facet, &str); 5] = [(Facet::Reading, "Reading"), (Facet::Status, "Status"), (Facet::Rating, "Rating"), (Facet::Fandom, "Fandom"), (Facet::Site, "Website")];
+
+    /// `b`'s values as its card shows them; none when the story doesn't say.
+    fn of(self, b: &Entry) -> Vec<String> {
+        let m = &b.meta;
+        let one = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty()).into_iter().collect();
+        match self {
+            Facet::Reading => one(match b.progress {
+                p if p <= 0.0 => "Not started",
+                p if p >= 0.995 => "Finished",
+                _ => "Reading",
+            }),
+            Facet::Status => one(match m.status.as_str() {
+                "" | "Complete" => &m.status,
+                _ => "In progress",
+            }),
+            Facet::Rating => one(short_rating(&m.rating)),
+            Facet::Site => one(short_site(&m.site)),
+            Facet::Fandom => {
+                let mut all: Vec<String> = m.fandoms.iter().map(|f| fandom_name(f)).collect();
+                all.sort();
+                all.dedup();
+                all
+            }
+        }
+    }
+
+    /// The values `books` have and how many stories each: a fixed order for the few, else the most used first.
+    fn choices<'a>(self, books: impl Iterator<Item = &'a Entry>) -> Vec<(String, usize)> {
+        const ORDER: [&str; 10] = ["Not started", "Reading", "Finished", "Complete", "In progress", "General", "Teen", "Mature", "Explicit", "Not rated"];
+        let mut n = BTreeMap::new();
+        for v in books.flat_map(|b| self.of(b)) {
+            *n.entry(v).or_insert(0) += 1;
+        }
+        let mut all: Vec<_> = n.into_iter().collect();
+        all.sort_by_key(|(v, n)| (ORDER.iter().position(|o| o == v).unwrap_or(ORDER.len()), Reverse(*n)));
+        all
+    }
+}
+
+impl Shelf {
+    fn keeps(&self, b: &Entry) -> bool {
+        Facet::ALL.iter().all(|(f, _)| {
+            let mut want = self.picked.iter().filter(|(g, _)| g == f).peekable();
+            want.peek().is_none() || {
+                let has = f.of(b);
+                want.any(|(_, v)| has.contains(v))
+            }
+        })
+    }
+
+    fn sort(&self, books: &mut [(usize, &Entry)]) {
+        match self.sort.as_str() {
+            "title" => books.sort_by_cached_key(|(_, b)| b.meta.title.to_lowercase()),
+            "author" => books.sort_by_cached_key(|(_, b)| (b.meta.author.is_empty(), b.meta.author.to_lowercase())),
+            "longest" => books.sort_by_key(|(_, b)| Reverse(b.meta.words)),
+            "shortest" => books.sort_by_key(|(_, b)| b.meta.words),
+            _ => {}
+        }
+    }
+
+    fn toggle(&mut self, f: Facet, value: &str) {
+        match self.picked.iter().position(|(g, v)| *g == f && v == value) {
+            Some(i) => _ = self.picked.remove(i),
+            None => self.picked.push((f, value.to_string())),
+        }
+    }
 }
 
 /// Label printed at the top of a cover: first fandom, else the site.
@@ -169,9 +265,13 @@ impl Fander {
     pub(crate) fn render_shelf(&mut self, group: Option<Group>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let q = self.search.read(cx).text().trim().to_lowercase();
-        let shown: Vec<(usize, &Entry)> =
-            self.books.iter().enumerate().filter(|(_, b)| matches(b, &q) && group.as_ref().is_none_or(|g| g.books.contains(&b.id))).collect();
-        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| q.is_empty() && self.selected.is_none() && group.is_none()).cloned();
+        let on = self.shelf.picked.len();
+        let narrowed = !q.is_empty() || on > 0;
+        let here = |b: &Entry| group.as_ref().is_none_or(|g| g.books.contains(&b.id));
+        let mut shown: Vec<(usize, &Entry)> = self.books.iter().enumerate().filter(|(_, b)| here(b) && matches(b, &q) && self.shelf.keeps(b)).collect();
+        self.shelf.sort(&mut shown);
+        let sheet = self.shelf.open.then(|| self.shelf_sheet(self.books.iter().filter(|b| here(b)).collect(), shown.len(), cx));
+        let hero = self.books.iter().find(|b| b.progress > 0.0 && b.progress < 0.995).filter(|_| !narrowed && self.selected.is_none() && group.is_none()).cloned();
         let shown_ids: Vec<i64> = shown.iter().map(|(_, b)| b.id).collect();
 
         let header = if let Some(sel) = &self.selected {
@@ -245,11 +345,12 @@ impl Fander {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(icon(if q.is_empty() { icon::FOLDER } else { icon::SEARCH }, 28., t.subtle))
-                .child(div().text_color(t.muted).child(if q.is_empty() {
-                    "Nothing in this group yet. Use Add stories to put some in.".to_string()
-                } else {
-                    format!("No stories match \"{q}\".")
+                .child(icon(if narrowed { icon::SEARCH } else { icon::FOLDER }, 28., t.subtle))
+                .child(div().text_color(t.muted).child(match (q.is_empty(), on) {
+                    (true, 0) => "Nothing in this group yet. Use Add stories to put some in.".to_string(),
+                    (true, _) => "No stories match these filters.".to_string(),
+                    (false, 0) => format!("No stories match \"{q}\"."),
+                    (false, _) => format!("No stories match \"{q}\" with these filters."),
                 }))
                 .into_any_element()
         } else {
@@ -277,6 +378,25 @@ impl Fander {
         };
         let views = segmented("lib-view", vec![("Gallery".into(), !self.library_list, view(false)), ("List".into(), self.library_list, view(true))], &t);
         let count = shown_ids.len();
+        let filters = filters_chip("lib-filters", on, &t).on_click(cx.listener(|this, _, _, cx| {
+            this.shelf.open = !this.shelf.open;
+            cx.notify();
+        }));
+        // What is on, each removable without opening the sheet.
+        let active = (on > 0).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(self.shelf.picked.iter().cloned().enumerate().map(|(i, (f, v))| {
+                    active_chip(("lib-on", i), v.clone(), &t).on_click(cx.listener(move |this, _, _, cx| {
+                        this.shelf.toggle(f, &v);
+                        cx.notify();
+                    }))
+                }))
+                .child(self.clear_shelf("lib-clear", cx).h(px(32.)))
+        });
 
         let top = back_to_top("lib-top", &self.library_scroll, &t);
         div().relative().size_full().children(top).child(div().id("library").size_full().overflow_y_scroll().track_scroll(&self.library_scroll).on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify())).child(page(
@@ -286,16 +406,65 @@ impl Fander {
                 .gap_8()
                 .child(header)
                 .when_some(hero, |d, b| d.child(div().flex().flex_col().gap_4().child(section_heading("Continue reading", &t)).child(self.hero(&b, cx))))
-                .when(!self.books.is_empty() && (!shown_ids.is_empty() || !q.is_empty()), |d| {
-                    let heading = match (&group, q.is_empty()) {
-                        (_, false) => format!("{count} found"),
-                        (Some(_), true) => "Stories".to_string(),
-                        (None, true) => "All stories".to_string(),
+                .when(!self.books.is_empty() && (!shown_ids.is_empty() || narrowed), |d| {
+                    let heading = match (&group, narrowed) {
+                        (_, true) => format!("{count} found"),
+                        (Some(_), false) => "Stories".to_string(),
+                        (None, false) => "All stories".to_string(),
                     };
-                    d.child(div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(views))
+                    let row = div().flex().items_center().justify_between().child(section_heading(heading, &t)).child(div().flex().items_center().gap_3().child(filters).child(views));
+                    d.child(div().flex().flex_col().gap_4().child(row).children(active))
                 })
                 .child(body),
-        )).child(scrollbar(&self.library_scroll, &t)))
+        )).child(scrollbar(&self.library_scroll, &t))).children(sheet)
+    }
+
+    fn clear_shelf(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        text_button(id, None, "Clear all", &self.theme).on_click(cx.listener(|this, _, _, cx| {
+            this.shelf.picked.clear();
+            cx.notify();
+        }))
+    }
+
+    /// Order and filters, with only the values `books` have; each choice applies at once.
+    fn shelf_sheet(&self, books: Vec<&Entry>, found: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let part = |label: &'static str, chips: Vec<Stateful<Div>>| {
+            div().flex().flex_col().gap_2().child(group_label(label, &t)).child(div().flex().flex_wrap().gap_2().children(chips))
+        };
+        let sorts = SORTS.into_iter().enumerate().map(|(i, (label, value))| {
+            toggle_chip(("shelf-sort", i), label, self.shelf.sort == value, &t).on_click(cx.listener(move |this, _, _, cx| {
+                this.shelf.sort = value.to_string();
+                let _ = this.lib.lock().unwrap().set_setting("library_sort", value);
+                cx.notify();
+            }))
+        });
+        let mut body = div().px_6().pb_6().flex().flex_col().gap_5().child(part("Sort by", sorts.collect()));
+        for (f, label) in Facet::ALL {
+            let chips: Vec<_> = f
+                .choices(books.iter().copied())
+                .into_iter()
+                .enumerate()
+                .map(|(i, (v, n))| {
+                    let on = self.shelf.picked.iter().any(|(g, p)| *g == f && *p == v);
+                    toggle_chip((label, i), format!("{} · {n}", truncate(&v, 44)), on, &t).on_click(cx.listener(move |this, _, _, cx| {
+                        this.shelf.toggle(f, &v);
+                        cx.notify();
+                    }))
+                })
+                .collect();
+            if !chips.is_empty() {
+                body = body.child(part(label, chips));
+            }
+        }
+        let shut = |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.shelf.open = false;
+            cx.notify();
+        };
+        let clear = (!self.shelf.picked.is_empty()).then(|| self.clear_shelf("shelf-clear", cx));
+        let close = icon_button("shelf-x", icon::CLOSE, &t).on_click(cx.listener(shut));
+        let go = filled_button("shelf-go", None, format!("Show {found} {}", if found == 1 { "story" } else { "stories" }), &t).on_click(cx.listener(shut));
+        filter_sheet(clear, close, &self.scroll("shelf-sheet"), body, go, &t)
     }
 
     fn hero(&self, b: &Entry, cx: &mut Context<Self>) -> Div {
@@ -631,5 +800,37 @@ mod tests {
             assert!(matches(&b, &q.to_lowercase()), "{q}");
         }
         assert!(!matches(&b, "kushina minato"), "every word must match");
+    }
+
+    #[::core::prelude::v1::test]
+    fn shelf_filters_and_sorts() {
+        let book = |id, title: &str, status: &str, fandoms: &[&str], words, progress| Entry {
+            id,
+            meta: Meta { title: title.into(), status: status.into(), fandoms: fandoms.iter().map(|f| f.to_string()).collect(), words, ..Default::default() },
+            source_url: None,
+            path: Default::default(),
+            chapter: 0,
+            block: 0,
+            progress,
+        };
+        let books = [
+            book(1, "beta", "Complete", &["Naruto (Anime & Manga)", "Bleach"], 10, 0.5),
+            book(2, "Alpha", "In progress", &["Naruto"], 30, 1.0),
+            book(3, "Gamma", "", &["Bleach"], 20, 0.0),
+        ];
+        let show = |picked: &[(Facet, &str)], sort: &str| {
+            let shelf = Shelf { open: false, picked: picked.iter().map(|(f, v)| (*f, v.to_string())).collect(), sort: sort.into() };
+            let mut out: Vec<_> = books.iter().enumerate().filter(|(_, b)| shelf.keeps(b)).collect();
+            shelf.sort(&mut out);
+            out.iter().map(|(_, b)| b.id).collect::<Vec<_>>()
+        };
+        assert_eq!(show(&[], ""), [1, 2, 3]);
+        assert_eq!(show(&[(Facet::Fandom, "Naruto")], ""), [1, 2], "one fandom under two sites' names");
+        assert_eq!(show(&[(Facet::Reading, "Reading"), (Facet::Reading, "Finished")], ""), [1, 2], "any of one kind");
+        assert_eq!(show(&[(Facet::Fandom, "Bleach"), (Facet::Status, "Complete")], ""), [1], "all kinds");
+        assert_eq!(show(&[], "title"), [2, 1, 3], "case doesn't matter");
+        assert_eq!(show(&[], "longest"), [2, 3, 1]);
+        assert_eq!(Facet::Fandom.choices(books.iter()), [("Bleach".to_string(), 2), ("Naruto".to_string(), 2)]);
+        assert_eq!(Facet::Reading.choices(books.iter()).iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Not started", "Reading", "Finished"]);
     }
 }

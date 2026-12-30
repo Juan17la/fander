@@ -99,6 +99,8 @@ pub struct Fander {
     pub(crate) list_job: Option<pages::lists::ListJob>,
     /// Library shows wide rows instead of the cover grid (remembered).
     pub(crate) library_list: bool,
+    /// The Library's filters and order.
+    pub(crate) shelf: pages::library::Shelf,
     pub(crate) confirm: Option<Confirm>,
     pub(crate) stats: pages::stats::StatsState,
     /// Rewind playing over everything (the yearly recap).
@@ -149,6 +151,7 @@ impl Fander {
         let search = cx.new(|cx| TextInput::new("Search title, author, tag or fandom", cx).pill().leading(icon::SEARCH));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let lib_list = lib.setting("library_view").as_deref() == Some("list");
+        let shelf = pages::library::Shelf { sort: lib.setting("library_sort").unwrap_or_default(), ..Default::default() };
         let mut app = Self {
             page: if prefs.onboarded { Page::Library } else { Page::Onboarding },
             download: DownloadState::new(),
@@ -180,6 +183,7 @@ impl Fander {
             group_search: cx.new(|cx| TextInput::new("Search your stories", cx).leading(icon::SEARCH)),
             list_job: None,
             library_list: lib_list,
+            shelf,
             confirm: None,
             sync: None,
             stats: Default::default(),
@@ -225,6 +229,7 @@ impl Fander {
             match page.as_str() {
                 p if p.starts_with("lists") => app.dev_lists_page(p, cx),
                 "library" => app.page = Page::Library,
+                "library-filters" => (app.page, app.shelf.open) = (Page::Library, true),
                 "find" => app.page = Page::Find,
                 "search" | "search-open" => app.dev_search(page == "search-open", cx),
                 "search-tags" => app.dev_tags(cx),
@@ -392,6 +397,7 @@ impl Fander {
         }
         self.page = page;
         self.selected = None;
+        self.shelf.open = false;
         self.refocus = true;
         cx.notify();
     }
@@ -455,9 +461,10 @@ impl Fander {
                 .await;
             this.update(cx, |this, cx| {
                 this.refresh();
-                // Don't let a search or scroll position hide what was just imported.
+                // Don't let a search, filter or scroll position hide what was just imported.
                 if errors.len() < count {
                     this.search.update(cx, |i, cx| i.set_text("", cx));
+                    this.shelf.picked.clear();
                     this.library_scroll.set_offset(point(px(0.), px(0.)));
                 }
                 match errors.is_empty() {

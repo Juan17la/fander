@@ -2,7 +2,6 @@
 //! to add it (see download.rs). Results from every site go into one mixed list as they arrive,
 //! each card saying where it came from; they are added through the usual background download (Activity).
 
-use crate::theme::Looks;
 use crate::assets::icon;
 use crate::input::{Changed, Submit, TextInput};
 use crate::widgets::*;
@@ -899,24 +898,7 @@ impl Fander {
         let alone = f.sites == [SearchSite::Ao3];
         let active = self.active_filters(cx);
         let count = active.len();
-        let filters_chip = div()
-            .id("find-filters")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(px(36.))
-            .px_4()
-            .rounded(t.ctl())
-            .text_size(px(13.))
-            .font_weight(FontWeight::BOLD)
-            .cursor_pointer()
-            // The tertiary tone sets it apart from the site chips beside it.
-            .bg(t.tertiary_container)
-            .text_color(t.on_tertiary_container)
-            .hover(move |s| s.bg(crate::theme::mix(t.tertiary_container, t.on_tertiary_container, 0.08)))
-            .child(icon(icon::FILTER, 16., t.on_tertiary_container))
-            .child(if count > 0 { format!("Filters · {count}") } else { "Filters".to_string() })
+        let filters_chip = filters_chip("find-filters", count, &t)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.find.more = !this.find.more;
                 cx.notify();
@@ -925,23 +907,7 @@ impl Fander {
         let list_fandom = self.tag_field(LIST_FANDOM, cx);
         // What is on, each removable without opening the sheet.
         let chips = active.into_iter().enumerate().map(|(i, (label, off))| {
-            div()
-                .id(("find-on", i))
-                .flex()
-                .items_center()
-                .gap_1()
-                .h(px(32.))
-                .pl_3()
-                .pr_2()
-                .rounded(t.r(8.))
-                .bg(t.secondary_container)
-                .text_color(t.on_secondary_container)
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .child(div().max_w(px(320.)).truncate().child(label))
-                .child(icon(icon::CLOSE, 16., t.on_secondary_container))
-                .on_click(cx.listener(move |this, _, _, cx| off(this, cx)))
+            active_chip(("find-on", i), label, &t).on_click(cx.listener(move |this, _, _, cx| off(this, cx)))
         });
 
         let lists_mode = f.lists;
@@ -1187,47 +1153,16 @@ impl Fander {
                 .child(labeled("Leave out these tags", self.tag_field(4, cx).into_any_element()))
                 .child(labeled("Hide authors", f.hide_authors.clone().into_any_element()))
                 .child(labeled("Hide stories with these words", f.hide_words.clone().into_any_element()));
-            let slide = if t.reduce_motion { 0. } else { 48. };
-            div()
-                .id("find-sheet")
-                .absolute()
-                .top(px(8.))
-                .right(px(8.))
-                .bottom(px(8.))
-                .w(px(460.))
-                .flex()
-                .flex_col()
-                .rounded(t.r(28.))
-                .bg(t.surface_hi)
-                .raised(&t)
-                .occlude()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_between()
-                        .h(px(64.))
-                        .pl_6()
-                        .pr_3()
-                        .child(div().flex_1().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Filters"))
-                        .when(count > 0, |d| d.child(text_button("find-sheet-clear", None, "Clear all", &t).on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx)))))
-                        .child(icon_button("find-sheet-x", icon::CLOSE, &t).on_click(cx.listener(|this, _, _, cx| {
-                            this.find.more = false;
-                            cx.notify();
-                        }))),
-                )
-                .child(div().id("find-sheet-body").flex_1().min_h_0().overflow_y_scroll().track_scroll(&sheet_scroll).child(body).child(scrollbar(&sheet_scroll, &t)))
-                .child(
-                    div().flex_none().p_4().child(
-                        filled_button("find-sheet-go", Some(icon::SEARCH), "Search", &t).h(px(48.)).justify_center().on_click(cx.listener(|this, _, _, cx| {
-                            this.find.more = false;
-                            this.submit_find(cx);
-                        })),
-                    ),
-                )
-                .with_animation("find-sheet-in", Animation::new(Duration::from_millis(300)).with_easing(ease_out), move |d, p| d.opacity(p).right(px(8. - slide * (1. - p))))
+            let clear = (count > 0).then(|| text_button("find-sheet-clear", None, "Clear all", &t).on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))));
+            let close = icon_button("find-sheet-x", icon::CLOSE, &t).on_click(cx.listener(|this, _, _, cx| {
+                this.find.more = false;
+                cx.notify();
+            }));
+            let go = filled_button("find-sheet-go", Some(icon::SEARCH), "Search", &t).on_click(cx.listener(|this, _, _, cx| {
+                this.find.more = false;
+                this.submit_find(cx);
+            }));
+            filter_sheet(clear, close, &sheet_scroll, body, go, &t)
         });
 
         // Which site's results to look at; also shows who is still searching.

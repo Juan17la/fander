@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -55,6 +56,74 @@ bool bookMatches(BookEntry b, String q) {
   return q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every((w) => hay.any((h) => h.contains(w)));
 }
 
+/// A fandom as readers say it, the same for every site: AO3's "Naruto (Anime & Manga)" and
+/// FanFiction.net's "Naruto" are both "Naruto". `fandom_name` in crates/core/src/source.rs does the
+/// same: change both.
+String fandomName(String name) {
+  final last = name.replaceAll(RegExp(r'\([^()]*\)'), ' ').split(' | ').last.split(' - ').first;
+  final short = last.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' ');
+  return short.isEmpty ? name : short;
+}
+
+/// What stories can be filtered by, in the order the sheet shows. Filters and order work as in
+/// crates/desktop/src/pages/library.rs: change both.
+enum Facet {
+  reading('Reading'),
+  status('Status'),
+  rating('Rating'),
+  fandom('Fandom'),
+  site('Website');
+
+  const Facet(this.label);
+  final String label;
+
+  /// `b`'s values as its card shows them; none when the story doesn't say.
+  Set<String> of(BookEntry b) => switch (this) {
+        reading => {b.progress <= 0 ? 'Not started' : b.progress >= 0.995 ? 'Finished' : 'Reading'},
+        status => {if (b.status.isNotEmpty) b.status == 'Complete' ? 'Complete' : 'In progress'},
+        rating => {if (b.rating.isNotEmpty) shortRating(b.rating)},
+        fandom => b.fandoms.map(fandomName).toSet(),
+        site => {if (b.site.isNotEmpty) shortSite(b.site)},
+      };
+
+  /// The values `books` have and how many stories each: a fixed order for the few, else the most used first.
+  List<(String, int)> choices(Iterable<BookEntry> books) {
+    const order = ['Not started', 'Reading', 'Finished', 'Complete', 'In progress', 'General', 'Teen', 'Mature', 'Explicit', 'Not rated'];
+    int rank(String v) => order.contains(v) ? order.indexOf(v) : order.length;
+    final n = <String, int>{};
+    for (final v in books.expand(of)) {
+      n[v] = (n[v] ?? 0) + 1;
+    }
+    return [for (final e in n.entries) (e.key, e.value)]..sort((a, b) {
+        final byRank = rank(a.$1).compareTo(rank(b.$1)), byCount = b.$2.compareTo(a.$2);
+        return byRank != 0 ? byRank : byCount != 0 ? byCount : a.$1.compareTo(b.$1);
+      });
+  }
+}
+
+/// Several of one kind widen the list, different kinds narrow it.
+bool shelfKeeps(Set<(Facet, String)> picked, BookEntry b) => Facet.values.every((f) {
+      final want = picked.where((p) => p.$1 == f);
+      return want.isEmpty || want.any((p) => f.of(b).contains(p.$2));
+    });
+
+/// (label, stored value). Recent is the core's own order: last opened or added first.
+const shelfSorts = [('Recent', ''), ('Title', 'title'), ('Author', 'author'), ('Longest', 'longest'), ('Shortest', 'shortest')];
+
+/// Equal stories keep the core's order.
+void sortShelf(List<BookEntry> books, String sort) {
+  int text(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
+  final compare = switch (sort) {
+    'title' => (BookEntry a, BookEntry b) => text(a.title, b.title),
+    // Unknown authors last.
+    'author' => (BookEntry a, BookEntry b) => a.author.isEmpty != b.author.isEmpty ? (a.author.isEmpty ? 1 : -1) : text(a.author, b.author),
+    'longest' => (BookEntry a, BookEntry b) => b.words.compareTo(a.words),
+    'shortest' => (BookEntry a, BookEntry b) => a.words.compareTo(b.words),
+    _ => null,
+  };
+  if (compare != null) mergeSort(books, compare: compare);
+}
+
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key, this.onAddStory, this.group});
   final VoidCallback? onAddStory;
@@ -70,6 +139,7 @@ class _LibraryPageState extends State<LibraryPage> {
   final _search = _Search();
   final _scroll = ScrollController();
   Set<int>? _selected; // selection mode while not null
+  final _picked = <(Facet, String)>{}; // filters that are on
 
   @override
   void dispose() {
@@ -116,8 +186,11 @@ class _LibraryPageState extends State<LibraryPage> {
     final ok = picked.length - errors.length;
     setState(() {
       _importing = false;
-      // Don't let a search or scroll position hide what was just imported (it comes first).
-      if (ok > 0) _search.clear();
+      // Don't let a search, filter or scroll position hide what was just imported.
+      if (ok > 0) {
+        _search.clear();
+        _picked.clear();
+      }
     });
     if (ok > 0 && _scroll.hasClients) _scroll.jumpTo(0);
     _snack(errors.isEmpty ? (ok == 1 ? 'Imported.' : 'Imported $ok stories.') : errors.join('\n'));
@@ -132,6 +205,80 @@ class _LibraryPageState extends State<LibraryPage> {
   void _details(BookEntry b) {
     _search.clearFocus();
     Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsPage(id: b.id)));
+  }
+
+  /// The stories of `books` that the search and filters leave, in the chosen order.
+  List<BookEntry> _shown(List<BookEntry> books) {
+    final q = _search.text.trim().toLowerCase();
+    final shown = books.where((b) => bookMatches(b, q) && shelfKeeps(_picked, b)).toList();
+    sortShelf(shown, AppScope.of(context).librarySort);
+    return shown;
+  }
+
+  /// Order and filters, with only the values `books` have; each choice applies at once.
+  void _openFilters(List<BookEntry> books) {
+    _search.clearFocus();
+    final app = AppScope.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: Palette.of(context).surface, // as the Find page's filters
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.9,
+        maxChildSize: 0.95,
+        builder: (_, controller) => StatefulBuilder(builder: (sheet, redraw) {
+          final t = Palette.of(sheet);
+          void set(VoidCallback change) {
+            setState(change);
+            redraw(() {});
+          }
+
+          Widget part(String label, List<Widget> chips) => Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.muted)),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, runSpacing: 6, children: chips),
+                ]),
+              );
+          final found = _shown(books).length;
+          return Column(children: [
+            Expanded(
+              child: ListView(controller: controller, padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [
+                Row(children: [
+                  Expanded(child: Text('Filters', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: t.text))),
+                  if (_picked.isNotEmpty) TextButton(onPressed: () => set(_picked.clear), child: const Text('Clear all')),
+                ]),
+                part('Sort by', [
+                  for (final (label, value) in shelfSorts)
+                    ChoiceChip(label: Text(label), selected: app.librarySort == value, onSelected: (_) => set(() => app.setLibrarySort(value))),
+                ]),
+                for (final f in Facet.values)
+                  if (f.choices(books) case final choices when choices.isNotEmpty)
+                    part(f.label, [
+                      for (final (v, n) in choices)
+                        FilterChip(
+                          label: Text('${v.characters.length > 32 ? '${v.characters.take(31)}…' : v} · $n'),
+                          selected: _picked.contains((f, v)),
+                          onSelected: (on) => set(() => on ? _picked.add((f, v)) : _picked.remove((f, v))),
+                        ),
+                    ]),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: () => Navigator.pop(sheet), child: Text('Show $found ${found == 1 ? 'story' : 'stories'}')),
+              ),
+            ),
+          ]);
+        }),
+      ),
+    );
   }
 
   /// Replaces the title row while selecting: count, select all, and the bulk actions.
@@ -201,8 +348,9 @@ class _LibraryPageState extends State<LibraryPage> {
     // The library: every story. A group: its own.
     final books = group == null ? app.books : app.books.where((b) => group.books.contains(b.id)).toList();
     final q = _search.text.trim().toLowerCase();
-    final shown = books.where((b) => bookMatches(b, q)).toList();
-    final hero = !inGroup && q.isEmpty && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
+    final narrowed = q.isNotEmpty || _picked.isNotEmpty;
+    final shown = _shown(books);
+    final hero = !inGroup && !narrowed && _selected == null ? books.where((b) => b.progress > 0 && b.progress < 0.995).firstOrNull : null;
     final list = app.libraryList;
 
     // Back leaves selection first.
@@ -265,24 +413,49 @@ class _LibraryPageState extends State<LibraryPage> {
           if (!inGroup && app.prefs.readAloud && !voiceModelInstalled()) ...[const SizedBox(height: 16), const _VoicesCard()],
           if (books.isNotEmpty) ...[
             const SizedBox(height: 16),
-            TextField(
-              controller: _search,
-              focusNode: _search.focus,
-              onChanged: (_) => setState(() {}),
-              onTapOutside: (_) => _search.clearFocus(),
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: 'Search title, author, tag or fandom',
-                prefixIcon: Padding(padding: const EdgeInsets.all(12), child: AppIcon(Ic.search, size: 20, color: t.muted)),
-                suffixIcon: q.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        onPressed: () => setState(_search.clear),
-                        icon: AppIcon(Ic.x, size: 18, color: t.muted),
-                      ),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  focusNode: _search.focus,
+                  onChanged: (_) => setState(() {}),
+                  onTapOutside: (_) => _search.clearFocus(),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Search your stories',
+                    prefixIcon: Padding(padding: const EdgeInsets.all(12), child: AppIcon(Ic.search, size: 20, color: t.muted)),
+                    suffixIcon: q.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            onPressed: () => setState(_search.clear),
+                            icon: AppIcon(Ic.x, size: 18, color: t.muted),
+                          ),
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Filters',
+                style: IconButton.styleFrom(backgroundColor: t.tertiaryContainer),
+                onPressed: () => _openFilters(books),
+                icon: AppIcon(Ic.funnel, size: 22, color: t.onTertiaryContainer),
+              ),
+            ]),
+            // What is on, each removable without opening the sheet.
+            if (_picked.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final p in _picked)
+                    InputChip(
+                      label: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: Text(p.$2, overflow: TextOverflow.ellipsis)),
+                      onDeleted: () => setState(() => _picked.remove(p)),
+                      deleteButtonTooltipMessage: 'Remove ${p.$2}',
+                    ),
+                  TextButton(onPressed: () => setState(_picked.clear), child: const Text('Clear all')),
+                ]),
+              ),
           ],
           if (hero != null) ...[
             const SectionHeading('Continue reading'),
@@ -290,7 +463,7 @@ class _LibraryPageState extends State<LibraryPage> {
           ],
           if (books.isNotEmpty)
             Row(children: [
-              Expanded(child: SectionHeading(q.isNotEmpty ? '${shown.length} found' : inGroup ? 'Stories' : 'All stories')),
+              Expanded(child: SectionHeading(narrowed ? '${shown.length} found' : inGroup ? 'Stories' : 'All stories')),
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: SegmentedButton<bool>(
@@ -309,10 +482,15 @@ class _LibraryPageState extends State<LibraryPage> {
           padding: const EdgeInsets.fromLTRB(32, 48, 32, 0),
           sliver: SliverToBoxAdapter(
             child: Column(children: [
-              AppIcon(q.isEmpty ? Ic.folder : Ic.search, size: 28, color: t.subtle),
+              AppIcon(narrowed ? Ic.search : Ic.folder, size: 28, color: t.subtle),
               const SizedBox(height: 8),
               Text(
-                q.isNotEmpty ? 'No stories match "$q".' : 'Nothing in this group yet. Tap Add stories to pick some from your library.',
+                switch ((q.isEmpty, _picked.isEmpty)) {
+                  (true, true) => 'Nothing in this group yet. Tap Add stories to pick some from your library.',
+                  (true, false) => 'No stories match these filters.',
+                  (false, true) => 'No stories match "$q".',
+                  (false, false) => 'No stories match "$q" with these filters.',
+                },
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.muted),
               ),
