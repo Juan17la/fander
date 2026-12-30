@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "fander-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",
@@ -2330,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "fander-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "fander-core",
@@ -3017,8 +3017,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
@@ -5881,7 +5879,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_fander"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "fander-core",

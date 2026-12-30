@@ -179,6 +179,84 @@ pub fn toggle_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on:
         .child(label.into())
 }
 
+/// Opens a page's filters; says how many are on. The tertiary tone sets it apart from the chips beside it.
+pub fn filters_chip(id: &'static str, count: usize, t: &Theme) -> Stateful<Div> {
+    let (bg, fg) = (t.tertiary_container, t.on_tertiary_container);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h(px(36.))
+        .px_4()
+        .rounded(t.ctl())
+        .text_size(px(13.))
+        .font_weight(FontWeight::BOLD)
+        .cursor_pointer()
+        .bg(bg)
+        .text_color(fg)
+        .hover(move |s| s.bg(mix(bg, fg, 0.08)))
+        .child(icon(ic::FILTER, 16., fg))
+        .child(if count > 0 { format!("Filters · {count}") } else { "Filters".to_string() })
+}
+
+/// A filter that is on; a click takes it off.
+pub fn active_chip(id: impl Into<ElementId>, label: String, t: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(32.))
+        .pl_3()
+        .pr_2()
+        .rounded(t.r(8.))
+        .bg(t.secondary_container)
+        .text_color(t.on_secondary_container)
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .child(div().max_w(px(320.)).truncate().child(label))
+        .child(icon(ic::CLOSE, 16., t.on_secondary_container))
+}
+
+/// The filters sheet at the right: its title with `clear` and `close`, `body` scrolling, then `go`.
+pub fn filter_sheet(clear: Option<Stateful<Div>>, close: Stateful<Div>, scroll: &ScrollHandle, body: impl IntoElement, go: Stateful<Div>, t: &Theme) -> AnyElement {
+    let slide = if t.reduce_motion { 0. } else { 48. };
+    div()
+        .id("filter-sheet")
+        .absolute()
+        .top(px(8.))
+        .right(px(8.))
+        .bottom(px(8.))
+        .w(px(460.))
+        .flex()
+        .flex_col()
+        .rounded(t.r(28.))
+        .bg(t.surface_hi)
+        .raised(t)
+        .occlude()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .h(px(64.))
+                .pl_6()
+                .pr_3()
+                .child(div().flex_1().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Filters"))
+                .children(clear)
+                .child(close),
+        )
+        .child(div().id("filter-sheet-body").flex_1().min_h_0().overflow_y_scroll().track_scroll(scroll).child(body).child(scrollbar(scroll, t)))
+        .child(div().flex_none().p_4().child(go.h(px(48.)).justify_center()))
+        .with_animation("filter-sheet-in", Animation::new(Duration::from_millis(300)).with_easing(ease_out), move |d, p| d.opacity(p).right(px(8. - slide * (1. - p))))
+        .into_any_element()
+}
+
 /// Status label in a tonal container pair.
 pub fn badge(text: impl Into<SharedString>, container: Hsla, on: Hsla, t: &Theme) -> Div {
     div()

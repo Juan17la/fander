@@ -8,6 +8,7 @@ crates/desktop  GPUI desktop app (Linux, Windows, macOS).
 crates/ffi      flutter_rust_bridge API over fander-core (src/api/fander.rs); Dart bindings are generated.
 apps/mobile     Flutter Android app (plan: MOBILE_PLAN.md).
 vendor/xattr    one-line Linux fix for a gpui 0.2.2 transitive dep (see Cargo.toml [patch]).
+vendor/gpui     gpui 0.2.2 with two X11 fixes for computers without a GPU, marked "Fander patch" (same place).
 ```
 
 ## Build & run

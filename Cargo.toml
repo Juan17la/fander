@@ -4,7 +4,7 @@ members = ["crates/core", "crates/desktop", "crates/ffi"]
 
 [workspace.package]
 edition = "2024"
-version = "0.8.1"
+version = "0.8.2"
 license = "MIT"
 
 [profile.release]
@@ -29,3 +29,6 @@ overflow-checks = false
 # shortcut: vendored one-line fix; drop when gpui stops depending on xattr 0.2.
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+# gpui 0.2.2's window is black on X11 without a GPU on Mesa before 24.1 (Ubuntu 22.04, the AppImage catalog's test).
+# shortcut: vendored with two small fixes, marked "Fander patch"; drop when a gpui release has them.
+gpui = { path = "vendor/gpui" }

@@ -24,6 +24,40 @@ void main() {
     expect(bookMatches(book(fandoms: ['Harry Potter']), 'potter naruto'), isFalse, reason: 'every word must match');
   });
 
+  test('filters and order', () {
+    BookEntry b(int id, String title, String status, List<String> fandoms, int words, double progress) => BookEntry(
+          id: id, title: title, author: '', site: '', fandoms: fandoms, tags: const [], summary: '', rating: '', status: status,
+          chapters: 1, words: words, sourceUrl: null, path: '', chapter: 0, block: 0, progress: progress, likes: 0, reads: 0, cover: '',
+        );
+    final books = [
+      b(1, 'beta', 'Complete', ['Naruto (Anime & Manga)', 'Bleach'], 10, 0.5),
+      b(2, 'Alpha', 'In progress', ['Naruto'], 30, 1),
+      b(3, 'Gamma', '', ['Bleach'], 20, 0),
+    ];
+    List<int> show(Set<(Facet, String)> picked, [String sort = '']) {
+      final out = books.where((b) => shelfKeeps(picked, b)).toList();
+      sortShelf(out, sort);
+      return [for (final b in out) b.id];
+    }
+
+    expect(show({}), [1, 2, 3]);
+    expect(show({(Facet.fandom, 'Naruto')}), [1, 2], reason: "one fandom under two sites' names");
+    expect(show({(Facet.reading, 'Reading'), (Facet.reading, 'Finished')}), [1, 2], reason: 'any of one kind');
+    expect(show({(Facet.fandom, 'Bleach'), (Facet.status, 'Complete')}), [1], reason: 'all kinds');
+    expect(show({}, 'title'), [2, 1, 3], reason: "case doesn't matter");
+    expect(show({}, 'longest'), [2, 3, 1]);
+    expect(Facet.fandom.choices(books), [('Bleach', 2), ('Naruto', 2)]);
+    expect([for (final c in Facet.reading.choices(books)) c.$1], ['Not started', 'Reading', 'Finished']);
+    // As core's `fandom_name`.
+    for (final (tag, name) in [
+      ('ハイスクール DxD - 石踏 一榮 | High School DxD - Ishibumi Ichiei', 'High School DxD'),
+      ('Fate/stay night & Related Fandoms', 'Fate/stay night & Related Fandoms'),
+      ('(untitled)', '(untitled)'),
+    ]) {
+      expect(fandomName(tag), name);
+    }
+  });
+
   test('relationships are the leading tags; a trope with a slash is not one', () {
     expect(Fic.book(book(tags: ['A/B', 'C & D', 'Naruto', 'Action/Adventure'])).splitTags.$1, ['A/B', 'C & D']);
     expect(Fic.book(book(tags: ['A/B', 'Emotional Hurt/Comfort'])).splitTags.$1, ['A/B']);
