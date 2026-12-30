@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "fander-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",
@@ -2330,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "fander-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "fander-core",
@@ -5879,7 +5879,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_fander"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "fander-core",

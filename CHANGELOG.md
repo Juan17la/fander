@@ -2,6 +2,14 @@
 
 Each release's notes on GitHub are its section below.
 
+## 0.8.2 (2026-12-29)
+
+### Fixed
+- **No more black window on Linux without a graphics card**: on systems like Ubuntu 22.04 in a virtual machine, Fander opened but its window stayed completely black. It could also stay black until you moved or resized it.
+
+### Downloads
+Windows (.exe), macOS (universal .dmg), Linux (AppImage) and Android (arm64 .apk).
+
 ## 0.8.1 (2026-12-29)
 
 ### Fixed
